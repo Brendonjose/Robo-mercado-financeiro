@@ -1,0 +1,34 @@
+# Robô Trader B3
+
+Robô em Python que coleta dados da B3, aprende com o histórico (machine learning), decide operações e executa ordens pelo MetaTrader 5, com regras de risco obrigatórias e avisos por Telegram e painel web.
+
+O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
+
+## Situação atual
+**Fase 1 — Ambiente.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). O robô ainda **não envia ordens**.
+
+## Como instalar e usar
+1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
+2. [Criar o bot do Telegram](docs/guias/02-criar-bot-telegram.md)
+3. [Verificar o MetaTrader 5 na Rico](docs/guias/03-metatrader5-rico.md)
+
+Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
+
+| O quê | Comando |
+| --- | --- |
+| Rodar os testes | `python -m pytest` |
+| Ligar o bot do Telegram | `python -m cerebro.telegram.bot` |
+
+## Onde fica cada coisa
+| Pasta | Conteúdo |
+| --- | --- |
+| `config/` | Ativos, regras de risco e horários (pode editar) |
+| `comum/` | Configuração, logs e estado do robô (ligado/parado) |
+| `cerebro/` | Coleta, dados, modelos, API, painel e Telegram |
+| `executor/` | Conexão com a corretora e regras de risco |
+| `docs/guias/` | Passo a passo |
+| `tests/` | Testes automáticos |
+| `data/`, `models/`, `logs/` | Gerados pelo robô. Não vão para o Git |
+
+## Segurança
+Senhas e tokens ficam **só** no arquivo `.env`, que nunca vai para o Git. O modelo vazio é o `.env.example`.

@@ -1,0 +1,26 @@
+# Segredos — NUNCA vão para o Git
+.env
+*.env
+!.env.example
+
+# Dados, modelos e registros (ficam só na máquina)
+data/*
+models/*
+logs/*
+!data/.gitkeep
+!models/.gitkeep
+!logs/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

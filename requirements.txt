@@ -1,0 +1,11 @@
+# Dependências do projeto. Novas bibliotecas entram conforme cada fase precisar.
+# Instalar com:  pip install -r requirements.txt
+
+# Fase 1 — base
+python-dotenv>=1.0     # lê o arquivo .env
+PyYAML>=6.0            # lê os arquivos de configuração em config/
+python-telegram-bot>=21.0,<23  # bot do Telegram
+pytest>=8.0            # testes automáticos
+
+# MetaTrader 5 — só existe para Windows (o pip ignora em outros sistemas)
+MetaTrader5>=5.0.45; sys_platform == "win32"

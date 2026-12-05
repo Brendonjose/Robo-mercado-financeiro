@@ -1,0 +1,15 @@
+# Quais ativos o robô ANALISA e quais ele pode OPERAR.
+# operar: true  -> o robô pode enviar ordens
+# operar: false -> só monitora (usa como informação)
+
+acoes:
+  universo: ibovespa      # a lista de ações do índice é baixada na Fase 2
+  operar: true
+  fracionario: true       # permite comprar menos de 100 ações (mercado fracionário)
+
+futuros:
+  WIN: {descricao: "Mini índice",  operar: false}
+  WDO: {descricao: "Mini dólar",   operar: false}
+  CCM: {descricao: "Milho",        operar: false}
+  SJC: {descricao: "Soja",         operar: false}
+  BGI: {descricao: "Boi gordo",    operar: false}

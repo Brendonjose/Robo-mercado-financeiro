@@ -1,0 +1,11 @@
+# Regras de risco. Ficam FORA do modelo de machine learning:
+# o modelo não consegue desligá-las.
+# Percentuais são sobre o capital atual.
+
+capital_inicial: 1500           # R$ — valor do teste real
+risco_por_operacao_pct: 1.0     # perda máxima aceita em uma operação (1% = R$ 15)
+stop_diario_pct: 2.0            # perdeu isso no dia -> para até o dia seguinte
+max_posicoes_abertas: 3
+max_ordens_por_dia: 6
+max_valor_por_ordem_pct: 40     # nenhuma ordem pode usar mais que 40% do capital
+stop_obrigatorio: true          # toda ordem nasce com stop loss na corretora

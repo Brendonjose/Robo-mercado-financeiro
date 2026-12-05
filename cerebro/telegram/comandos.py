@@ -1,0 +1,82 @@
+"""Textos e regras dos comandos do Telegram (sem depender da conexão).
+
+Separado do bot para poder ser testado automaticamente.
+"""
+
+from __future__ import annotations
+
+from comum.config import Configuracao
+from comum.estado import EstadoRobo
+
+AJUDA = (
+    "Comandos disponíveis:\n"
+    "/status — situação do robô\n"
+    "/parar — para o robô (botão de emergência)\n"
+    "/retomar — libera o robô\n"
+    "/resumo — resumo do dia"
+)
+
+
+def chat_autorizado(chat_id: int, chat_configurado: str) -> bool:
+    """Só o chat do Brendon (TELEGRAM_CHAT_ID) pode dar comandos."""
+    return bool(chat_configurado) and str(chat_id) == chat_configurado.strip()
+
+
+def texto_chat_nao_configurado(chat_id: int) -> str:
+    return (
+        "Olá! Ainda não sei quem é o dono deste robô.\n\n"
+        f"O seu número de chat é: {chat_id}\n\n"
+        "Coloque esse número no arquivo .env, na linha TELEGRAM_CHAT_ID=, "
+        "salve e reinicie o bot."
+    )
+
+
+def texto_inicio() -> str:
+    return "🤖 Robô Trader B3 conectado.\n\n" + AJUDA
+
+
+def texto_status(estado: EstadoRobo, cfg: Configuracao, ambiente: str) -> str:
+    s = estado.status()
+    situacao = "🟢 LIGADO" if s["ligado"] else "🔴 PARADO"
+    r = cfg.risco
+    perda_op = r.capital_inicial * r.risco_por_operacao_pct / 100
+    perda_dia = r.capital_inicial * r.stop_diario_pct / 100
+    operaveis = (["ações do Ibovespa"] if cfg.opera_acoes() else []) + cfg.futuros_operaveis()
+    return (
+        f"Situação: {situacao}\n"
+        f"Motivo: {s['motivo']}\n"
+        f"Desde: {s['atualizado_em']}\n"
+        f"Ambiente: {ambiente}\n\n"
+        f"Capital de referência: R$ {r.capital_inicial:,.2f}\n"
+        f"Risco por operação: {r.risco_por_operacao_pct}% (R$ {perda_op:,.2f})\n"
+        f"Stop diário: {r.stop_diario_pct}% (R$ {perda_dia:,.2f})\n"
+        f"Opera: {', '.join(operaveis) or 'nada'}\n"
+        f"Só monitora: {', '.join(cfg.futuros_monitorados()) or 'nada'}\n\n"
+        "Fase 1: o robô ainda não envia ordens."
+    )
+
+
+def executar_parar(estado: EstadoRobo) -> str:
+    if not estado.ligado():
+        return "O robô já estava PARADO. Nada mudou."
+    estado.parar("parado pelo comando /parar no Telegram")
+    return ("🛑 Robô PARADO.\nNenhuma posição nova será aberta. "
+            "(Quando houver operações, as posições também serão zeradas.)\n"
+            "Use /retomar para liberar.")
+
+
+def executar_retomar(estado: EstadoRobo) -> str:
+    if estado.ligado():
+        return "O robô já estava LIGADO. Nada mudou."
+    estado.retomar("liberado pelo comando /retomar no Telegram")
+    return "✅ Robô LIGADO. Use /parar a qualquer momento para parar."
+
+
+def texto_resumo(estado: EstadoRobo) -> str:
+    eventos = estado.ultimos_eventos(5)
+    linhas = [f"• {e['data_hora']} — {e['tipo']}: {e['detalhe']}" for e in eventos]
+    return (
+        "📊 Resumo\n"
+        "Operações: nenhuma ainda (o robô começa a operar na Fase 5/6).\n\n"
+        "Últimos eventos:\n" + ("\n".join(linhas) if linhas else "• nenhum")
+    )

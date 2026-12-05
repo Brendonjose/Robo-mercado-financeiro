@@ -1,0 +1,12 @@
+# Horários em horário de Brasília.
+# ATENÇÃO: os horários da B3 mudam ao longo do ano (ex.: horário de verão nos EUA).
+# Serão conferidos com o calendário oficial da B3 antes da Fase 5.
+
+fuso: America/Sao_Paulo
+pregao_acoes:
+  abertura: "10:00"
+  fechamento: "17:00"
+swing:
+  horario_decisao: "18:30"      # decisão do dia, depois do fechamento
+day_trade:
+  zerar_ate: "16:45"            # usado só quando o day trade for ativado
