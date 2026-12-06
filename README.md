@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Em andamento: Fase 2A — servidor do cérebro na AWS. O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Em andamento: Fase 2B — dados. O robô ainda **não envia ordens**.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)

@@ -54,7 +54,7 @@ Por que não São Paulo? Em São Paulo o servidor custa ~50% mais caro, e o "cé
 | **Application and OS Images** | **Ubuntu** → **Ubuntu Server 24.04 LTS** → Architecture: **64-bit (Arm)** |
 | **Instance type** | **t4g.small** (2 GB de memória). Se não aparecer ou estiver bloqueado, me mande um print |
 | **Key pair** | **Create new key pair** → Nome: `robo-aws` → Tipo: **ED25519** → Formato: **.pem** → **Create**. O arquivo `robo-aws.pem` será baixado: **guarde bem, é a chave da porta do servidor** |
-| **Network settings** → **Edit** | Deixe **Auto-assign public IP: Enable**. Em *Firewall*, escolha **Create security group**, nome `robo-cerebro-sg`. Na regra de **SSH**, em *Source type*, escolha **My IP** |
+| **Network settings** → **Edit** | Deixe **Auto-assign public IP: Enable**. Em *Firewall*, escolha **Create security group**, nome `robo-cerebro-sg`. Na regra de **SSH**, em *Source type*, escolha **Custom** e digite o seu IP de casa com `/32` no final (veja o seu IP em https://checkip.amazonaws.com — ex.: `203.0.113.10/32`). **Não** use "My IP": ele às vezes pega um endereço IPv6 e a conexão não funciona |
 | | **Não** marque HTTP/HTTPS por enquanto (o painel vem depois) |
 | **Configure storage** | **30** GiB, tipo **gp3** |
 
@@ -93,6 +93,14 @@ ssh -i "%USERPROFILE%\.ssh\robo-aws.pem" ubuntu@SEU_IP
 - Na primeira vez ele pergunta `Are you sure you want to continue connecting?`. Digite `yes` e aperte Enter.
 - Se aparecer algo como `ubuntu@ip-172-...:~$`, **você está dentro do servidor**. 🎉
 - Para sair do servidor, digite `exit`.
+
+### Se der `Connection timed out`
+O pedido nem chega ao servidor: quase sempre é o firewall (security group).
+1. Abra https://checkip.amazonaws.com e anote seu IP (formato `203.0.113.10`).
+2. EC2 → Instâncias → `robo-cerebro` → aba **Segurança** → clique no grupo de segurança → **Regras de entrada**.
+3. A regra **SSH** precisa ter a origem `SEU_IP/32`, com a versão do IP **IPv4**. Se estiver diferente (ou aparecer **IPv6**), clique em **Editar regras de entrada**, troque a origem para **Personalizado** → `SEU_IP/32` → **Salvar regras**.
+
+Algumas operadoras trocam o IP de casa de tempos em tempos: se um dia voltar a dar timeout, repita esses passos.
 
 **SSH** é a "linha de comando remota": tudo o que você digitar nessa janela roda no servidor da AWS, não no seu notebook.
 
