@@ -13,7 +13,7 @@
 | Ativos operáveis no teste real | **Somente ações** (inclusive fracionário). WIN e WDO só monitorados (o risco por operação não cabe no capital) |
 | Risco por operação | **1% do capital** (R$ 15 com R$ 1.500) |
 | Stop diário | 2% do capital |
-| Hospedagem | **Opção B: um único servidor Windows (VPS) em São Paulo** rodando cérebro + executor + painel + Telegram. Contratado **só na Fase 4**, depois de existir estratégia aprovada. Fases 1–3 rodam no ambiente do Claude Code e no notebook do Brendon, sem custo |
+| Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5) decidido só na Fase 5** (notebook, Windows na AWS ou VPS em São Paulo). Cérebro e executor conversam por API |
 | Custo alvo | Até ~R$ 100–150/mês na operação (confirmar preços antes de contratar) |
 | Stops | Toda ordem com stop **registrado na corretora** (não só vigiado pelo script) |
 | Corretoras futuras | Executor com "adaptador de corretora" para depois incluir exterior e cripto sem reescrever o robô |
@@ -158,7 +158,8 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | --- | --- | --- |
 | **0. Planejamento** | Briefing revisado, arquitetura, custos | ✅ Aprovado |
 | **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | ✅ Concluída (06/12/2026) |
-| **2. Dados** | Histórico diário (COTAHIST, yfinance, BCB) + gravador intradiário do MT5 no notebook | Histórico salvo e conferido |
+| **2A. Servidor do cérebro** | EC2 Linux, bot do Telegram 24 h | Bot respondendo com o notebook desligado |
+| **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 + gravador intradiário do MT5 no notebook | Histórico salvo e conferido |
 | **3. Backtest swing** | 3+ abordagens com relatório simples | Brendon escolher a abordagem |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | Painel no celular e resumo diário chegando |
 | **5. Demo** | Pregões em conta demo do MT5 | Nenhum erro de ordem, stop ou fechamento |

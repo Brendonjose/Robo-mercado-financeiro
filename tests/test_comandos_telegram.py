@@ -30,6 +30,7 @@ def test_status_mostra_valores_de_risco(tmp_path):
     assert "R$ 15.00" in texto      # 1% de 1500
     assert "R$ 30.00" in texto      # 2% de 1500
     assert "WDO" in texto
+    assert "Máquina:" in texto      # mostra se respondeu o notebook ou o servidor
 
 
 def test_resumo_lista_eventos(tmp_path):

@@ -5,6 +5,8 @@ Separado do bot para poder ser testado automaticamente.
 
 from __future__ import annotations
 
+import socket
+
 from comum.config import Configuracao
 from comum.estado import EstadoRobo
 
@@ -46,7 +48,8 @@ def texto_status(estado: EstadoRobo, cfg: Configuracao, ambiente: str) -> str:
         f"Situação: {situacao}\n"
         f"Motivo: {s['motivo']}\n"
         f"Desde: {s['atualizado_em']}\n"
-        f"Ambiente: {ambiente}\n\n"
+        f"Ambiente: {ambiente}\n"
+        f"Máquina: {socket.gethostname()}\n\n"
         f"Capital de referência: R$ {r.capital_inicial:,.2f}\n"
         f"Risco por operação: {r.risco_por_operacao_pct}% (R$ {perda_op:,.2f})\n"
         f"Stop diário: {r.stop_diario_pct}% (R$ {perda_dia:,.2f})\n"

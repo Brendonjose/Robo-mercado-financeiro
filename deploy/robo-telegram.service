@@ -1,0 +1,16 @@
+# Modelo de serviço do systemd (o gerenciador que liga programas no Linux).
+# O script instalar_servidor.sh troca __PASTA__ e __USUARIO__ pelos valores reais.
+[Unit]
+Description=Robo Trader B3 - bot do Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.telegram.bot
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
