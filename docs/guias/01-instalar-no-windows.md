@@ -23,9 +23,11 @@ git --version
 Deve aparecer algo como `Python 3.12.x` e `git version 2.x`.
 
 ## 4. Baixar o projeto
-Este comando entra na sua pasta de Documentos:
+> ⚠️ **Evite pastas do OneDrive** (como "Área de Trabalho" ou "Documentos" quando sincronizados). O OneDrive fica copiando os arquivos enquanto o robô grava, e isso pode travar ou corromper o banco de dados. Use uma pasta fora dele, como `C:\robo-trader`.
+
+Este comando entra na raiz do disco C:
 ```
-cd %USERPROFILE%\Documents
+cd C:\
 ```
 Este comando baixa o projeto do GitHub para uma pasta chamada `robo-trader`:
 ```
@@ -63,7 +65,7 @@ Deve terminar com algo como **`19 passed`** em verde. Se aparecer `failed`, me m
 ## Toda vez que for usar o projeto
 Abra o Prompt de Comando e digite:
 ```
-cd %USERPROFILE%\Documents\robo-trader
+cd C:\robo-trader
 .venv\Scripts\activate
 ```
 Para baixar as atualizações que eu fizer:

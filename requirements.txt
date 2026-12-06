@@ -4,6 +4,7 @@
 # Fase 1 — base
 python-dotenv>=1.0     # lê o arquivo .env
 PyYAML>=6.0            # lê os arquivos de configuração em config/
+tzdata>=2024.1         # tabela de fusos horários (o Windows não traz)
 python-telegram-bot>=21.0,<23  # bot do Telegram
 pytest>=8.0            # testes automáticos
 
