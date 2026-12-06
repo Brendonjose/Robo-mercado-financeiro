@@ -8,5 +8,13 @@ tzdata>=2024.1         # tabela de fusos horários (o Windows não traz)
 python-telegram-bot>=21.0,<23  # bot do Telegram
 pytest>=8.0            # testes automáticos
 
+# Fase 2 — dados
+pandas>=2.2            # tabelas de dados
+numpy>=1.26            # contas numéricas
+pyarrow>=15.0          # arquivos Parquet
+requests>=2.31         # downloads
+yfinance>=0.2.50       # dados do Yahoo Finance (reserva e ajuste por proventos)
+matplotlib>=3.8        # gráficos do relatório
+
 # MetaTrader 5 — só existe para Windows (o pip ignora em outros sistemas)
 MetaTrader5>=5.0.45; sys_platform == "win32"

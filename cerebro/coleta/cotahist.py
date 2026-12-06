@@ -1,0 +1,189 @@
+"""Histórico diário oficial da B3 (arquivos COTAHIST).
+
+- Anos completos: arquivo anual COTAHIST_AAAAAA.ZIP (baixado uma vez só).
+- Dias recentes: arquivos diários COTAHIST_DDDMMAAAA.ZIP (só os que faltam).
+- Guarda só ações do mercado à vista, lote padrão (código BDI 02, mercado 010),
+  dos tipos ON, PN, PNA, PNB... e UNT. BDRs (DRN) e ETFs (CI) ficam de fora.
+- Preços em reais, SEM ajuste de proventos (preço "cru", o que vale na ordem).
+
+Layout oficial: "SeriesHistoricas_Layout.pdf" da B3.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import zipfile
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Iterable
+
+import pandas as pd
+
+from comum.config import RAIZ
+from comum.rede import baixar, baixar_para_arquivo
+
+log = logging.getLogger("coleta.cotahist")
+
+URL_BASE = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/"
+PASTA_PRECOS = RAIZ / "data" / "precos" / "b3_bruto"
+PASTA_TEMP = RAIZ / "data" / "temp"
+ANO_INICIAL = 2010
+
+# posições (início, fim) no padrão do Python: a coluna 1 do layout é o índice 0
+CAMPOS = {
+    "data": (2, 10), "codbdi": (10, 12), "ticker": (12, 24), "tpmerc": (24, 27),
+    "nome": (27, 39), "especi": (39, 49),
+    "abertura": (56, 69), "maxima": (69, 82), "minima": (82, 95),
+    "media": (95, 108), "fechamento": (108, 121),
+    "negocios": (147, 152), "quantidade": (152, 170), "volume": (170, 188),
+    "fatcot": (210, 217), "isin": (230, 242),
+}
+PRECOS = ["abertura", "maxima", "minima", "media", "fechamento"]
+COLUNAS = ["data", "ticker", "nome", "especi", "isin", *PRECOS,
+           "negocios", "quantidade", "volume"]
+
+
+TIPO_ACAO = re.compile(r"^(ON|PN[A-H]?|UNT)\b")
+
+
+def eh_acao(especi: str) -> bool:
+    """True para ações brasileiras (ON, PN, PNA..., UNT); False para BDR, ETF etc."""
+    return bool(TIPO_ACAO.match(especi))
+
+
+def _campo(linha: bytes, nome: str) -> str:
+    i, f = CAMPOS[nome]
+    return linha[i:f].decode("latin-1").strip()
+
+
+def ler_linhas(linhas: Iterable[bytes]) -> pd.DataFrame:
+    """Converte linhas do COTAHIST em tabela, só ações à vista em lote padrão."""
+    registros = []
+    for linha in linhas:
+        if linha[:2] != b"01" or linha[10:12] != b"02" or linha[24:27] != b"010":
+            continue
+        if not eh_acao(_campo(linha, "especi")):
+            continue
+        fatcot = int(_campo(linha, "fatcot") or 1) or 1
+        r = {
+            "data": _campo(linha, "data"),
+            "ticker": _campo(linha, "ticker"),
+            "nome": _campo(linha, "nome"),
+            "especi": _campo(linha, "especi"),
+            "isin": _campo(linha, "isin"),
+            "negocios": int(_campo(linha, "negocios")),
+            "quantidade": int(_campo(linha, "quantidade")),
+            "volume": int(_campo(linha, "volume")) / 100,
+        }
+        for p in PRECOS:  # 2 casas decimais; preço é por lote de 'fatcot' ações
+            r[p] = int(_campo(linha, p)) / 100 / fatcot
+        registros.append(r)
+
+    df = pd.DataFrame(registros, columns=COLUNAS)
+    df["data"] = pd.to_datetime(df["data"], format="%Y%m%d")
+    return df.sort_values(["data", "ticker"]).reset_index(drop=True)
+
+
+def ler_zip(origem: Path | bytes) -> pd.DataFrame:
+    """Lê um ZIP do COTAHIST linha a linha (sem descompactar tudo na memória)."""
+    arquivo = zipfile.ZipFile(io.BytesIO(origem) if isinstance(origem, bytes) else origem)
+    with arquivo, arquivo.open(arquivo.namelist()[0]) as txt:
+        return ler_linhas(txt)
+
+
+# ---------- armazenamento ----------
+
+def caminho_ano(ano: int, pasta: Path = PASTA_PRECOS) -> Path:
+    return pasta / f"{ano}.parquet"
+
+
+def salvar_ano(df: pd.DataFrame, ano: int, pasta: Path = PASTA_PRECOS) -> None:
+    pasta.mkdir(parents=True, exist_ok=True)
+    df = df.drop_duplicates(["data", "ticker"], keep="last").sort_values(["data", "ticker"])
+    temporario = caminho_ano(ano, pasta).with_suffix(".parcial")
+    df.to_parquet(temporario, index=False)
+    temporario.replace(caminho_ano(ano, pasta))
+
+
+def acrescentar(df_novo: pd.DataFrame, pasta: Path = PASTA_PRECOS) -> None:
+    """Junta dias novos aos arquivos de cada ano, sem duplicar."""
+    for ano, parte in df_novo.groupby(df_novo["data"].dt.year):
+        existente = caminho_ano(ano, pasta)
+        if existente.exists():
+            parte = pd.concat([pd.read_parquet(existente), parte], ignore_index=True)
+        salvar_ano(parte, int(ano), pasta)
+
+
+def carregar(anos: Iterable[int] | None = None, pasta: Path = PASTA_PRECOS) -> pd.DataFrame:
+    arquivos = sorted(pasta.glob("*.parquet"))
+    if anos is not None:
+        anos = set(anos)
+        arquivos = [a for a in arquivos if int(a.stem) in anos]
+    if not arquivos:
+        return pd.DataFrame(columns=COLUNAS)
+    return pd.concat([pd.read_parquet(a) for a in arquivos], ignore_index=True)
+
+
+def ultima_data(pasta: Path = PASTA_PRECOS) -> date | None:
+    arquivos = sorted(pasta.glob("*.parquet"), key=lambda a: int(a.stem))
+    if not arquivos:
+        return None
+    return pd.read_parquet(arquivos[-1], columns=["data"])["data"].max().date()
+
+
+# ---------- atualização ----------
+
+def baixar_ano(ano: int, pasta: Path = PASTA_PRECOS) -> int:
+    zip_ = PASTA_TEMP / f"COTAHIST_A{ano}.ZIP"
+    log.info("Baixando arquivo anual %d da B3...", ano)
+    baixar_para_arquivo(f"{URL_BASE}COTAHIST_A{ano}.ZIP", zip_, timeout=600)
+    df = ler_zip(zip_)
+    salvar_ano(df, ano, pasta)
+    zip_.unlink(missing_ok=True)
+    log.info("Ano %d: %d linhas, %d ações", ano, len(df), df["ticker"].nunique())
+    return len(df)
+
+
+def baixar_dia(dia: date) -> pd.DataFrame | None:
+    """Arquivo de um pregão. None se não existir (fim de semana, feriado, ainda não publicado)."""
+    conteudo = baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
+    return None if conteudo is None else ler_zip(conteudo)
+
+
+def dias_uteis(inicio: date, fim: date) -> list[date]:
+    dias, d = [], inicio
+    while d <= fim:
+        if d.weekday() < 5:
+            dias.append(d)
+        d += timedelta(days=1)
+    return dias
+
+
+def atualizar(hoje: date | None = None, ano_inicial: int = ANO_INICIAL,
+              pasta: Path = PASTA_PRECOS) -> dict:
+    """Deixa o histórico em dia. Devolve um resumo do que foi feito."""
+    hoje = hoje or date.today()
+    resumo = {"anos_baixados": [], "dias_baixados": [], "dias_sem_arquivo": []}
+
+    # 1) anos que ainda não existem no disco (inclui o ano atual na primeira vez)
+    for ano in range(ano_inicial, hoje.year + 1):
+        if not caminho_ano(ano, pasta).exists():
+            baixar_ano(ano, pasta)
+            resumo["anos_baixados"].append(ano)
+
+    # 2) pregões que faltam depois da última data salva
+    ultima = ultima_data(pasta)
+    if ultima is not None:
+        for dia in dias_uteis(ultima + timedelta(days=1), hoje):
+            df = baixar_dia(dia)
+            if df is None or df.empty:
+                resumo["dias_sem_arquivo"].append(dia.isoformat())
+                continue
+            acrescentar(df, pasta)
+            resumo["dias_baixados"].append(dia.isoformat())
+            log.info("Pregão %s: %d ações", dia, len(df))
+
+    resumo["ultima_data"] = str(ultima_data(pasta))
+    return resumo
