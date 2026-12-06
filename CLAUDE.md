@@ -157,7 +157,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | Fase | Entrega | Pronto quando |
 | --- | --- | --- |
 | **0. Planejamento** | Briefing revisado, arquitetura, custos | ✅ Aprovado |
-| **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | Bot respondendo no Telegram do Brendon |
+| **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | ✅ Concluída (06/12/2026) |
 | **2. Dados** | Histórico diário (COTAHIST, yfinance, BCB) + gravador intradiário do MT5 no notebook | Histórico salvo e conferido |
 | **3. Backtest swing** | 3+ abordagens com relatório simples | Brendon escolher a abordagem |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | Painel no celular e resumo diário chegando |
