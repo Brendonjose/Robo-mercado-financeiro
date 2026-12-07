@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) entregue para teste: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Em andamento: Fase 3 — backtest do swing trade. O robô ainda **não envia ordens**.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)

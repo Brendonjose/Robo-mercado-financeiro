@@ -8,7 +8,7 @@
 
 | Tema | Decisão |
 | --- | --- |
-| Corretora | **Rico**. Pendente: confirmar se o MetaTrader 5 está liberado na conta (ações e futuros) e se há custo |
+| Corretora | **Rico** para custos: corretagem R$ 0 e custódia R$ 0 (confirmado 07/12/2026). **MT5 não encontrado na Rico**: corretora de execução (XP, outra com MT5 ou ferramenta da Rico) será decidida até a Fase 5 |
 | Prioridade | **Swing trade em ações primeiro.** Day trade fica para depois (fase 7+) |
 | Ativos operáveis no teste real | **Somente ações** (inclusive fracionário). WIN e WDO só monitorados (o risco por operação não cabe no capital) |
 | Risco por operação | **1% do capital** (R$ 15 com R$ 1.500) |
@@ -159,8 +159,8 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | **0. Planejamento** | Briefing revisado, arquitetura, custos | ✅ Aprovado |
 | **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | ✅ Concluída (06/12/2026) |
 | **2A. Servidor do cérebro** | EC2 Linux, bot do Telegram 24 h | ✅ Concluída (07/12/2026) |
-| **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 + gravador intradiário do MT5 no notebook | Histórico salvo e conferido |
-| **3. Backtest swing** | 3+ abordagens com relatório simples | Brendon escolher a abordagem |
+| **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 | ✅ Concluída (07/12/2026). Gravador intradiário do MT5 adiado até definir a corretora |
+| **3. Backtest swing** | 4 abordagens (médias, IFR2, regressão logística, LightGBM), walk-forward 2018–2026, rodando no ambiente do Claude Code | Brendon escolher a abordagem |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | Painel no celular e resumo diário chegando |
 | **5. Demo** | Pregões em conta demo do MT5 | Nenhum erro de ordem, stop ou fechamento |
 | **6. Real – 1 mês** | R$ 1–2 mil, swing em ações | 1 mês com relatório semanal |
