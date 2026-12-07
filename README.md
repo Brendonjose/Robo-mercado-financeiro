@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Em andamento: Fase 2B — dados. O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) entregue para teste: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. O robô ainda **não envia ordens**.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
@@ -13,6 +13,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 3. [Verificar o MetaTrader 5 na Rico](docs/guias/03-metatrader5-rico.md)
 4. [Preparar a AWS e criar o servidor (EC2)](docs/guias/04-criar-ec2-aws.md)
 5. [Instalar o robô no servidor](docs/guias/05-instalar-robo-no-servidor.md)
+6. [Ligar a coleta de dados no servidor](docs/guias/06-dados-no-servidor.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -20,6 +21,8 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | --- | --- |
 | Rodar os testes | `python -m pytest` |
 | Ligar o bot do Telegram | `python -m cerebro.telegram.bot` |
+| Atualizar todos os dados | `python -m cerebro.coleta.atualizar` |
+| Relatório de qualidade dos dados | `python -m cerebro.dados.relatorio_qualidade --enviar` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |
