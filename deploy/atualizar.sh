@@ -4,8 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "==> Baixando atualizações do GitHub"
-git pull --ff-only
+# 1ª parte: baixa o código novo e se reinicia com a versão nova deste script
+# (sem isso, o bash continuaria executando a versão antiga que já leu).
+if [ "${ROBO_SCRIPT_ATUALIZADO:-}" != "1" ]; then
+    echo "==> Baixando atualizações do GitHub"
+    git pull --ff-only
+    exec env ROBO_SCRIPT_ATUALIZADO=1 bash "$0" "$@"
+fi
+
 echo "==> Instalando bibliotecas novas (se houver)"
 .venv/bin/pip install --quiet -r requirements.txt
 echo "==> Rodando os testes"
