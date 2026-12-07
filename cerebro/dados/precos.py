@@ -35,7 +35,10 @@ def dias_de_mercado_extremo(bruto: pd.DataFrame) -> set[str]:
     return {str(d.date()) for d in mediana[mediana.abs() > LIMITE_DIA_MERCADO].index}
 
 
-def processar(baixar_yahoo: bool = True, n_universo: int = 100) -> dict:
+def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
+    """yahoo_modo: 'todos' (todas as empresas que já estiveram no universo),
+    'recentes' (universo dos últimos 2 meses + as que ainda não têm arquivo)
+    ou 'nenhum' (usa só o que já está no disco)."""
     bruto = cotahist.carregar()
     trocas = encadeamento.encontrar_trocas(bruto)
     bruto = encadeamento.adicionar_ativo(bruto, trocas)
@@ -48,7 +51,20 @@ def processar(baixar_yahoo: bool = True, n_universo: int = 100) -> dict:
     ativos = sorted(uni["ativo"].unique())
     log.info("Universo: %d meses, %d ativos distintos", uni["mes"].nunique(), len(ativos))
 
-    resumo_yahoo = yahoo.atualizar_acoes(ativos) if baixar_yahoo else {}
+    if yahoo_modo == "todos":
+        alvo = ativos
+    elif yahoo_modo == "recentes":
+        ultimos_meses = sorted(uni["mes"].unique())[-2:]
+        recentes = set(uni[uni["mes"].isin(ultimos_meses)]["ativo"])
+        sem_arquivo = {a for a in ativos if yahoo.carregar_acao(a) is None}
+        # quem já foi tentado e não existe no Yahoo fica registrado para não insistir todo dia
+        tentados = set(_sem_yahoo_conhecidos())
+        alvo = sorted(recentes | (sem_arquivo - tentados))
+    else:
+        alvo = []
+    resumo_yahoo = yahoo.atualizar_acoes(alvo) if alvo else {}
+    if resumo_yahoo.get("sem_dados"):
+        _registrar_sem_yahoo(resumo_yahoo["sem_dados"])
     dias_mercado = dias_de_mercado_extremo(bruto)
 
     partes, diagnosticos = [], []
@@ -79,6 +95,17 @@ def processar(baixar_yahoo: bool = True, n_universo: int = 100) -> dict:
             "status": diag_df["status"].value_counts().to_dict(),
             "fonte_eventos": diag_df["fonte_eventos"].value_counts().to_dict(),
             "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo}
+
+
+ARQ_SEM_YAHOO = PASTA / "sem_yahoo.txt"
+
+
+def _sem_yahoo_conhecidos() -> list[str]:
+    return ARQ_SEM_YAHOO.read_text().split() if ARQ_SEM_YAHOO.exists() else []
+
+
+def _registrar_sem_yahoo(tickers: list[str]) -> None:
+    ARQ_SEM_YAHOO.write_text("\n".join(sorted(set(_sem_yahoo_conhecidos()) | set(tickers))))
 
 
 def carregar_ajustados() -> pd.DataFrame:

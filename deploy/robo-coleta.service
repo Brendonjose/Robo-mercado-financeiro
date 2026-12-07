@@ -1,0 +1,13 @@
+# Coleta de dados (roda uma vez e termina). Disparada pelo robo-coleta.timer.
+[Unit]
+Description=Robo Trader B3 - atualizacao dos dados
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.coleta.atualizar
+Nice=10
+TimeoutStartSec=3h

@@ -1,0 +1,89 @@
+"""Atualiza todos os dados de uma vez.
+
+Uso (na pasta do projeto, com o ambiente virtual ativado):
+    python -m cerebro.coleta.atualizar            # rotina diária
+    python -m cerebro.coleta.atualizar --completo # renova Yahoo de todas as empresas
+    python -m cerebro.coleta.atualizar --sem-aviso
+
+Cada etapa roda separada: se uma falhar, as outras continuam, e no fim
+vai um resumo para o Telegram (✅ tudo certo ou ⚠️ com o que falhou).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+import traceback
+from datetime import date
+
+from cerebro.coleta import bcb, cotahist, ibovespa, yahoo
+from cerebro.dados import precos
+from comum import avisos
+from comum.config import carregar_env
+from comum.logs import configurar_logs
+
+log = logging.getLogger("coleta.atualizar")
+
+
+def executar(completo: bool = False) -> tuple[dict, dict]:
+    """Roda as etapas. Devolve (resultados, erros)."""
+    etapas = [
+        ("B3 (preços)", cotahist.atualizar),
+        ("Banco Central", bcb.atualizar),
+        ("Composição do Ibovespa", ibovespa.atualizar),
+        ("Índice Ibovespa", yahoo.atualizar_ibovespa),
+        ("Preços ajustados", lambda: precos.processar(yahoo_modo="todos" if completo else "recentes")),
+    ]
+    resultados, erros = {}, {}
+    for nome, funcao in etapas:
+        inicio = time.time()
+        log.info("Etapa: %s", nome)
+        try:
+            resultados[nome] = funcao()
+            log.info("Etapa %s concluída em %.0f s", nome, time.time() - inicio)
+        except Exception as e:
+            erros[nome] = f"{type(e).__name__}: {e}"
+            log.error("Etapa %s FALHOU: %s\n%s", nome, e, traceback.format_exc())
+    return resultados, erros
+
+
+def montar_resumo(resultados: dict, erros: dict) -> str:
+    linhas = ["✅ Dados atualizados" if not erros else "⚠️ Atualização de dados com problemas"]
+    b3 = resultados.get("B3 (preços)")
+    if b3:
+        novos = len(b3["dias_baixados"]) + sum(1 for _ in b3["anos_baixados"])
+        linhas.append(f"• Último pregão: {b3['ultima_data']} ({novos} arquivo(s) novo(s))")
+    aj = resultados.get("Preços ajustados")
+    if aj:
+        st = aj["status"]
+        linhas.append(f"• Ações no histórico: {aj['ativos']} ({st.get('ok', 0)} ok, {st.get('verificar', 0)} a verificar)")
+    ibov = resultados.get("Composição do Ibovespa")
+    if ibov:
+        linhas.append(f"• Ibovespa: {ibov['acoes']} ações na carteira de {ibov['data']}")
+    for nome, erro in erros.items():
+        linhas.append(f"❌ {nome}: {erro[:200]}")
+    return "\n".join(linhas)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Atualiza os dados do robô")
+    parser.add_argument("--completo", action="store_true", help="renova o Yahoo de todas as empresas")
+    parser.add_argument("--sem-aviso", action="store_true", help="não manda resumo no Telegram")
+    args = parser.parse_args()
+
+    carregar_env()
+    configurar_logs("coleta.log")
+    completo = args.completo or date.today().weekday() == 5   # sábado: renovação completa
+    inicio = time.time()
+    resultados, erros = executar(completo=completo)
+    resumo = montar_resumo(resultados, erros) + f"\n⏱ {time.time() - inicio:.0f} s"
+    print(resumo)
+    if not args.sem_aviso:
+        avisos.enviar(resumo)
+    return 1 if erros else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
