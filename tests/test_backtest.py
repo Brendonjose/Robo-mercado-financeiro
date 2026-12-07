@@ -138,3 +138,11 @@ def test_metricas_basicas():
     assert m["taxa_acerto_pct"] == 50.0
     assert m["profit_factor"] > 1
     assert m["drawdown_max_pct"] > 0
+
+
+def test_dinheiro_parado_rende_cdi():
+    m = mercado({"AAA": [PLANO] * 5})
+    taxa = pd.Series(0.001, index=pd.bdate_range("2024-01-02", periods=5))
+    r = simular(m, sinais([]).reindex(columns=["data", "ativo", "entrar", "sair", "pontuacao"]),
+                Parametros(custos=SEM_CUSTO, rendimento_caixa=taxa))
+    assert r.patrimonio.iloc[-1] == pytest.approx(1500 * 1.001 ** 4)

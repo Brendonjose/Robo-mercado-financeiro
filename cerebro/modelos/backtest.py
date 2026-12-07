@@ -56,6 +56,7 @@ class Parametros:
     alvo_atr: float | None = None        # alvo = entrada + alvo_atr x ATR (None = sem alvo)
     max_dias: int = 20                   # prazo máximo da operação (pregões)
     aplicar_isencao: bool = True         # isenção de IR para vendas <= R$ 20 mil/mês
+    rendimento_caixa: pd.Series | None = None  # taxa diária (decimal) do dinheiro parado, ex.: CDI
     custos: Custos = field(default_factory=Custos)
 
 
@@ -89,10 +90,10 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
     entradas_por_dia: dict[int, list] = {}
     saidas_por_dia: dict[int, set] = {}
     s = sinais[sinais["data"].isin(pos_data)]
-    for (d, g) in s[s["entrar"]].groupby("data"):
+    for (d, g) in s[s["entrar"].astype(bool)].groupby("data"):
         g = g.sort_values("pontuacao", ascending=False)
         entradas_por_dia[pos_data[d]] = [a for a in g["ativo"] if a in col]
-    for (d, g) in s[s["sair"]].groupby("data"):
+    for (d, g) in s[s["sair"].astype(bool)].groupby("data"):
         saidas_por_dia[pos_data[d]] = set(g["ativo"])
 
     slip = c.slippage_pct / 100
@@ -131,7 +132,12 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
             total += pos["qtd"] * pos["preco_bruto"] * (preco / pos["entrada_adj"])
         return total
 
+    rende = (p.rendimento_caixa.reindex(datas).fillna(0.0).to_numpy(float)
+             if p.rendimento_caixa is not None else np.zeros(len(datas)))
+
     for i in range(len(datas)):
+        if i > 0 and caixa > 0:
+            caixa *= 1 + rende[i]                 # dinheiro parado rende (ex.: CDB/Tesouro Selic)
         # 1) ordens na abertura, decididas no fechamento anterior
         if i > 0:
             for a in list(saidas_por_dia.get(i - 1, ())):

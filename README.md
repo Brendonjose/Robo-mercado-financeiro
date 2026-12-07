@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Em andamento: Fase 3 — backtest do swing trade. O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade): relatório comparativo pronto, aguardando a escolha da abordagem. O robô ainda **não envia ordens**.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
@@ -23,6 +23,7 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | Ligar o bot do Telegram | `python -m cerebro.telegram.bot` |
 | Atualizar todos os dados | `python -m cerebro.coleta.atualizar` |
 | Relatório de qualidade dos dados | `python -m cerebro.dados.relatorio_qualidade --enviar` |
+| Relatório de backtest (Fase 3, ~2 min) | `python -m cerebro.modelos.relatorio_backtest --enviar` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |
