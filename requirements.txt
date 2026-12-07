@@ -18,3 +18,5 @@ matplotlib>=3.8        # gráficos do relatório
 
 # MetaTrader 5 — só existe para Windows (o pip ignora em outros sistemas)
 MetaTrader5>=5.0.45; sys_platform == "win32"
+scikit-learn
+lightgbm
