@@ -1,0 +1,9 @@
+# Custos de operação usados no backtest e, depois, nas contas do robô.
+# Percentuais sobre o valor de cada ordem (compra ou venda).
+
+corretagem_por_ordem: 0.0       # R$ — Rico: R$ 0 para ações (confirmado 07/12/2026)
+custodia_mensal: 0.0            # R$ — Rico: sem taxa de custódia
+emolumentos_pct: 0.030          # B3: negociação + liquidação (~0,030% por ordem, pessoa física)
+slippage_pct: 0.10              # diferença entre o preço desejado e o executado, por ordem
+ir_swing_pct: 15.0              # imposto sobre o lucro do mês no swing trade
+isencao_vendas_mes: 20000.0     # vendas de ações até R$ 20 mil no mês: lucro isento
