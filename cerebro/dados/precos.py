@@ -35,11 +35,27 @@ def dias_de_mercado_extremo(bruto: pd.DataFrame) -> set[str]:
     return {str(d.date()) for d in mediana[mediana.abs() > LIMITE_DIA_MERCADO].index}
 
 
+def limpar(bruto: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Corrige defeitos raros do arquivo oficial da B3.
+
+    - linhas com preço zero ou negativo: descartadas
+    - fechamento fora da faixa mínima/máxima do dia: a faixa é alargada
+    """
+    precos_cols = ["abertura", "maxima", "minima", "fechamento"]
+    zerados = (bruto[precos_cols] <= 0).any(axis=1)
+    b = bruto[~zerados].copy()
+    fora = (b["fechamento"] > b["maxima"]) | (b["fechamento"] < b["minima"])
+    b["maxima"] = b[["maxima", "fechamento", "abertura"]].max(axis=1)
+    b["minima"] = b[["minima", "fechamento", "abertura"]].min(axis=1)
+    return b, {"linhas_preco_zero_removidas": int(zerados.sum()),
+               "linhas_faixa_corrigida": int(fora.sum())}
+
+
 def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
     """yahoo_modo: 'todos' (todas as empresas que já estiveram no universo),
     'recentes' (universo dos últimos 2 meses + as que ainda não têm arquivo)
     ou 'nenhum' (usa só o que já está no disco)."""
-    bruto = cotahist.carregar()
+    bruto, limpeza = limpar(cotahist.carregar())
     trocas = encadeamento.encontrar_trocas(bruto)
     bruto = encadeamento.adicionar_ativo(bruto, trocas)
     PASTA.mkdir(parents=True, exist_ok=True)
@@ -92,6 +108,7 @@ def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
     diag_df.to_parquet(ARQ_DIAGNOSTICO, index=False)
 
     return {"ativos": len(ativos), "linhas": len(tabela), "trocas_ticker": len(trocas),
+            "limpeza": limpeza,
             "status": diag_df["status"].value_counts().to_dict(),
             "fonte_eventos": diag_df["fonte_eventos"].value_counts().to_dict(),
             "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo}

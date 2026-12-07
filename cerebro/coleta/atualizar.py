@@ -7,6 +7,7 @@ Uso (na pasta do projeto, com o ambiente virtual ativado):
 
 Cada etapa roda separada: se uma falhar, as outras continuam, e no fim
 vai um resumo para o Telegram (✅ tudo certo ou ⚠️ com o que falhou).
+Aos sábados (ou com --completo) também vai o relatório de qualidade.
 """
 
 from __future__ import annotations
@@ -82,6 +83,13 @@ def main() -> int:
     print(resumo)
     if not args.sem_aviso:
         avisos.enviar(resumo)
+        if completo and not erros:   # sábado: manda também o relatório de qualidade
+            try:
+                from cerebro.dados import relatorio_qualidade
+                arquivo = relatorio_qualidade.gerar()
+                avisos.enviar("📋 Relatório semanal de qualidade dos dados. Abra no navegador.", arquivo)
+            except Exception as e:
+                log.error("Falha ao gerar/enviar o relatório de qualidade: %s", e)
     return 1 if erros else 0
 
 
