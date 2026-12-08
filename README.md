@@ -14,6 +14,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 4. [Preparar a AWS e criar o servidor (EC2)](docs/guias/04-criar-ec2-aws.md)
 5. [Instalar o robô no servidor](docs/guias/05-instalar-robo-no-servidor.md)
 6. [Ligar a coleta de dados no servidor](docs/guias/06-dados-no-servidor.md)
+7. [Testar o MetaTrader 5 (conta demo da Rico)](docs/guias/07-teste-mt5-demo.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -24,6 +25,7 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | Atualizar todos os dados | `python -m cerebro.coleta.atualizar` |
 | Relatório de qualidade dos dados | `python -m cerebro.dados.relatorio_qualidade --enviar` |
 | Relatório de backtest (Fase 3, ~2 min) | `python -m cerebro.modelos.relatorio_backtest --enviar` |
+| Testar o MetaTrader 5 (só no Windows) | `python -m executor.corretoras.teste_mt5` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |
