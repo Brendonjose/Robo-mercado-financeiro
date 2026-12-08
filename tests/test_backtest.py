@@ -146,3 +146,10 @@ def test_dinheiro_parado_rende_cdi():
     r = simular(m, sinais([]).reindex(columns=["data", "ativo", "entrar", "sair", "pontuacao"]),
                 Parametros(custos=SEM_CUSTO, rendimento_caixa=taxa))
     assert r.patrimonio.iloc[-1] == pytest.approx(1500 * 1.001 ** 4)
+
+
+def test_limite_de_compras_por_dia():
+    barras = {a: [PLANO, PLANO, PLANO] for a in ["AAA", "BBB", "CCC"]}
+    s = sinais([(0, "AAA", True, False, 1), (0, "BBB", True, False, 3), (0, "CCC", True, False, 2)])
+    r = simular(mercado(barras), s, Parametros(max_entradas_dia=1, max_dias=1, custos=SEM_CUSTO))
+    assert r.operacoes["ativo"].tolist() == ["BBB"]

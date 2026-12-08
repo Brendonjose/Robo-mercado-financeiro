@@ -30,8 +30,8 @@ def ibov_falso(n=300):
 
 def _ibov_variaveis(ib):
     x = ib["ibovespa"]
-    return pd.DataFrame({"data": ib["data"], "ibov_ret_20": x / x.shift(20) - 1,
-                         "ibov_dist_mm200": x / x.rolling(200).mean() - 1})
+    return pd.DataFrame({"data": ib["data"], "ibov_ret_5": x / x.shift(5) - 1, "ibov_ret_20": x / x.shift(20) - 1,
+                         "ibov_ret_60": x / x.shift(60) - 1, "ibov_dist_mm200": x / x.rolling(200).mean() - 1})
 
 
 def test_variaveis_nao_olham_o_futuro():
@@ -48,7 +48,7 @@ def test_variaveis_nao_olham_o_futuro():
     ib2.loc[ib2["data"] > corte, "ibovespa"] *= 0.5
     alterado = v.calcular(p2, ibov=_ibov_variaveis(ib2))
     ate = completo["data"] <= corte
-    cols = v.COLUNAS_MODELO + ["atr", "mm200"]
+    cols = v.COLUNAS_V2 + ["atr", "mm200"]
     pd.testing.assert_frame_equal(completo.loc[ate, cols], alterado.loc[ate, cols])
 
 

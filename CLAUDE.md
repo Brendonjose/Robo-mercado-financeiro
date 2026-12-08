@@ -8,10 +8,10 @@
 
 | Tema | Decisão |
 | --- | --- |
-| Corretora | **Rico** para custos: corretagem R$ 0 e custódia R$ 0 (confirmado 07/12/2026). **MT5 não encontrado na Rico**: corretora de execução (XP, outra com MT5 ou ferramenta da Rico) será decidida até a Fase 5 |
+| Corretora | **Rico** para custos: corretagem R$ 0 e custódia R$ 0 (confirmado 07/12/2026). **MT5 disponível na Rico** (confirmado 08/12/2026): começar pela conta demo |
 | Prioridade | **Swing trade em ações primeiro.** Day trade fica para depois (fase 7+) |
 | Ativos operáveis no teste real | **Somente ações** (inclusive fracionário). WIN e WDO só monitorados (o risco por operação não cabe no capital) |
-| Risco por operação | **1% do capital** (R$ 15 com R$ 1.500) |
+| Risco por operação | **1,5% do capital** (decidido 08/12/2026; R$ 11,25 com R$ 750). Máx. 25% do capital por ação |
 | Stop diário | 2% do capital |
 | Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5) decidido só na Fase 5** (notebook, Windows na AWS ou VPS em São Paulo). Cérebro e executor conversam por API |
 | Custo alvo | Até ~R$ 100–150/mês na operação (confirmar preços antes de contratar) |
@@ -134,7 +134,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | Regra | Valor inicial (configurável em `config/risco.yaml`) |
 | --- | --- |
 | Stop diário | 2% do capital → zera day trade, para até o dia seguinte, avisa |
-| Risco por operação | **1% do capital** |
+| Risco por operação | **1,5% do capital** |
 | Toda ordem nasce com stop | Stop registrado na corretora |
 | Day trade zerado no fim do dia | Horário configurável (confirmar horários B3 vigentes) |
 | Limites | Máx. posições abertas, ordens/dia, tamanho por ordem |

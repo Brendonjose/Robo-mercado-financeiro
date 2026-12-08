@@ -22,6 +22,10 @@ COLUNAS_MODELO = [
     "ifr2", "ifr14", "atr_pct", "vol_20", "vol_rel", "pos_canal_20",
     "ibov_ret_20", "ibov_dist_mm200",
 ]
+# versão 2: força relativa ao Ibovespa, distância das máximas, gap e tendência de volume/volatilidade
+COLUNAS_EXTRA = ["forca_rel_20", "forca_rel_60", "dist_max_60", "dist_max_250", "gap",
+                 "vol_rel_5_60", "atr_tendencia", "ibov_ret_5"]
+COLUNAS_V2 = COLUNAS_MODELO + COLUNAS_EXTRA
 
 
 def ifr(fechamento: pd.Series, n: int) -> pd.Series:
@@ -52,6 +56,12 @@ def _por_ativo(g: pd.DataFrame) -> pd.DataFrame:
     alto, baixo = mx.rolling(20, min_periods=20).max(), mn.rolling(20, min_periods=20).min()
     out["pos_canal_20"] = (f - baixo) / (alto - baixo).replace(0, np.nan)
     out["max_2"] = mx.rolling(2, min_periods=2).max()
+    out["dist_max_60"] = f / mx.rolling(60, min_periods=60).max() - 1
+    out["dist_max_250"] = f / mx.rolling(250, min_periods=250).max() - 1
+    out["gap"] = g["abertura"] / anterior - 1
+    vol = g["volume"]
+    out["vol_rel_5_60"] = vol.rolling(5, min_periods=5).mean() / vol.rolling(60, min_periods=60).mean()
+    out["atr_tendencia"] = out["atr"] / out["atr"].shift(20) - 1
     out["salto"] = out["ret_1"].abs() > SALTO_SUSPEITO
     return out
 
@@ -59,7 +69,8 @@ def _por_ativo(g: pd.DataFrame) -> pd.DataFrame:
 def _ibovespa() -> pd.DataFrame:
     ib = pd.read_parquet(PASTA_MACRO / "ibovespa.parquet").sort_values("data")
     x = ib["ibovespa"]
-    return pd.DataFrame({"data": ib["data"], "ibov_ret_20": x / x.shift(20) - 1,
+    return pd.DataFrame({"data": ib["data"], "ibov_ret_5": x / x.shift(5) - 1, "ibov_ret_20": x / x.shift(20) - 1,
+                         "ibov_ret_60": x / x.shift(60) - 1,
                          "ibov_dist_mm200": x / x.rolling(200, min_periods=200).mean() - 1})
 
 
@@ -67,11 +78,15 @@ def calcular(precos: pd.DataFrame, universo: pd.DataFrame | None = None,
              ibov: pd.DataFrame | None = None) -> pd.DataFrame:
     """Uma linha por (data, ativo) com preços, variáveis e a marca 'no_universo'."""
     p = precos.sort_values(["ativo", "data"]).reset_index(drop=True)
-    v = p.groupby("ativo", group_keys=False)[["fechamento", "maxima", "minima", "volume"]].apply(_por_ativo)
+    v = p.groupby("ativo", group_keys=False)[["abertura", "fechamento", "maxima", "minima", "volume"]].apply(_por_ativo)
     df = pd.concat([p, v], axis=1)
     if ibov is not None:
         df = df.merge(ibov, on="data", how="left")
-        df[["ibov_ret_20", "ibov_dist_mm200"]] = df.groupby("ativo")[["ibov_ret_20", "ibov_dist_mm200"]].ffill()
+        cols_ib = [c for c in ibov.columns if c != "data"]
+        df[cols_ib] = df.groupby("ativo")[cols_ib].ffill()
+        if "ibov_ret_60" in df:
+            df["forca_rel_20"] = df["ret_20"] - df["ibov_ret_20"]
+            df["forca_rel_60"] = df["ret_60"] - df["ibov_ret_60"]
     if universo is not None:
         # universo do mês M foi definido com dados do mês anterior: sem olhar o futuro
         u = universo.assign(chave=universo["mes"].dt.to_period("M"))[["chave", "ativo"]].drop_duplicates()

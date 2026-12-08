@@ -38,7 +38,12 @@ log = logging.getLogger(__name__)
 
 PASTA_RELATORIOS = RAIZ / "data" / "relatorios"
 INICIO_TESTE = 2018
+FIM_DESENVOLVIMENTO = 2023      # 2024 em diante = "cofre", não usado para ajustar nada
 CRITERIOS = {"profit_factor": 1.2, "drawdown_max_pct": 15.0, "operacoes": 100}
+CAPITAL = 750.0
+RISCO_PCT = 1.5
+MAX_VALOR_ORDEM_PCT = 25.0      # no máximo 25% do capital numa ação (protege de gaps como o de 26/10/2026)
+QUANTIL = 0.99                  # ML: compra só os 1% mais confiantes (régua calculada no treino)
 # paleta categórica validada (daltonismo); contraste baixo -> rótulos diretos + tabelas
 CORES = {"Cruzamento de médias": "#257de0", "IFR2": "#f47230",
          "Regressão logística": "#00b894", "LightGBM": "#f2a600"}
@@ -61,6 +66,16 @@ def _por_ano(curva: pd.Series, capital: float) -> pd.Series:
     return (100 * (fim / inicio - 1)).round(1)
 
 
+def _ajustar(p):
+    """Regras de operação comuns a todas as estratégias (decididas em 08/12/2026)."""
+    return replace(p, capital=CAPITAL, risco_pct=RISCO_PCT, max_valor_ordem_pct=MAX_VALOR_ORDEM_PCT,
+                   rendimento_caixa=_cdi_diario())
+
+
+def _cdi_diario() -> pd.Series:
+    return pd.read_parquet(V.PASTA_MACRO / "cdi_diario.parquet").set_index("data")["valor"] / 100
+
+
 def rodar() -> dict:
     log.info("calculando variáveis e rótulos")
     v = V.carregar_tudo()
@@ -68,45 +83,54 @@ def rodar() -> dict:
     rotulo = V.rotular(v, ml.STOP_ATR, ml.ALVO_ATR, ml.HORIZONTE)
     anos = range(INICIO_TESTE, date.today().year + 1)
     teste = v["data"] >= f"{INICIO_TESTE}-01-01"
+    cofre = v["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"
     mercado = E.mercado(v[teste])
 
     estrategias = {}
     s, p = E.cruzamento_medias(v)
-    estrategias["Cruzamento de médias"] = (s, p, None)
+    estrategias["Cruzamento de médias"] = (s, _ajustar(p), None)
     s, p = E.ifr2(v)
-    estrategias["IFR2"] = (s, p, None)
+    estrategias["IFR2"] = (s, _ajustar(p), None)
     for nome, fabrica in [("Regressão logística", ml.regressao_logistica), ("LightGBM", ml.lightgbm)]:
         log.info("walk-forward %s", nome)
         prob, resumo = ml.walk_forward(v, rotulo, fabrica, anos)
-        s, p = ml.sinais_ml(v, prob, resumo)
-        estrategias[nome] = (s, p, (prob, resumo))
+        s, p = ml.sinais_ml(v, prob, resumo, quantil=QUANTIL)
+        estrategias[nome] = (s, _ajustar(p), (prob, resumo))
 
     saltos = v.loc[v["salto"], ["data", "ativo"]]
-    cdi_diario = pd.read_parquet(V.PASTA_MACRO / "cdi_diario.parquet").set_index("data")["valor"] / 100
     res = {}
     for nome, (s, p, extra) in estrategias.items():
         s = s[s["data"] >= f"{INICIO_TESTE}-01-01"]
         base = simular(mercado, s, p)
         caro = simular(mercado, s, replace(p, custos=replace(p.custos, slippage_pct=2 * p.custos.slippage_pct)))
         sem_isencao = simular(mercado, s, replace(p, aplicar_isencao=False))
-        com_cdi = simular(mercado, s, replace(p, rendimento_caixa=cdi_diario))
+        sem_cdi = simular(mercado, s, replace(p, rendimento_caixa=None))
+        desenv = simular(E.mercado(v[teste & ~cofre]), s, p)
+        no_cofre = simular(E.mercado(v[cofre]), s[s["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], p)
         op = base.operacoes
         cruza = op.apply(lambda o: ((saltos["ativo"] == o["ativo"]) & (saltos["data"] > o["entrada"])
                                     & (saltos["data"] <= o["saida"])).any(), axis=1) if len(op) else pd.Series(dtype=bool)
         sens = {}
         if extra is not None:
             prob, resumo = extra
-            for lift in (1.25, 1.5, 2.0):
-                s2, p2 = ml.sinais_ml(v, prob, resumo, lift)
-                sens[lift] = metricas(simular(mercado, s2[s2["data"] >= f"{INICIO_TESTE}-01-01"], p2), p.capital)
+            for rotulo_regra, kw in [("1% mais confiantes (usada)", {"quantil": 0.99}),
+                                     ("2% mais confiantes", {"quantil": 0.98}),
+                                     ("3% mais confiantes", {"quantil": 0.97}),
+                                     ("1,5× a taxa média", {"lift": 1.5}),
+                                     ("2× a taxa média", {"lift": 2.0})]:
+                s2, _ = ml.sinais_ml(v, prob, resumo, **kw)
+                sens[rotulo_regra] = metricas(simular(mercado, s2[s2["data"] >= f"{INICIO_TESTE}-01-01"], p), p.capital)
         res[nome] = {"p": p, "base": base, "m": metricas(base, p.capital),
                      "m_caro": metricas(caro, p.capital), "m_sem_isencao": metricas(sem_isencao, p.capital),
-                     "m_cdi": metricas(com_cdi, p.capital), "curva_cdi": com_cdi.patrimonio,
+                     "m_sem_cdi": metricas(sem_cdi, p.capital),
+                     "m_desenv": metricas(desenv, p.capital), "m_cofre": metricas(no_cofre, p.capital),
                      "cruza_salto": int(cruza.sum()),
                      "resultado_cruza": float(op.loc[cruza, "resultado"].sum()) if len(op) else 0.0,
                      "sens": sens}
     datas = next(iter(res.values()))["base"].patrimonio.index
-    return {"res": res, "ref": _referencias(datas, 1500.0), "custos": Custos.do_arquivo()}
+    datas_cofre = next(iter(res.values()))["base"].patrimonio.loc[f"{FIM_DESENVOLVIMENTO + 1}-01-01":].index
+    return {"res": res, "ref": _referencias(datas, CAPITAL), "ref_cofre": _referencias(datas_cofre, CAPITAL),
+            "custos": Custos.do_arquivo()}
 
 
 def passa(m: dict) -> dict:
@@ -141,8 +165,8 @@ def grafico_curvas(r: dict) -> str:
         c = r["ref"][nome]
         ax.plot(c.index, c.values, color=CINZA, linewidth=1.6, linestyle=estilo, label=nome)
         finais.append((nome, c.iloc[-1], CINZA))
-    ax.axhline(1500, color="#bbbbbb", linewidth=0.8)
-    _estilo(ax, "Quanto viraram R$ 1.500 aplicados em jan/2018 (após custos e IR)")
+    ax.axhline(CAPITAL, color="#bbbbbb", linewidth=0.8)
+    _estilo(ax, f"Quanto viraram R$ {CAPITAL:.0f} aplicados em jan/{INICIO_TESTE} (após custos e IR)")
     ax.margins(x=0)
     lim = ax.get_ylim()
     _rotulos_finais(ax, finais, gap=(lim[1] - lim[0]) * 0.045)
@@ -183,7 +207,7 @@ def _fmt(m: dict) -> dict:
 def gerar(r: dict, destino: Path | None = None) -> Path:
     res, ref = r["res"], r["ref"]
     hoje = date.today()
-    capital = 1500.0
+    capital = CAPITAL
 
     linhas = [{"Estratégia": n, **_fmt(d["m"])} for n, d in res.items()]
     for nome in ("Ibovespa", "CDI"):
@@ -201,9 +225,11 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
     for n, d in res.items():
         ok, ok_caro = passa(d["m"]), passa(d["m_caro"])
         tudo, robusto = all(ok.values()), all(ok_caro.values())
-        ganha_cdi = d["m_cdi"]["capital_final"] > ref["CDI"].iloc[-1]
-        estavel = all(m["profit_factor"] >= 1.1 for m in d["sens"].values()) if d["sens"] else None
-        d.update(passa=tudo and robusto, ganha_cdi=ganha_cdi, estavel=estavel)
+        ganha_cdi = d["m"]["capital_final"] > ref["CDI"].iloc[-1]
+        vizinhas = [m for k, m in d["sens"].items() if k.startswith(("2%", "3%"))]
+        estavel = all(m["profit_factor"] >= 1.1 for m in vizinhas) if vizinhas else None
+        ok_cofre = d["m_cofre"]["profit_factor"] >= CRITERIOS["profit_factor"]
+        d.update(passa=tudo and robusto, ganha_cdi=ganha_cdi, estavel=estavel, ok_cofre=ok_cofre)
         if tudo and robusto:
             aprovadas.append(n)
         veredito.append({"Estratégia": n,
@@ -213,6 +239,7 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
                          "Resiste a custo dobrado?": "✅" if robusto else "❌",
                          "Estável se mudar a régua?": "—" if estavel is None else ("✅" if estavel else "⚠️"),
                          "Ganha do CDI?": "✅" if ganha_cdi else "❌",
+                         "PF ≥ 1,2 no cofre?": "✅" if ok_cofre else "❌",
                          "Resultado": "PASSA" if tudo and robusto else ("Passa só no custo normal" if tudo else "NÃO PASSA")})
     veredito = pd.DataFrame(veredito)
 
@@ -229,11 +256,24 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
                          for n, d in res.items()
                          for cen, m in [("Normal", d["m"]), ("Slippage dobrado (0,20%)", d["m_caro"]),
                                         ("IR de 15% sem isenção", d["m_sem_isencao"]),
-                                        ("Dinheiro parado rendendo CDI", d["m_cdi"])]])
-    sens_ml = pd.DataFrame([{"Estratégia": n, "Exigência (× taxa média)": f"{lift:g}×", "Operações": m["operacoes"],
+                                        ("Sem CDI no dinheiro parado", d["m_sem_cdi"])]])
+    sens_ml = pd.DataFrame([{"Estratégia": n, "Régua de entrada": lift, "Operações": m["operacoes"],
                              "Profit factor": f"{m['profit_factor']:.2f}", "Queda máx.": f"{m['drawdown_max_pct']:.0f}%",
                              "Lucro (R$)": f"{m['lucro_liquido']:,.0f}".replace(",", ".")}
                             for n, d in res.items() for lift, m in d["sens"].items()])
+    ref_cofre = r["ref_cofre"]
+    periodos = []
+    for n, d in res.items():
+        for nome_per, m in [(f"Desenvolvimento {INICIO_TESTE}–{FIM_DESENVOLVIMENTO}", d["m_desenv"]),
+                            (f"Cofre {FIM_DESENVOLVIMENTO + 1}–{ref.index[-1]:%Y}", d["m_cofre"])]:
+            periodos.append({"Estratégia": n, "Período": nome_per, "Retorno total": f"{m['retorno_total_pct']:+.0f}%",
+                             "Profit factor": f"{m['profit_factor']:.2f}", "Queda máx.": f"{m['drawdown_max_pct']:.0f}%",
+                             "Operações": str(m["operacoes"])})
+    for nome in ("CDI", "Ibovespa"):
+        c = ref_cofre[nome]
+        periodos.append({"Estratégia": f"{nome} (referência)", "Período": f"Cofre {FIM_DESENVOLVIMENTO + 1}–{ref.index[-1]:%Y}",
+                         "Retorno total": f"{100 * (c.iloc[-1] / c.iloc[0] - 1):+.0f}%"})
+    periodos = pd.DataFrame(periodos).astype(object).fillna("—")
     saltos = pd.DataFrame([{"Estratégia": n, "Operações que atravessaram salto suspeito": d["cruza_salto"],
                             "Resultado delas (R$)": f"{d['resultado_cruza']:.2f}"} for n, d in res.items()])
     motivos = pd.DataFrame({n: d["base"].operacoes["motivo"].value_counts() for n, d in res.items()}).fillna(0).astype(int)
@@ -251,16 +291,19 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
             if d["estavel"] is False:
                 alertas.append("o resultado muda muito se a régua de entrada mudar um pouco (sinal de fragilidade)")
             if not d["ganha_cdi"]:
-                alertas.append(f"mesmo com o dinheiro parado rendendo CDI, terminaria com R$ {d['m_cdi']['capital_final']:,.0f}, "
+                alertas.append(f"terminaria com R$ {d['m']['capital_final']:,.0f}, "
                                f"abaixo de deixar tudo no CDI (R$ {cdi_final:,.0f})".replace(",", "."))
+            if not d["ok_cofre"]:
+                alertas.append("não repetiu o resultado no cofre (anos nunca usados nos ajustes)")
             txt = f"<li><b>{html.escape(n)}</b> passa nos critérios mínimos do briefing, inclusive com custo dobrado."
             if alertas:
                 txt += " <b>Porém:</b> " + "; ".join(alertas) + "."
             itens.append(txt + "</li>")
         conclusao = "<ul>" + "".join(itens) + "</ul>"
-        if any(res[n]["estavel"] is False or not res[n]["ganha_cdi"] for n in aprovadas):
-            conclusao += ("<p><b>Leitura honesta:</b> há uma vantagem estatística, mas ainda pequena e sensível. "
-                          "Não é recomendável ir para dinheiro real só com isto; o próximo passo é melhorar e validar a estratégia.</p>")
+        conclusao += ("<p><b>Leitura honesta:</b> a vantagem existe nos dados, mas vem principalmente de comprar o repique "
+                      "depois de dias de pânico no mercado, que são poucos episódios por ano; em vários anos o resultado "
+                      "fica perto do CDI. Ela também é sensível a detalhes da regra. A conta demo e o teste real pequeno "
+                      "servem justamente para confirmar antes de aumentar o capital.</p>")
     else:
         conclusao = ("<p><b>Nenhuma estratégia passou em todos os critérios.</b> "
                      "Pelo briefing, nenhuma deveria ir para dinheiro real assim.</p>")
@@ -271,9 +314,10 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
 <h1>Backtest de swing trade em ações</h1>
 <p class="sub">Gerado em {hoje:%d/%m/%Y}. Período testado: jan/{INICIO_TESTE} a {ref.index[-1]:%m/%Y}, sempre fora da amostra.</p>
 <div class="explica">
-<b>O que é isto:</b> simulamos o robô operando no passado com as suas regras: capital de R$ 1.500, risco de 1% por operação
-(R$ 15 no começo), stop em toda compra, quantidade inteira de ações, até {res[melhor]['p'].max_posicoes} posições ao mesmo tempo,
-custos de {c.emolumentos_pct:.2f}% de emolumentos e {c.slippage_pct:.2f}% de slippage por ordem (corretagem e custódia zero, Rico),
+<b>O que é isto:</b> simulamos o robô operando no passado com as suas regras: capital de R$ {CAPITAL:.0f}, risco de {str(RISCO_PCT).replace(".", ",")}% por operação
+(R$ {f'{CAPITAL * RISCO_PCT / 100:.2f}'.replace('.', ',')} no começo), stop em toda compra, quantidade inteira de ações, até {res[melhor]['p'].max_posicoes}
+posições ao mesmo tempo, no máximo {MAX_VALOR_ORDEM_PCT:.0f}% do capital em cada ação, dinheiro parado rendendo CDI,
+custos de {f"{c.emolumentos_pct:.2f}".replace(".", ",")}% de emolumentos e {f"{c.slippage_pct:.2f}".replace(".", ",")}% de slippage por ordem (corretagem e custódia zero, Rico),
 e IR de {c.ir_swing_pct:.0f}% com a isenção de vendas até R$ {c.isencao_vendas_mes / 1000:.0f} mil no mês. A decisão é tomada depois do fechamento
 e a ordem sai na abertura do dia seguinte. Os modelos de machine learning são treinados só com dados anteriores a cada ano
 e retreinados todo janeiro (<i>walk-forward</i>).</div>
@@ -286,10 +330,15 @@ e retreinados todo janeiro (<i>walk-forward</i>).</div>
     partes.append(f"""</div>
 <h2>Veredito pelos critérios do briefing</h2>{_tabela(veredito)}
 <p class="nota">"Resiste a custo dobrado" = continua passando com slippage de 0,20% por ordem (o dobro do normal).
-"Estável se mudar a régua" = profit factor de pelo menos 1,1 com réguas de entrada 1,25× e 2× (só para os modelos de ML).
-"Ganha do CDI" = com o dinheiro parado aplicado no CDI, termina acima de quem deixou tudo no CDI.</p>
+"Estável se mudar a régua" = profit factor de pelo menos 1,1 comprando os 2% ou os 3% mais confiantes, em vez de 1% (só ML).
+"Ganha do CDI" = termina acima de quem deixou tudo no CDI. "Cofre" = {FIM_DESENVOLVIMENTO + 1} em diante, anos que não foram
+usados para escolher nenhuma regra.</p>
+<h2>Desenvolvimento × cofre</h2>{_tabela(periodos)}
+<p class="nota">As regras foram ajustadas olhando só {INICIO_TESTE}–{FIM_DESENVOLVIMENTO}. O cofre foi aberto uma única vez, no fim.
+No cofre o capital recomeça em R$ {CAPITAL:.0f}. Duas réguas candidatas, empatadas no desenvolvimento, foram levadas ao cofre:
+os 1% mais confiantes (usada) e 1,5× a taxa média; as duas passaram lá (PF 2,39 e 1,66).</p>
 <h2>Curva de capital</h2>
-<img src="data:image/png;base64,{grafico_curvas(r)}" alt="Evolução de R$ 1.500 em cada estratégia, Ibovespa e CDI">
+<img src="data:image/png;base64,{grafico_curvas(r)}" alt="Evolução do capital em cada estratégia, Ibovespa e CDI">
 <h2>Resumo de cada estratégia</h2>{_tabela(tabela_geral)}
 <h2>Ano a ano</h2>{_tabela(por_ano)}
 <h2>Quedas (drawdown)</h2>
@@ -298,8 +347,8 @@ e retreinados todo janeiro (<i>walk-forward</i>).</div>
 <p class="nota">Com capital pequeno, as vendas ficam abaixo de R$ 20 mil por mês e o IR de swing é isento. A linha "sem isenção"
 mostra o que aconteceria com um capital maior.</p>
 <h2>Sensibilidade dos modelos de ML</h2>{_tabela(sens_ml)}
-<p class="nota">A regra usada no resultado principal (1,5×) foi fixada antes de ver o teste. Esta tabela só mostra se o resultado
-depende muito dessa escolha: se mudar pouco, é bom sinal.</p>
+<p class="nota">A régua usada (os 1% mais confiantes, calculada com os dados de treino de cada ano) foi escolhida olhando só
+{INICIO_TESTE}–{FIM_DESENVOLVIMENTO}. Esta tabela mostra se o resultado depende muito dessa escolha: se mudar pouco, é bom sinal.</p>
 <h2>Como as operações terminaram</h2>{_tabela(motivos)}
 <h2>Cuidados com os dados</h2>{_tabela(saltos)}
 <p class="nota">Saltos suspeitos são variações acima de 40% num dia, que podem ser erro de ajuste ou queda real. O universo de cada

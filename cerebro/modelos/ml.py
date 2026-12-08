@@ -44,9 +44,15 @@ def lightgbm():
                           colsample_bytree=0.8, reg_lambda=1.0, verbose=-1, random_state=42)
 
 
+QUANTIS = (0.90, 0.95, 0.97, 0.98, 0.99)
+
+
 def walk_forward(v: pd.DataFrame, rotulo: pd.Series, fabrica, anos: range,
-                 horizonte: int = HORIZONTE) -> tuple[pd.Series, pd.DataFrame]:
-    """Devolve (probabilidade prevista fora da amostra, resumo por ano)."""
+                 horizonte: int = HORIZONTE, colunas: list[str] | None = None) -> tuple[pd.Series, pd.DataFrame]:
+    """Devolve (probabilidade prevista fora da amostra, resumo por ano).
+    O resumo guarda também os quantis das probabilidades no próprio treino
+    (ex.: q95 = valor que só 5% dos dias de treino ultrapassaram), usados como régua."""
+    colunas = colunas or COLUNAS_MODELO
     prob = pd.Series(np.nan, index=v.index)
     datas = np.sort(v["data"].unique())
     resumo = []
@@ -62,19 +68,28 @@ def walk_forward(v: pd.DataFrame, rotulo: pd.Series, fabrica, anos: range,
         if not teste.any():
             continue
         modelo = fabrica()
-        x, y = v.loc[treino, COLUNAS_MODELO], rotulo[treino].astype(int)
+        x, y = v.loc[treino, colunas], rotulo[treino].astype(int)
         modelo.fit(x, y)
-        prob[teste] = modelo.predict_proba(v.loc[teste, COLUNAS_MODELO])[:, 1]
+        prob[teste] = modelo.predict_proba(v.loc[teste, colunas])[:, 1]
+        no_treino = modelo.predict_proba(x)[:, 1]
         resumo.append({"ano": ano, "linhas_treino": int(treino.sum()), "taxa_base": float(y.mean()),
-                       "fim_treino": pd.Timestamp(limite_treino).date()})
+                       "fim_treino": pd.Timestamp(limite_treino).date(),
+                       **{f"q{round(q * 100)}": float(np.quantile(no_treino, q)) for q in QUANTIS}})
         log.info("walk-forward %s: treino %s linhas até %s", ano, treino.sum(), pd.Timestamp(limite_treino).date())
     return prob, pd.DataFrame(resumo)
 
 
-def sinais_ml(v: pd.DataFrame, prob: pd.Series, resumo: pd.DataFrame, lift: float = 1.5):
-    """Transforma probabilidades em sinais de compra (saída por stop, alvo ou prazo)."""
-    base = v["data"].dt.year.map(resumo.set_index("ano")["taxa_base"])
-    entrar = (prob >= lift * base) & v["no_universo"] & prob.notna()
+def sinais_ml(v: pd.DataFrame, prob: pd.Series, resumo: pd.DataFrame, lift: float = 1.5,
+              quantil: float | None = None):
+    """Transforma probabilidades em sinais de compra (saída por stop, alvo ou prazo).
+    Régua: `lift` x taxa média do treino, ou (se `quantil` for dado) o quantil das
+    probabilidades no treino, ex.: 0.95 = só os 5% mais confiantes."""
+    ano = v["data"].dt.year
+    if quantil is None:
+        regua = lift * ano.map(resumo.set_index("ano")["taxa_base"])
+    else:
+        regua = ano.map(resumo.set_index("ano")[f"q{round(quantil * 100)}"])
+    entrar = (prob >= regua) & v["no_universo"] & prob.notna()
     s = pd.DataFrame({"data": v["data"], "ativo": v["ativo"], "entrar": entrar,
                       "sair": False, "pontuacao": prob})
     p = Parametros(stop_atr=STOP_ATR, alvo_atr=ALVO_ATR, max_dias=HORIZONTE)

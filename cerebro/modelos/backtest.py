@@ -51,6 +51,7 @@ class Parametros:
     capital: float = 1500.0
     risco_pct: float = 1.0               # perda máxima no stop, % do capital
     max_posicoes: int = 4
+    max_entradas_dia: int | None = None  # novas compras por dia (None = sem limite)
     max_valor_ordem_pct: float = 40.0    # % do capital numa única ordem
     stop_atr: float = 2.0                # stop = entrada - stop_atr x ATR
     alvo_atr: float | None = None        # alvo = entrada + alvo_atr x ATR (None = sem alvo)
@@ -144,8 +145,9 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                 if a in posicoes and not np.isnan(ab[i, col[a]]):
                     vender(a, posicoes[a], ab[i, col[a]] * (1 - slip), i, "sinal")
             patrimonio_ref = patrimonio[i - 1]
+            compras_hoje = 0
             for a in entradas_por_dia.get(i - 1, []):
-                if len(posicoes) >= p.max_posicoes:
+                if len(posicoes) >= p.max_posicoes or (p.max_entradas_dia and compras_hoje >= p.max_entradas_dia):
                     break
                 j = col[a]
                 if a in posicoes or np.isnan(ab[i, j]) or np.isnan(atr[i - 1, j]) or atr[i - 1, j] <= 0:
@@ -164,6 +166,7 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                 valor = qtd * preco_bruto
                 custo_total = valor * (1 + emol) + c.corretagem_por_ordem
                 caixa -= custo_total
+                compras_hoje += 1
                 posicoes[a] = {"i": i, "qtd": qtd, "entrada_adj": entrada_adj, "preco_bruto": preco_bruto,
                                "stop": stop_adj, "custo_total": custo_total, "ultimo_adj": entrada_adj,
                                "alvo": entrada_adj + p.alvo_atr * atr[i - 1, j] if p.alvo_atr else None}
