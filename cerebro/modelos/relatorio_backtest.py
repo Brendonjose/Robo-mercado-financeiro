@@ -300,10 +300,12 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
                 txt += " <b>Porém:</b> " + "; ".join(alertas) + "."
             itens.append(txt + "</li>")
         conclusao = "<ul>" + "".join(itens) + "</ul>"
-        conclusao += ("<p><b>Leitura honesta:</b> a vantagem existe nos dados, mas vem principalmente de comprar o repique "
-                      "depois de dias de pânico no mercado, que são poucos episódios por ano; em vários anos o resultado "
-                      "fica perto do CDI. Ela também é sensível a detalhes da regra. A conta demo e o teste real pequeno "
-                      "servem justamente para confirmar antes de aumentar o capital.</p>")
+        conclusao += ("<p><b>Leitura honesta:</b> a vantagem existe nos dados. O modelo compra principalmente ações que já "
+                      "estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado "
+                      "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). As operações feitas com o Ibovespa "
+                      "em queda foram poucas e, no total, perderam. Em vários anos o resultado fica perto do CDI, e ele é "
+                      "sensível a detalhes da regra. A conta demo e o teste real pequeno servem justamente para confirmar "
+                      "antes de aumentar o capital.</p>")
     else:
         conclusao = ("<p><b>Nenhuma estratégia passou em todos os critérios.</b> "
                      "Pelo briefing, nenhuma deveria ir para dinheiro real assim.</p>")
