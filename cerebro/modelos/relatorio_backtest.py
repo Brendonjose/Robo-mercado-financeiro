@@ -44,6 +44,7 @@ CAPITAL = 750.0
 RISCO_PCT = 1.5
 MAX_VALOR_ORDEM_PCT = 25.0      # no máximo 25% do capital numa ação (protege de gaps como o de 26/10/2026)
 QUANTIL = 0.99                  # ML: compra só os 1% mais confiantes (régua calculada no treino)
+RETREINO_MESES = 3              # retreino trimestral (decidido 09/12/2026)
 # paleta categórica validada (daltonismo); contraste baixo -> rótulos diretos + tabelas
 CORES = {"Cruzamento de médias": "#257de0", "IFR2": "#f47230",
          "Regressão logística": "#00b894", "LightGBM": "#f2a600"}
@@ -93,7 +94,7 @@ def rodar() -> dict:
     estrategias["IFR2"] = (s, _ajustar(p), None)
     for nome, fabrica in [("Regressão logística", ml.regressao_logistica), ("LightGBM", ml.lightgbm)]:
         log.info("walk-forward %s", nome)
-        prob, resumo = ml.walk_forward(v, rotulo, fabrica, anos)
+        prob, resumo = ml.walk_forward(v, rotulo, fabrica, anos, meses=RETREINO_MESES)
         s, p = ml.sinais_ml(v, prob, resumo, quantil=QUANTIL)
         estrategias[nome] = (s, _ajustar(p), (prob, resumo))
 
@@ -322,7 +323,7 @@ posições ao mesmo tempo, no máximo {MAX_VALOR_ORDEM_PCT:.0f}% do capital em c
 custos de {f"{c.emolumentos_pct:.2f}".replace(".", ",")}% de emolumentos e {f"{c.slippage_pct:.2f}".replace(".", ",")}% de slippage por ordem (corretagem e custódia zero, Rico),
 e IR de {c.ir_swing_pct:.0f}% com a isenção de vendas até R$ {c.isencao_vendas_mes / 1000:.0f} mil no mês. A decisão é tomada depois do fechamento
 e a ordem sai na abertura do dia seguinte. Os modelos de machine learning são treinados só com dados anteriores a cada ano
-e retreinados todo janeiro (<i>walk-forward</i>).</div>
+e retreinados a cada 3 meses (<i>walk-forward</i>).</div>
 <h2>Conclusão</h2>{conclusao}
 <div class="cartoes">"""]
     for n in res:

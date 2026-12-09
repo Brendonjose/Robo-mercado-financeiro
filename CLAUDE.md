@@ -124,7 +124,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 5. Modelos separados de day trade e swing.
 6. Relatório para leigo: lucro líquido, taxa de acerto, profit factor, drawdown máximo, nº de operações, curva de capital.
 7. Critérios mínimos para ir ao real: profit factor ≥ 1,2 após custos, drawdown máximo ≤ 15%, ≥ 100 operações fora da amostra.
-8. Re-treino periódico com versão e data; só promover modelo melhor fora da amostra.
+8. Re-treino periódico (**a cada 3 meses**, decidido 09/12/2026) com versão e data; só promover modelo melhor fora da amostra.
 9. Se nada passar, dizer claramente.
 
 ---
@@ -160,7 +160,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | ✅ Concluída (06/12/2026) |
 | **2A. Servidor do cérebro** | EC2 Linux, bot do Telegram 24 h | ✅ Concluída (07/12/2026) |
 | **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 | ✅ Concluída (07/12/2026). Gravador intradiário do MT5: retomado em 08/12/2026 (MT5 demo da Rico) |
-| **3. Backtest swing** | 4 abordagens (médias, IFR2, regressão logística, LightGBM), walk-forward 2018–2026, rodando no ambiente do Claude Code | ✅ Concluída (08/12/2026). Escolhida: **regressão logística** (régua dos 1% mais confiantes, risco 1,5%, máx. 25% por ação). PF 1,68, queda 12%, 344 op.; cofre 2024–2026 PF 2,39 |
+| **3. Backtest swing** | 4 abordagens (médias, IFR2, regressão logística, LightGBM), walk-forward 2018–2026, rodando no ambiente do Claude Code | ✅ Concluída (08/12/2026). Escolhida: **regressão logística** (régua dos 1% mais confiantes, risco 1,5%, máx. 25% por ação, **retreino a cada 3 meses**). PF 1,59, queda 9%, 359 op.; cofre 2024–2026 PF 2,13 |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | Painel no celular e resumo diário chegando |
 | **5. Demo** | Pregões em conta demo do MT5 | Nenhum erro de ordem, stop ou fechamento |
 | **6. Real – 1 mês** | R$ 1–2 mil, swing em ações | 1 mês com relatório semanal |

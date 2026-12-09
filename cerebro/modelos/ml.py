@@ -48,23 +48,26 @@ QUANTIS = (0.90, 0.95, 0.97, 0.98, 0.99)
 
 
 def walk_forward(v: pd.DataFrame, rotulo: pd.Series, fabrica, anos: range,
-                 horizonte: int = HORIZONTE, colunas: list[str] | None = None) -> tuple[pd.Series, pd.DataFrame]:
+                 horizonte: int = HORIZONTE, colunas: list[str] | None = None,
+                 meses: int = 12) -> tuple[pd.Series, pd.DataFrame]:
     """Devolve (probabilidade prevista fora da amostra, resumo por ano).
     O resumo guarda também os quantis das probabilidades no próprio treino
     (ex.: q95 = valor que só 5% dos dias de treino ultrapassaram), usados como régua."""
     colunas = colunas or COLUNAS_MODELO
+    assert 12 % meses == 0, "meses deve dividir 12 (1, 2, 3, 4, 6 ou 12)"
+    janelas = [pd.Timestamp(f"{ano}-{m:02d}-01") for ano in anos for m in range(1, 13, meses)]
     prob = pd.Series(np.nan, index=v.index)
     datas = np.sort(v["data"].unique())
     resumo = []
     apto = v["no_universo"] & rotulo.notna()
-    for ano in anos:
-        inicio = pd.Timestamp(f"{ano}-01-01")
+    for inicio in janelas:
+        fim = inicio + pd.DateOffset(months=meses)
         anteriores = datas[datas < np.datetime64(inicio)]
         if len(anteriores) <= horizonte + 1:
             continue
         limite_treino = anteriores[-(horizonte + 2)]          # purga do horizonte
         treino = apto & (v["data"] <= limite_treino)
-        teste = (v["data"] >= inicio) & (v["data"] < pd.Timestamp(f"{ano + 1}-01-01"))
+        teste = (v["data"] >= inicio) & (v["data"] < fim)
         if not teste.any():
             continue
         modelo = fabrica()
@@ -72,10 +75,10 @@ def walk_forward(v: pd.DataFrame, rotulo: pd.Series, fabrica, anos: range,
         modelo.fit(x, y)
         prob[teste] = modelo.predict_proba(v.loc[teste, colunas])[:, 1]
         no_treino = modelo.predict_proba(x)[:, 1]
-        resumo.append({"ano": ano, "linhas_treino": int(treino.sum()), "taxa_base": float(y.mean()),
+        resumo.append({"ano": inicio.year, "inicio": inicio, "linhas_treino": int(treino.sum()), "taxa_base": float(y.mean()),
                        "fim_treino": pd.Timestamp(limite_treino).date(),
                        **{f"q{round(q * 100)}": float(np.quantile(no_treino, q)) for q in QUANTIS}})
-        log.info("walk-forward %s: treino %s linhas até %s", ano, treino.sum(), pd.Timestamp(limite_treino).date())
+        log.info("walk-forward %s: treino %s linhas até %s", inicio.date(), treino.sum(), pd.Timestamp(limite_treino).date())
     return prob, pd.DataFrame(resumo)
 
 
@@ -84,11 +87,16 @@ def sinais_ml(v: pd.DataFrame, prob: pd.Series, resumo: pd.DataFrame, lift: floa
     """Transforma probabilidades em sinais de compra (saída por stop, alvo ou prazo).
     Régua: `lift` x taxa média do treino, ou (se `quantil` for dado) o quantil das
     probabilidades no treino, ex.: 0.95 = só os 5% mais confiantes."""
-    ano = v["data"].dt.year
-    if quantil is None:
-        regua = lift * ano.map(resumo.set_index("ano")["taxa_base"])
+    coluna = "taxa_base" if quantil is None else f"q{round(quantil * 100)}"
+    fator = lift if quantil is None else 1.0
+    if "inicio" in resumo:
+        # cada dia usa a régua do modelo em vigor (o último treinado antes dele)
+        r = resumo[["inicio", coluna]].sort_values("inicio")
+        d = pd.DataFrame({"data": v["data"].to_numpy(), "ordem": np.arange(len(v))}).sort_values("data")
+        d = pd.merge_asof(d, r, left_on="data", right_on="inicio").sort_values("ordem")
+        regua = pd.Series(fator * d[coluna].to_numpy(), index=v.index)
     else:
-        regua = ano.map(resumo.set_index("ano")[f"q{round(quantil * 100)}"])
+        regua = fator * v["data"].dt.year.map(resumo.set_index("ano")[coluna])
     entrar = (prob >= regua) & v["no_universo"] & prob.notna()
     s = pd.DataFrame({"data": v["data"], "ativo": v["ativo"], "entrar": entrar,
                       "sair": False, "pontuacao": prob})

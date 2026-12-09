@@ -43,3 +43,21 @@ def test_sinais_ml_exige_probabilidade_acima_da_base():
     s, p = ml.sinais_ml(v, prob, resumo, lift=1.5)
     assert s["ativo"].tolist() == ["A"]          # B abaixo de 1,5 x 15%; C fora do universo
     assert p.alvo_atr == ml.ALVO_ATR
+
+
+def test_walk_forward_trimestral_sem_futuro():
+    datas = pd.bdate_range("2016-01-01", "2018-12-31")
+    v = pd.DataFrame({"data": datas, "ativo": "AAA", "no_universo": True})
+    for c in COLUNAS_MODELO:
+        v[c] = 0.0
+    rotulo = pd.Series(np.arange(len(v)) % 2, index=v.index, dtype=float)
+    Espiao.vistos = []
+    prob, resumo = ml.walk_forward(v, rotulo, Espiao, range(2018, 2019), horizonte=10, meses=3)
+    assert len(resumo) == 4 and len(Espiao.vistos) == 4
+    for inicio, idx in zip(resumo["inicio"], Espiao.vistos):
+        ultimo = v.loc[idx, "data"].max()
+        assert (v.loc[v["data"] < inicio, "data"] > ultimo).sum() >= 11
+    # régua trocada a cada trimestre
+    resumo["taxa_base"] = [0.1, 0.2, 0.3, 0.4]
+    s, _ = ml.sinais_ml(v, pd.Series(0.35, index=v.index), resumo, lift=1.0)
+    assert s["data"].min() >= pd.Timestamp("2018-01-01") and s["data"].max() < pd.Timestamp("2018-10-01")

@@ -153,3 +153,13 @@ def test_limite_de_compras_por_dia():
     s = sinais([(0, "AAA", True, False, 1), (0, "BBB", True, False, 3), (0, "CCC", True, False, 2)])
     r = simular(mercado(barras), s, Parametros(max_entradas_dia=1, max_dias=1, custos=SEM_CUSTO))
     assert r.operacoes["ativo"].tolist() == ["BBB"]
+
+
+def test_posicoes_abertas_no_fim():
+    m = mercado({"AAA": [PLANO, PLANO, (10, 11, 9.5, 11)]})
+    r = simular(m, sinais([(0, "AAA", True, False, 1)]), Parametros(alvo_atr=3.0, custos=SEM_CUSTO))
+    assert r.operacoes.empty
+    ab = r.abertas.iloc[0]
+    assert (ab["ativo"], ab["qtd"], ab["dias"]) == ("AAA", 7, 1)
+    assert ab["stop"] == pytest.approx(8) and ab["alvo"] == pytest.approx(13)
+    assert ab["valor_atual"] == pytest.approx(77)

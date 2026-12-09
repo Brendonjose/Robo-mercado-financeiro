@@ -66,6 +66,7 @@ class Resultado:
     patrimonio: pd.Series                # valor da carteira em cada fechamento
     operacoes: pd.DataFrame              # uma linha por operação fechada
     impostos: pd.DataFrame               # IR pago por mês
+    abertas: pd.DataFrame = field(default_factory=pd.DataFrame)  # posições ainda abertas no fim
 
 
 def _tabela(mercado: pd.DataFrame, coluna: str) -> pd.DataFrame:
@@ -204,8 +205,13 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                                  "isento": isento, "ir": round(ir, 2)})
         patrimonio[i] = valor_carteira(i)
 
+    abertas = pd.DataFrame([{"ativo": a, "entrada": datas[pos["i"]], "qtd": pos["qtd"],
+                             "preco_entrada": pos["preco_bruto"], "stop": pos["stop"] / fat[pos["i"], col[a]],
+                             "alvo": pos["alvo"] / fat[pos["i"], col[a]] if pos["alvo"] else None,
+                             "valor_atual": pos["qtd"] * pos["preco_bruto"] * (pos["ultimo_adj"] / pos["entrada_adj"]),
+                             "dias": len(datas) - 1 - pos["i"]} for a, pos in posicoes.items()])
     return Resultado(patrimonio=pd.Series(patrimonio, index=datas),
-                     operacoes=pd.DataFrame(operacoes), impostos=pd.DataFrame(impostos))
+                     operacoes=pd.DataFrame(operacoes), impostos=pd.DataFrame(impostos), abertas=abertas)
 
 
 def metricas(r: Resultado, capital: float) -> dict:
