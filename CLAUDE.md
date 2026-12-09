@@ -13,7 +13,7 @@
 | Ativos operáveis no teste real | **Somente ações** (inclusive fracionário). WIN e WDO só monitorados (o risco por operação não cabe no capital) |
 | Risco por operação | **1,5% do capital** (decidido 08/12/2026; R$ 11,25 com R$ 750). Máx. 25% do capital por ação |
 | Stop diário | 2% do capital |
-| Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5) decidido só na Fase 5** (notebook, Windows na AWS ou VPS em São Paulo). Cérebro e executor conversam por API |
+| Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5): computador do Brendon** (projeto num SSD próprio; decidido 09/12/2026, reavaliar na Fase 6 — alternativa: Windows na AWS ligado só no pregão). Cérebro e executor conversam por API |
 | Custo alvo | Até ~R$ 100–150/mês na operação (confirmar preços antes de contratar) |
 | Stops | Toda ordem com stop **registrado na corretora** (não só vigiado pelo script) |
 | Corretoras futuras | Executor com "adaptador de corretora" para depois incluir exterior e cripto sem reescrever o robô |
