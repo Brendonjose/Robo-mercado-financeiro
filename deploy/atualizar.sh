@@ -27,4 +27,11 @@ sudo systemctl enable --now robo-coleta.timer >/dev/null
 echo "==> Reiniciando o bot"
 sudo systemctl restart robo-telegram
 sudo systemctl --no-pager --lines=0 status robo-telegram | head -3
+if systemctl is-enabled --quiet robo-painel 2>/dev/null; then
+    echo "==> Reiniciando o painel"
+    sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" deploy/robo-painel.service \
+        | sudo tee /etc/systemd/system/robo-painel.service >/dev/null
+    sudo systemctl daemon-reload
+    sudo systemctl restart robo-painel
+fi
 echo "Atualizado."

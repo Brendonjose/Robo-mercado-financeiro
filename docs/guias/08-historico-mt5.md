@@ -43,7 +43,7 @@ por dentro e **para de funcionar quando a pasta muda de lugar**. Basta recriar:
    ```
    python -m pytest
    ```
-   ✅ Esperado: `104 passed` (alguns testes podem aparecer como `skipped` no Windows; tudo bem).
+   ✅ Esperado: `110 passed` (alguns testes podem aparecer como `skipped` no Windows; tudo bem).
 
 > Confira também que o arquivo `.env` foi junto para a pasta nova (`dir .env` deve mostrá-lo).
 > E se a pasta antiga do OneDrive ainda existir, pode apagá-la depois que tudo funcionar aqui.

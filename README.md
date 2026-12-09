@@ -16,6 +16,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 6. [Ligar a coleta de dados no servidor](docs/guias/06-dados-no-servidor.md)
 7. [Testar o MetaTrader 5 (conta demo da Rico)](docs/guias/07-teste-mt5-demo.md)
 8. [Projeto no SSD novo e histórico intradiário do MT5](docs/guias/08-historico-mt5.md)
+9. [Painel web no celular (HTTPS + senha)](docs/guias/09-painel-web.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
