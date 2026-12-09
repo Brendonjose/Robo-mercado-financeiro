@@ -99,6 +99,13 @@ def main() -> int:
     try:
         texto = rodar()
     except Exception as e:
+        if type(e).__name__ == "NoCredentialsError":
+            texto = ("Backup local feito, mas o envio ao S3 falhou: o servidor não tem permissão da AWS. "
+                     "Entregue a função robo-backup-servidor ao servidor (Guia 10, passo 3.3).")
+            log.error(texto)
+            avisos.enviar(f"⚠️ {texto}")
+            print(texto)
+            return 1
         log.exception("backup falhou")
         avisos.enviar(f"⚠️ Backup diário falhou: {type(e).__name__}: {str(e)[:200]}")
         print(f"Backup falhou: {e}")

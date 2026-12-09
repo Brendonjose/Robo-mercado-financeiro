@@ -114,7 +114,7 @@ As outras rotas da API recusam qualquer um sem o token.
 
 | Mensagem | O que fazer |
 | --- | --- |
-| `Unable to locate credentials` / `NoCredentialsError` | A função não foi entregue ao servidor: refaça o passo 3.3 e espere 1 minuto |
+| `Unable to locate credentials` / `NoCredentialsError` / "não tem permissão da AWS" | A função não foi entregue ao servidor: refaça o passo 3.3 e espere 1 minuto. Para conferir, rode no servidor o comando `bash deploy/conferir_funcao_aws.sh` (deve mostrar `robo-backup-servidor`) |
 | `AccessDenied` | O nome do bucket na política (passo 3.2) não bate com o do `.env`. Confira as 2 trocas |
 | `NoSuchBucket` | Nome do bucket errado no `.env` |
 | `AccessDenied` de repente, num backup que funcionava | Confira se o projeto atingiu o **limite de gastos**: AWS Settings → **Billing** |
