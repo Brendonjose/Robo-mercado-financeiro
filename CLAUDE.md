@@ -8,12 +8,12 @@
 
 | Tema | Decisão |
 | --- | --- |
-| Corretora | **Rico**. Pendente: confirmar se o MetaTrader 5 está liberado na conta (ações e futuros) e se há custo |
+| Corretora | **Rico** para custos: corretagem R$ 0 e custódia R$ 0 (confirmado 07/12/2026). **MT5 disponível na Rico** (confirmado 08/12/2026): começar pela conta demo |
 | Prioridade | **Swing trade em ações primeiro.** Day trade fica para depois (fase 7+) |
 | Ativos operáveis no teste real | **Somente ações** (inclusive fracionário). WIN e WDO só monitorados (o risco por operação não cabe no capital) |
-| Risco por operação | **1% do capital** (R$ 15 com R$ 1.500) |
+| Risco por operação | **1,5% do capital** (decidido 08/12/2026; R$ 11,25 com R$ 750). Máx. 25% do capital por ação |
 | Stop diário | 2% do capital |
-| Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5) decidido só na Fase 5** (notebook, Windows na AWS ou VPS em São Paulo). Cérebro e executor conversam por API |
+| Hospedagem | **Atualizado em 06/12/2026:** cérebro (coleta, dados, Telegram, depois painel) numa **EC2 Linux t4g.small em us-east-1**, paga com os ~US$ 150 de créditos da conta AWS nova. **Executor Windows (MT5): computador do Brendon** (projeto num SSD próprio; decidido 09/12/2026, reavaliar na Fase 6 — alternativa: Windows na AWS ligado só no pregão). Cérebro e executor conversam por API |
 | Custo alvo | Até ~R$ 100–150/mês na operação (confirmar preços antes de contratar) |
 | Stops | Toda ordem com stop **registrado na corretora** (não só vigiado pelo script) |
 | Corretoras futuras | Executor com "adaptador de corretora" para depois incluir exterior e cripto sem reescrever o robô |
@@ -124,7 +124,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 5. Modelos separados de day trade e swing.
 6. Relatório para leigo: lucro líquido, taxa de acerto, profit factor, drawdown máximo, nº de operações, curva de capital.
 7. Critérios mínimos para ir ao real: profit factor ≥ 1,2 após custos, drawdown máximo ≤ 15%, ≥ 100 operações fora da amostra.
-8. Re-treino periódico com versão e data; só promover modelo melhor fora da amostra.
+8. Re-treino periódico (**a cada 3 meses**, decidido 09/12/2026) com versão e data; só promover modelo melhor fora da amostra.
 9. Se nada passar, dizer claramente.
 
 ---
@@ -134,7 +134,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | Regra | Valor inicial (configurável em `config/risco.yaml`) |
 | --- | --- |
 | Stop diário | 2% do capital → zera day trade, para até o dia seguinte, avisa |
-| Risco por operação | **1% do capital** |
+| Risco por operação | **1,5% do capital** |
 | Toda ordem nasce com stop | Stop registrado na corretora |
 | Day trade zerado no fim do dia | Horário configurável (confirmar horários B3 vigentes) |
 | Limites | Máx. posições abertas, ordens/dia, tamanho por ordem |
@@ -158,9 +158,9 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | --- | --- | --- |
 | **0. Planejamento** | Briefing revisado, arquitetura, custos | ✅ Aprovado |
 | **1. Ambiente** | Estrutura do projeto, config, guias, bot do Telegram básico | ✅ Concluída (06/12/2026) |
-| **2A. Servidor do cérebro** | EC2 Linux, bot do Telegram 24 h | Bot respondendo com o notebook desligado |
-| **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 + gravador intradiário do MT5 no notebook | Histórico salvo e conferido |
-| **3. Backtest swing** | 3+ abordagens com relatório simples | Brendon escolher a abordagem |
+| **2A. Servidor do cérebro** | EC2 Linux, bot do Telegram 24 h | ✅ Concluída (07/12/2026) |
+| **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 | ✅ Concluída (07/12/2026). Gravador intradiário do MT5: retomado em 08/12/2026 (MT5 demo da Rico) |
+| **3. Backtest swing** | 4 abordagens (médias, IFR2, regressão logística, LightGBM), walk-forward 2018–2026, rodando no ambiente do Claude Code | ✅ Concluída (08/12/2026). Escolhida: **regressão logística** (régua dos 1% mais confiantes, risco 1,5%, máx. 25% por ação, **retreino a cada 3 meses**). PF 1,59, queda 9%, 359 op.; cofre 2024–2026 PF 2,13 |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | Painel no celular e resumo diário chegando |
 | **5. Demo** | Pregões em conta demo do MT5 | Nenhum erro de ordem, stop ou fechamento |
 | **6. Real – 1 mês** | R$ 1–2 mil, swing em ações | 1 mês com relatório semanal |

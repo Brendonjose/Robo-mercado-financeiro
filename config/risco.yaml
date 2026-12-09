@@ -2,10 +2,10 @@
 # o modelo não consegue desligá-las.
 # Percentuais são sobre o capital atual.
 
-capital_inicial: 1500           # R$ — valor do teste real
-risco_por_operacao_pct: 1.0     # perda máxima aceita em uma operação (1% = R$ 15)
+capital_inicial: 750            # R$ — valor do teste real (em estudo: R$ 500 swing + R$ 250 day trade)
+risco_por_operacao_pct: 1.5     # perda máxima aceita em uma operação (1,5% de R$ 750 = R$ 11,25)
 stop_diario_pct: 2.0            # perdeu isso no dia -> para até o dia seguinte
-max_posicoes_abertas: 3
+max_posicoes_abertas: 4         # igual ao backtest da Fase 3
 max_ordens_por_dia: 6
-max_valor_por_ordem_pct: 40     # nenhuma ordem pode usar mais que 40% do capital
+max_valor_por_ordem_pct: 25     # nenhuma ação pode passar de 25% do capital (proteção contra gaps)
 stop_obrigatorio: true          # toda ordem nasce com stop loss na corretora

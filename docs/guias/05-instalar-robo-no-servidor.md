@@ -37,7 +37,7 @@ printf "Host github.com\n  IdentityFile ~/.ssh/github_robo\n" >> ~/.ssh/config
 ## 2. Baixar o projeto
 Este comando baixa o projeto para a pasta `robo-trader`. Se ele perguntar `Are you sure...`, digite `yes`:
 ```
-git clone -b claude/eloquent-carson-pkk7ha git@github.com:Brendonjose/Rob--mercado-financeito.git robo-trader
+git clone -b claude/eloquent-carson-pkk7ha git@github.com:Brendonjose/Robo-mercado-financeiro.git robo-trader
 ```
 Entre na pasta:
 ```

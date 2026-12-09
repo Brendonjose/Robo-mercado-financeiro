@@ -55,7 +55,7 @@ def texto_status(estado: EstadoRobo, cfg: Configuracao, ambiente: str) -> str:
         f"Stop diário: {r.stop_diario_pct}% (R$ {perda_dia:,.2f})\n"
         f"Opera: {', '.join(operaveis) or 'nada'}\n"
         f"Só monitora: {', '.join(cfg.futuros_monitorados()) or 'nada'}\n\n"
-        "Fase 1: o robô ainda não envia ordens."
+        "Fase 4: carteira simulada (decisão diária do swing). Nenhuma ordem real é enviada."
     )
 
 
@@ -78,8 +78,14 @@ def executar_retomar(estado: EstadoRobo) -> str:
 def texto_resumo(estado: EstadoRobo) -> str:
     eventos = estado.ultimos_eventos(5)
     linhas = [f"• {e['data_hora']} — {e['tipo']}: {e['detalhe']}" for e in eventos]
+    try:
+        from cerebro.modelos.diario import Carteira
+        from comum.estado import CAMINHO_PADRAO
+        carteira = Carteira(getattr(estado, "_caminho", None) or CAMINHO_PADRAO)
+        ultimo = carteira.ultimo_resumo()
+    except Exception:
+        ultimo = None
     return (
-        "📊 Resumo\n"
-        "Operações: nenhuma ainda (o robô começa a operar na Fase 5/6).\n\n"
-        "Últimos eventos:\n" + ("\n".join(linhas) if linhas else "• nenhum")
+        (ultimo or "📊 Resumo\nCarteira simulada: nenhuma decisão ainda (a primeira sai após a coleta das 21h30).")
+        + "\n\nÚltimos eventos:\n" + ("\n".join(linhas) if linhas else "• nenhum")
     )

@@ -1,0 +1,14 @@
+# Configuração do painel (Streamlit). Lida automaticamente quando o painel roda a partir da raiz do projeto.
+[client]
+toolbarMode = "minimal"      # esconde o botão "Deploy" e o menu de desenvolvedor
+
+[browser]
+gatherUsageStats = false     # não envia estatísticas de uso para o Streamlit
+
+[server]
+headless = true
+address = "127.0.0.1"        # só aceita conexões de dentro do servidor; o Caddy faz a ponte com HTTPS e senha
+port = 8501
+
+[theme]
+primaryColor = "#257de0"

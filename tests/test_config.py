@@ -14,7 +14,7 @@ RISCO_OK = {
 
 def test_config_do_projeto_carrega():
     cfg = carregar_config()
-    assert cfg.risco.risco_por_operacao_pct == 1.0
+    assert cfg.risco.risco_por_operacao_pct == 1.5
     assert cfg.opera_acoes()
     # decisão da Fase 0: futuros só monitorados no teste real
     assert cfg.futuros_operaveis() == []

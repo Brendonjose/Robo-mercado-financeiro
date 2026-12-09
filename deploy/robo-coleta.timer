@@ -1,0 +1,12 @@
+# Agenda da coleta: segunda a sábado às 21:30 (horário do servidor = Brasília).
+# A B3 publica o arquivo do pregão no começo da noite. Sábado faz a renovação completa.
+# Persistent=true: se o servidor estava desligado no horário, roda assim que ligar.
+[Unit]
+Description=Agenda da coleta de dados do Robo Trader
+
+[Timer]
+OnCalendar=Mon..Sat 21:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

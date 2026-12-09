@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Em andamento: Fase 2A — servidor do cérebro na AWS. O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade) concluída: estratégia escolhida, regressão logística. Próximo: teste do MT5 (conta demo da Rico) e Fase 4. O robô ainda **não envia ordens**.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
@@ -13,6 +13,10 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 3. [Verificar o MetaTrader 5 na Rico](docs/guias/03-metatrader5-rico.md)
 4. [Preparar a AWS e criar o servidor (EC2)](docs/guias/04-criar-ec2-aws.md)
 5. [Instalar o robô no servidor](docs/guias/05-instalar-robo-no-servidor.md)
+6. [Ligar a coleta de dados no servidor](docs/guias/06-dados-no-servidor.md)
+7. [Testar o MetaTrader 5 (conta demo da Rico)](docs/guias/07-teste-mt5-demo.md)
+8. [Projeto no SSD novo e histórico intradiário do MT5](docs/guias/08-historico-mt5.md)
+9. [Painel web no celular (HTTPS + senha)](docs/guias/09-painel-web.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -20,6 +24,11 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | --- | --- |
 | Rodar os testes | `python -m pytest` |
 | Ligar o bot do Telegram | `python -m cerebro.telegram.bot` |
+| Atualizar todos os dados | `python -m cerebro.coleta.atualizar` |
+| Relatório de qualidade dos dados | `python -m cerebro.dados.relatorio_qualidade --enviar` |
+| Relatório de backtest (Fase 3, ~2 min) | `python -m cerebro.modelos.relatorio_backtest --enviar` |
+| Testar o MetaTrader 5 (só no Windows) | `python -m executor.corretoras.teste_mt5` |
+| Baixar histórico intradiário do MT5 (só no Windows) | `python -m executor.corretoras.historico_mt5` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |

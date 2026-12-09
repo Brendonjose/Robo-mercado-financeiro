@@ -27,8 +27,8 @@ def test_parar_retomar(tmp_path):
 def test_status_mostra_valores_de_risco(tmp_path):
     texto = comandos.texto_status(EstadoRobo(tmp_path / "robo.db"), carregar_config(), "desenvolvimento")
     assert "PARADO" in texto
-    assert "R$ 15.00" in texto      # 1% de 1500
-    assert "R$ 30.00" in texto      # 2% de 1500
+    assert "R$ 11.25" in texto      # 1,5% de 750
+    assert "R$ 15.00" in texto      # 2% de 750
     assert "WDO" in texto
     assert "Máquina:" in texto      # mostra se respondeu o notebook ou o servidor
 

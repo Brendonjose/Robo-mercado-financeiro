@@ -31,7 +31,7 @@ cd C:\
 ```
 Este comando baixa o projeto do GitHub para uma pasta chamada `robo-trader`:
 ```
-git clone -b claude/eloquent-carson-pkk7ha https://github.com/brendonjose/rob--mercado-financeito.git robo-trader
+git clone -b claude/eloquent-carson-pkk7ha https://github.com/Brendonjose/Robo-mercado-financeiro.git robo-trader
 ```
 > Se abrir uma janela pedindo login no GitHub, faça o login no navegador. É normal: o repositório é seu e é privado.
 
