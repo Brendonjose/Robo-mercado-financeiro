@@ -1,0 +1,10 @@
+# Backup todo dia às 23:45 (depois da coleta e da decisão das 21:30).
+[Unit]
+Description=Agenda do backup do Robo Trader
+
+[Timer]
+OnCalendar=*-*-* 23:45
+Persistent=true
+
+[Install]
+WantedBy=timers.target

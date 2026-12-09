@@ -36,6 +36,11 @@ class EstadoRobo:
                 data_hora TEXT NOT NULL,
                 tipo TEXT NOT NULL,
                 detalhe TEXT NOT NULL)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS contatos (
+                origem TEXT PRIMARY KEY,
+                data_hora TEXT NOT NULL,
+                mt5_conectado INTEGER NOT NULL,
+                detalhe TEXT NOT NULL)""")
             c.execute("INSERT OR IGNORE INTO estado VALUES (1, 0, ?, ?)",
                       ("aguardando a primeira liberação (/retomar)", agora()))
 
@@ -70,3 +75,20 @@ class EstadoRobo:
             linhas = c.execute("SELECT data_hora, tipo, detalhe FROM eventos "
                                "ORDER BY id DESC LIMIT ?", (n,)).fetchall()
         return [{"data_hora": d, "tipo": t, "detalhe": x} for d, t, x in linhas]
+
+    def registrar_evento(self, tipo: str, detalhe: str) -> None:
+        with self._conectar() as c:
+            c.execute("INSERT INTO eventos (data_hora, tipo, detalhe) VALUES (?, ?, ?)",
+                      (agora(), tipo, detalhe))
+
+    def registrar_contato(self, origem: str, mt5_conectado: bool, detalhe: str = "") -> None:
+        """Heartbeat: o executor avisa que está vivo (e se o MT5 está conectado)."""
+        with self._conectar() as c:
+            c.execute("INSERT OR REPLACE INTO contatos VALUES (?, ?, ?, ?)",
+                      (origem, agora(), int(mt5_conectado), detalhe))
+
+    def ultimo_contato(self, origem: str = "executor") -> dict | None:
+        with self._conectar() as c:
+            r = c.execute("SELECT data_hora, mt5_conectado, detalhe FROM contatos WHERE origem = ?",
+                          (origem,)).fetchone()
+        return {"data_hora": r[0], "mt5_conectado": bool(r[1]), "detalhe": r[2]} if r else None

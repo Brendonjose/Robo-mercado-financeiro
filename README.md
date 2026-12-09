@@ -17,6 +17,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 7. [Testar o MetaTrader 5 (conta demo da Rico)](docs/guias/07-teste-mt5-demo.md)
 8. [Projeto no SSD novo e histórico intradiário do MT5](docs/guias/08-historico-mt5.md)
 9. [Painel web no celular (HTTPS + senha)](docs/guias/09-painel-web.md)
+10. [API do cérebro e backup diário na AWS (S3)](docs/guias/10-api-e-backup.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -29,6 +30,7 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | Relatório de backtest (Fase 3, ~2 min) | `python -m cerebro.modelos.relatorio_backtest --enviar` |
 | Testar o MetaTrader 5 (só no Windows) | `python -m executor.corretoras.teste_mt5` |
 | Baixar histórico intradiário do MT5 (só no Windows) | `python -m executor.corretoras.historico_mt5` |
+| Fazer um backup agora (servidor) | `python -m comum.backup` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |

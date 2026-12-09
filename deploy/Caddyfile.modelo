@@ -1,15 +1,22 @@
-# Modelo do Caddy (HTTPS automático + login). O instalar_painel.sh troca os __CAMPOS__.
+# Modelo do Caddy (HTTPS automático). O instalar_painel.sh troca os __CAMPOS__.
+#   /api/...  -> API do cérebro (protegida pelo token da API, para o executor)
+#   o resto   -> painel (protegido por usuário e senha)
 __DOMINIO__ {
 	encode gzip
-	basicauth {
-		__USUARIO__ __HASH__
-	}
-	reverse_proxy 127.0.0.1:8501
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		X-Frame-Options SAMEORIGIN
 		Referrer-Policy no-referrer
 		-Server
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		basicauth {
+			__USUARIO__ __HASH__
+		}
+		reverse_proxy 127.0.0.1:8501
 	}
 }

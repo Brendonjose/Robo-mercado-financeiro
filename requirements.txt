@@ -24,3 +24,7 @@ lightgbm               # árvores de decisão (comparação)
 
 # Fase 4 — painel web
 streamlit>=1.40        # painel no navegador (inclui o altair, dos gráficos)
+fastapi>=0.110         # API do cérebro (conversa com o executor)
+uvicorn>=0.30          # servidor da API
+httpx>=0.27            # usado nos testes da API
+boto3>=1.34            # envio do backup para o S3 da AWS

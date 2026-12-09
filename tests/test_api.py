@@ -1,0 +1,79 @@
+"""API do cérebro: token obrigatório, plano do dia e heartbeat do executor."""
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from cerebro.api import servidor
+from cerebro.modelos.backtest import Resultado
+from cerebro.modelos.diario import Carteira
+from comum.estado import EstadoRobo
+
+TOKEN = "t" * 40
+
+
+@pytest.fixture
+def cliente(tmp_path, monkeypatch):
+    caminho = tmp_path / "robo.db"
+    c = Carteira(caminho)
+    c.gravar("2026-12-04", pd.DataFrame(columns=["ativo", "prob", "regua"]), "logistica_2026T4", True)
+    datas = pd.bdate_range("2026-12-01", "2026-12-04")
+    abertas = pd.DataFrame([{"ativo": "VALE3", "entrada": datas[1], "qtd": 3, "preco_entrada": 60.0,
+                             "stop": 57.0, "alvo": float("nan"), "valor_atual": 182.0, "dias": 2}])
+    r = Resultado(patrimonio=pd.Series(750.0, index=datas), operacoes=pd.DataFrame([]),
+                  impostos=pd.DataFrame(), abertas=abertas)
+    c.salvar_foto(r, pd.DataFrame([{"ativo": "ITUB4", "qtd": 7, "preco_ref": 35.0, "stop_ref": 33.0,
+                                    "alvo_ref": 38.0, "prob": 0.41}]))
+    monkeypatch.setenv("API_TOKEN", TOKEN)
+    servidor.app.dependency_overrides[servidor.estado] = lambda: EstadoRobo(caminho)
+    yield TestClient(servidor.app), EstadoRobo(caminho)
+    servidor.app.dependency_overrides.clear()
+
+
+def _auth(token=TOKEN):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_saude_sem_token(cliente):
+    c, _ = cliente
+    assert c.get("/api/saude").json() == {"ok": True}
+
+
+def test_sem_token_ou_token_errado_bloqueia(cliente):
+    c, _ = cliente
+    assert c.get("/api/status").status_code == 401
+    assert c.get("/api/status", headers=_auth("x" * 40)).status_code == 401
+    assert c.post("/api/heartbeat", json={"mt5_conectado": True}).status_code == 401
+
+
+def test_sem_token_no_servidor_recusa_tudo(cliente, monkeypatch):
+    c, _ = cliente
+    monkeypatch.setenv("API_TOKEN", "")
+    assert c.get("/api/status", headers=_auth("")).status_code == 503
+
+
+def test_plano_respeita_parado(cliente):
+    c, e = cliente
+    e.parar("teste")
+    p = c.get("/api/plano", headers=_auth()).json()
+    assert p["ligado"] is False and p["compras"] == []
+    assert p["posicoes"][0]["ativo"] == "VALE3" and p["posicoes"][0]["alvo"] is None
+    e.retomar("teste")
+    p = c.get("/api/plano", headers=_auth()).json()
+    assert p["compras"][0]["ativo"] == "ITUB4" and p["data_decisao"] == "2026-12-04"
+
+
+def test_heartbeat_e_evento_ficam_registrados(cliente):
+    c, e = cliente
+    r = c.post("/api/heartbeat", headers=_auth(), json={"mt5_conectado": True, "detalhe": "Rico-DEMO"})
+    assert r.status_code == 200
+    assert e.ultimo_contato()["mt5_conectado"] is True
+    assert c.post("/api/eventos", headers=_auth(), json={"tipo": "ORDEM", "detalhe": "teste"}).status_code == 200
+    assert e.ultimos_eventos(1)[0]["detalhe"] == "executor: teste"
+    assert c.post("/api/eventos", headers=_auth(), json={"tipo": "x; drop", "detalhe": "a"}).status_code == 422
+
+
+def test_status(cliente):
+    c, _ = cliente
+    s = c.get("/api/status", headers=_auth()).json()
+    assert s["ultima_decisao"]["modelo"] == "logistica_2026T4" and "ligado" in s["robo"]

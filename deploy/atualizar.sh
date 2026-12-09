@@ -18,20 +18,22 @@ echo "==> Rodando os testes"
 .venv/bin/python -m pytest -q
 echo "==> Reinstalando serviços e agendamentos (se mudaram)"
 PASTA="$(pwd)"; USUARIO="$(whoami)"
-for arq in robo-telegram.service robo-coleta.service robo-coleta.timer; do
+for arq in robo-telegram.service robo-coleta.service robo-coleta.timer robo-backup.service robo-backup.timer; do
     sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" "deploy/$arq" \
         | sudo tee "/etc/systemd/system/$arq" >/dev/null
 done
 sudo systemctl daemon-reload
-sudo systemctl enable --now robo-coleta.timer >/dev/null
+sudo systemctl enable --now robo-coleta.timer robo-backup.timer >/dev/null
 echo "==> Reiniciando o bot"
 sudo systemctl restart robo-telegram
 sudo systemctl --no-pager --lines=0 status robo-telegram | head -3
-if systemctl is-enabled --quiet robo-painel 2>/dev/null; then
-    echo "==> Reiniciando o painel"
-    sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" deploy/robo-painel.service \
-        | sudo tee /etc/systemd/system/robo-painel.service >/dev/null
-    sudo systemctl daemon-reload
-    sudo systemctl restart robo-painel
-fi
+for serv in robo-painel robo-api; do
+    if systemctl is-enabled --quiet "$serv" 2>/dev/null; then
+        echo "==> Reiniciando $serv"
+        sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" "deploy/$serv.service" \
+            | sudo tee "/etc/systemd/system/$serv.service" >/dev/null
+        sudo systemctl daemon-reload
+        sudo systemctl restart "$serv"
+    fi
+done
 echo "Atualizado."

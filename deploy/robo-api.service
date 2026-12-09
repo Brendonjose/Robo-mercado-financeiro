@@ -1,0 +1,16 @@
+# API do cérebro (FastAPI). Só escuta dentro do servidor (127.0.0.1:8000);
+# o Caddy publica em https://SEU-ENDERECO/api/ com HTTPS.
+[Unit]
+Description=Robo Trader B3 - API do cerebro
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/uvicorn cerebro.api.servidor:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

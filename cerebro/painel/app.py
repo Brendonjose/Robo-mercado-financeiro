@@ -137,7 +137,12 @@ if dec:
 if modelo:
     linhas.append(f"**Modelo:** {modelo['versao']} · treinado em {_br(modelo.get('treinado_em'))} · "
                   f"próximo retreino em {D.proximo_retreino(modelo['trimestre'])}")
-linhas.append("**Executor (MT5):** ainda não conectado — entra na Fase 5 (conta demo)")
+contato = estado.ultimo_contato()
+if contato:
+    mt5 = "MT5 conectado" if contato["mt5_conectado"] else "⚠️ MT5 DESCONECTADO"
+    linhas.append(f"**Executor:** último contato em {_br(contato['data_hora'])} · {mt5}")
+else:
+    linhas.append("**Executor (MT5):** ainda não conectado — entra na Fase 5 (conta demo)")
 st.markdown("  \n".join(linhas))
 
 with st.expander("Últimos eventos (parar, retomar, avisos)"):
