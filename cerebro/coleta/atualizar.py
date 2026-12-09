@@ -4,10 +4,13 @@ Uso (na pasta do projeto, com o ambiente virtual ativado):
     python -m cerebro.coleta.atualizar            # rotina diária
     python -m cerebro.coleta.atualizar --completo # renova Yahoo de todas as empresas
     python -m cerebro.coleta.atualizar --sem-aviso
+    python -m cerebro.coleta.atualizar --sem-decisao  # só dados, sem a decisão do swing
 
 Cada etapa roda separada: se uma falhar, as outras continuam, e no fim
 vai um resumo para o Telegram (✅ tudo certo ou ⚠️ com o que falhou).
 Aos sábados (ou com --completo) também vai o relatório de qualidade.
+Se os preços foram atualizados, roda em seguida a decisão diária do swing
+(carteira simulada) e manda o resumo dela.
 """
 
 from __future__ import annotations
@@ -72,6 +75,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Atualiza os dados do robô")
     parser.add_argument("--completo", action="store_true", help="renova o Yahoo de todas as empresas")
     parser.add_argument("--sem-aviso", action="store_true", help="não manda resumo no Telegram")
+    parser.add_argument("--sem-decisao", action="store_true", help="não roda a decisão diária do swing")
     args = parser.parse_args()
 
     carregar_env()
@@ -90,7 +94,23 @@ def main() -> int:
                 avisos.enviar("📋 Relatório semanal de qualidade dos dados. Abra no navegador.", arquivo)
             except Exception as e:
                 log.error("Falha ao gerar/enviar o relatório de qualidade: %s", e)
+    if not args.sem_decisao and "Preços ajustados" in resultados and date.today().weekday() < 5:
+        rodar_decisao(avisar=not args.sem_aviso)
     return 1 if erros else 0
+
+
+def rodar_decisao(avisar: bool) -> None:
+    """Decisão do swing depois dos dados. Uma falha aqui não estraga a coleta."""
+    try:
+        from cerebro.modelos import diario
+        texto = diario.executar()
+        print(texto)
+        if avisar:
+            avisos.enviar(texto)
+    except Exception as e:
+        log.error("Decisão do swing falhou: %s\n%s", e, traceback.format_exc())
+        if avisar:
+            avisos.enviar(f"⚠️ Decisão do swing falhou: {type(e).__name__}: {str(e)[:200]}")
 
 
 if __name__ == "__main__":
