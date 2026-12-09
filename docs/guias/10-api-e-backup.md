@@ -33,7 +33,10 @@ Conecte com `ssh` como sempre.
 ## 2. Criar o "bucket" do S3 (a pasta do backup na nuvem)
 
 1. Console da AWS → pesquise **S3** → **Criar bucket**.
-2. **Região:** a mesma do servidor — **Leste dos EUA (Ohio) us-east-2**.
+2. **Região:** a **Região selecionada do seu projeto AWS**, a mesma do servidor (a sua conta usa uma
+   Região só). Para confirmar: em **AWS Settings** (settings.aws.com) → **View all projects** → seu projeto →
+   **Overview** → **Additional info** → **Region**. Também aparece no canto superior direito do console
+   quando você abre o servidor em EC2 (ex.: `us-east-2` = Ohio). Anote o código da Região.
 3. **Nome:** precisa ser único no mundo. Use algo como `robo-trader-backup-` + 6 números quaisquer
    (ex.: `robo-trader-backup-482913`). Anote o nome.
 4. Deixe **"Bloquear todo o acesso público"** marcado (já vem assim). Não mude mais nada.
@@ -85,8 +88,9 @@ Conecte com `ssh` como sempre.
 2. Preencha as linhas (se não existirem, acrescente no fim):
    ```
    BACKUP_BUCKET=nome-que-voce-anotou
-   BACKUP_REGIAO=us-east-2
+   BACKUP_REGIAO=codigo-da-regiao-que-voce-anotou
    ```
+   (ex.: `us-east-2`)
    Salvar: `Ctrl+O`, `Enter`; sair: `Ctrl+X`.
 3. Este comando faz um backup agora, para testar:
    ```
@@ -113,4 +117,6 @@ As outras rotas da API recusam qualquer um sem o token.
 | `Unable to locate credentials` / `NoCredentialsError` | A função não foi entregue ao servidor: refaça o passo 3.3 e espere 1 minuto |
 | `AccessDenied` | O nome do bucket na política (passo 3.2) não bate com o do `.env`. Confira as 2 trocas |
 | `NoSuchBucket` | Nome do bucket errado no `.env` |
+| `AccessDenied` de repente, num backup que funcionava | Confira se o projeto atingiu o **limite de gastos**: AWS Settings → **Billing** |
+| Erro ao criar o bucket em outra Região | A sua conta só permite a Região do projeto: use a do passo 2 |
 | `API:` vazio no passo 1 | Espere 1 minuto e abra `/api/saude` no navegador (passo 5) |
