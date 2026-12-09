@@ -2,6 +2,9 @@
 
 Tempo estimado: 15 minutos. Tudo no **seu notebook Windows** (o MT5 não roda no servidor Linux).
 
+> ⚠️ **Não faça este guia na janela do `ssh`** (onde aparece `ubuntu@ip-...`): isso é o servidor da AWS. Use o **Prompt de Comando do Windows**, com o ambiente virtual ativado (no início da linha aparece `(.venv)`).
+> Para atualizar o **servidor**, o comando é outro: `cd ~/robo-trader && bash deploy/atualizar.sh`.
+
 > O teste **só lê dados**: não envia nenhuma ordem.
 >
 > 🔐 Nunca mande para ninguém (nem para mim) o login, a senha ou o número da conta do MT5.
