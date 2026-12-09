@@ -25,6 +25,7 @@ class Painel:
     operacoes: pd.DataFrame = field(default_factory=pd.DataFrame)
     posicoes: pd.DataFrame = field(default_factory=pd.DataFrame)
     candidatos: pd.DataFrame = field(default_factory=pd.DataFrame)
+    regras: dict = field(default_factory=dict)            # max_dias, stop_atr, alvo_atr
     decisao: dict | None = None          # última decisão: data, gerado_em, modelo, sinais, ligado
 
 
@@ -39,8 +40,10 @@ def ler(caminho: Path = CAMINHO_PADRAO) -> Painel:
     with sqlite3.connect(caminho) as c:
         pat = _tabela(c, "patrimonio")
         dec = _tabela(c, "decisoes")
+        regras = _tabela(c, "regras")
         p = Painel(operacoes=_tabela(c, "operacoes"), posicoes=_tabela(c, "posicoes"),
-                   candidatos=_tabela(c, "candidatos"))
+                   candidatos=_tabela(c, "candidatos"),
+                   regras=regras.iloc[0].to_dict() if len(regras) else {})
     if len(pat):
         p.patrimonio = pd.Series(pat["valor"].values, index=pd.to_datetime(pat["data"]), name="patrimonio")
     if len(dec):

@@ -1,0 +1,9 @@
+# Confere se o executor (computador com o MT5) deu sinal de vida hoje. Disparado pelo robo-vigia.timer.
+[Unit]
+Description=Robo Trader B3 - vigia do executor
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.vigia_executor

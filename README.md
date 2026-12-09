@@ -18,6 +18,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 8. [Projeto no SSD novo e histórico intradiário do MT5](docs/guias/08-historico-mt5.md)
 9. [Painel web no celular (HTTPS + senha)](docs/guias/09-painel-web.md)
 10. [API do cérebro e backup diário na AWS (S3)](docs/guias/10-api-e-backup.md)
+11. [Executor na conta demo do MT5 (Fase 5)](docs/guias/11-executor-demo.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -31,6 +32,8 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | Testar o MetaTrader 5 (só no Windows) | `python -m executor.corretoras.teste_mt5` |
 | Baixar histórico intradiário do MT5 (só no Windows) | `python -m executor.corretoras.historico_mt5` |
 | Fazer um backup agora (servidor) | `python -m comum.backup` |
+| Executor do dia sem enviar ordens (Windows) | `python -m executor.diario --simular` |
+| Teste de 1 ordem na demo (Windows, em pregão) | `python -m executor.corretoras.teste_ordem_mt5 --ativo ITSA4` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |

@@ -119,7 +119,7 @@ class Carteira:
             r = c.execute("SELECT resumo FROM decisoes WHERE resumo IS NOT NULL ORDER BY data DESC LIMIT 1").fetchone()
         return r[0] if r else None
 
-    def salvar_foto(self, r: Resultado, candidatos: pd.DataFrame) -> None:
+    def salvar_foto(self, r: Resultado, candidatos: pd.DataFrame, regras: dict | None = None) -> None:
         """Guarda a carteira simulada de hoje (para o painel não precisar recalcular)."""
         def _txt(df: pd.DataFrame) -> pd.DataFrame:
             df = df.copy()
@@ -131,7 +131,7 @@ class Carteira:
         cols = ["ativo", "qtd", "preco_ref", "stop_ref", "alvo_ref", "prob"]
         cand = candidatos[cols] if len(candidatos) else pd.DataFrame(columns=cols)
         tabelas = {"patrimonio": pat, "operacoes": _txt(r.operacoes), "posicoes": _txt(r.abertas),
-                   "candidatos": cand}
+                   "candidatos": cand, "regras": pd.DataFrame([regras]) if regras else pd.DataFrame()}
         with sqlite3.connect(self.caminho) as c:
             for nome, df in tabelas.items():
                 c.execute(f"DROP TABLE IF EXISTS {nome}")
@@ -263,7 +263,8 @@ def executar() -> str:
     d = decidir(carteira=carteira)
     texto = texto_resumo(d)
     carteira.salvar_resumo(str(d.dia.date()), texto)
-    carteira.salvar_foto(d.carteira, d.candidatos)
+    carteira.salvar_foto(d.carteira, d.candidatos,
+                         {"max_dias": ml.HORIZONTE, "stop_atr": ml.STOP_ATR, "alvo_atr": ml.ALVO_ATR})
     return texto
 
 

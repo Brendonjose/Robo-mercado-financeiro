@@ -98,6 +98,23 @@ if len(painel.posicoes):
 else:
     st.write("Nenhuma.")
 
+st.subheader("Conta demo (executor no MT5)")
+real = estado.carteira_real()
+if real:
+    st.write(f"Capital do robô {D.rs(real['capital'])} · caixa {D.rs(real['caixa'])} · "
+             f"atualizado em {_br(real['data_hora'])}")
+    if real["posicoes"]:
+        st.dataframe(pd.DataFrame(real["posicoes"]).rename(columns={
+            "ativo": "Ação", "qtd": "Qtd", "preco_medio": "Preço médio", "preco_atual": "Preço atual",
+            "stop": "Stop", "alvo": "Alvo"}), hide_index=True, use_container_width=True,
+            column_config={c: st.column_config.NumberColumn(format="R$ %.2f")
+                           for c in ["Preço médio", "Preço atual", "Stop", "Alvo"]})
+    else:
+        st.write("Nenhuma posição na conta demo.")
+    st.caption("Compare com 'Posições abertas' (simulação): as duas devem andar juntas.")
+else:
+    st.write("O executor ainda não enviou a carteira (começa na Fase 5).")
+
 st.subheader("Compras previstas para o próximo pregão")
 if len(painel.candidatos):
     cand = painel.candidatos.assign(prob=lambda d: 100 * d["prob"]).rename(columns={

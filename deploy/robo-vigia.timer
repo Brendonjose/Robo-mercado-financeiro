@@ -1,0 +1,10 @@
+# Segunda a sexta às 10:30 (o executor roda às 10:05).
+[Unit]
+Description=Agenda do vigia do executor
+
+[Timer]
+OnCalendar=Mon..Fri 10:30
+Persistent=false
+
+[Install]
+WantedBy=timers.target

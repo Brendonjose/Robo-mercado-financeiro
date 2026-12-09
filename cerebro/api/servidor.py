@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from cerebro.painel import dados as D
+from comum import avisos
 from comum.config import carregar_env, env
 from comum.estado import EstadoRobo
 
@@ -51,7 +52,23 @@ class Contato(BaseModel):
 
 class Evento(BaseModel):
     tipo: str = Field(..., pattern=r"^[A-Z_]{3,20}$")      # ex.: ORDEM, ERRO, STOP
-    detalhe: str = Field(..., max_length=500)
+    detalhe: str = Field(..., max_length=3000)
+    avisar: bool = False                                    # True = também manda no Telegram
+
+
+class PosicaoReal(BaseModel):
+    ativo: str = Field(..., pattern=r"^[A-Z0-9]{4,8}$")
+    qtd: int
+    preco_medio: float
+    preco_atual: float
+    stop: float | None = None
+    alvo: float | None = None
+
+
+class CarteiraReal(BaseModel):
+    capital: float
+    caixa: float
+    posicoes: list[PosicaoReal] = Field(default_factory=list, max_length=50)
 
 
 @app.get("/api/saude")
@@ -75,6 +92,9 @@ def plano(e: EstadoRobo = Depends(estado)) -> dict:
     ligado = e.ligado()
     return {"ligado": ligado,
             "data_decisao": p.decisao["data"] if p.decisao else None,
+            "regras": {k: (int(v) if k == "max_dias" else float(v)) for k, v in p.regras.items()
+                       if v is not None and v == v},                       # v == v descarta NaN
+            "pregoes": [d.strftime("%Y-%m-%d") for d in p.patrimonio.index[-60:]],
             "compras": _registros(p.candidatos) if ligado else [],
             "posicoes": _registros(p.posicoes)}
 
@@ -88,4 +108,12 @@ def heartbeat(c: Contato, e: EstadoRobo = Depends(estado)) -> dict:
 @app.post("/api/eventos", dependencies=[Depends(autorizado)])
 def evento(ev: Evento, e: EstadoRobo = Depends(estado)) -> dict:
     e.registrar_evento(ev.tipo, f"executor: {ev.detalhe}")
+    if ev.avisar:
+        avisos.enviar(ev.detalhe)
+    return {"ok": True}
+
+
+@app.post("/api/carteira", dependencies=[Depends(autorizado)])
+def carteira(c: CarteiraReal, e: EstadoRobo = Depends(estado)) -> dict:
+    e.salvar_carteira_real(c.capital, c.caixa, [p.model_dump() for p in c.posicoes])
     return {"ok": True}

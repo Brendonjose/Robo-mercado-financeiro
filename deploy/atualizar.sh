@@ -18,12 +18,12 @@ echo "==> Rodando os testes"
 .venv/bin/python -m pytest -q
 echo "==> Reinstalando serviços e agendamentos (se mudaram)"
 PASTA="$(pwd)"; USUARIO="$(whoami)"
-for arq in robo-telegram.service robo-coleta.service robo-coleta.timer robo-backup.service robo-backup.timer; do
+for arq in robo-telegram.service robo-coleta.service robo-coleta.timer robo-backup.service robo-backup.timer robo-vigia.service robo-vigia.timer; do
     sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" "deploy/$arq" \
         | sudo tee "/etc/systemd/system/$arq" >/dev/null
 done
 sudo systemctl daemon-reload
-sudo systemctl enable --now robo-coleta.timer robo-backup.timer >/dev/null
+sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer >/dev/null
 echo "==> Reiniciando o bot"
 sudo systemctl restart robo-telegram
 sudo systemctl --no-pager --lines=0 status robo-telegram | head -3

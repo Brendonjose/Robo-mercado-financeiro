@@ -92,3 +92,20 @@ class EstadoRobo:
             r = c.execute("SELECT data_hora, mt5_conectado, detalhe FROM contatos WHERE origem = ?",
                           (origem,)).fetchone()
         return {"data_hora": r[0], "mt5_conectado": bool(r[1]), "detalhe": r[2]} if r else None
+
+    def salvar_carteira_real(self, capital: float, caixa: float, posicoes: list[dict]) -> None:
+        """Foto da conta demo/real enviada pelo executor (para o painel comparar com a simulação)."""
+        import json
+        with self._conectar() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS carteira_real (
+                id INTEGER PRIMARY KEY CHECK (id = 1), data_hora TEXT NOT NULL,
+                capital REAL NOT NULL, caixa REAL NOT NULL, posicoes TEXT NOT NULL)""")
+            c.execute("INSERT OR REPLACE INTO carteira_real VALUES (1, ?, ?, ?, ?)",
+                      (agora(), capital, caixa, json.dumps(posicoes)))
+
+    def carteira_real(self) -> dict | None:
+        import json
+        with self._conectar() as c:
+            existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='carteira_real'").fetchone()
+            r = c.execute("SELECT data_hora, capital, caixa, posicoes FROM carteira_real").fetchone() if existe else None
+        return {"data_hora": r[0], "capital": r[1], "caixa": r[2], "posicoes": json.loads(r[3])} if r else None

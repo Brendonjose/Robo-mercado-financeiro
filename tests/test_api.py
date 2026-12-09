@@ -77,3 +77,29 @@ def test_status(cliente):
     c, _ = cliente
     s = c.get("/api/status", headers=_auth()).json()
     assert s["ultima_decisao"]["modelo"] == "logistica_2026T4" and "ligado" in s["robo"]
+
+
+def test_carteira_real_vai_para_o_painel(cliente):
+    c, e = cliente
+    corpo = {"capital": 760.5, "caixa": 500.0,
+             "posicoes": [{"ativo": "ITUB4", "qtd": 5, "preco_medio": 35.0, "preco_atual": 36.0,
+                           "stop": 33.0, "alvo": None}]}
+    assert c.post("/api/carteira", headers=_auth(), json=corpo).status_code == 200
+    r = e.carteira_real()
+    assert r["capital"] == 760.5 and r["posicoes"][0]["ativo"] == "ITUB4"
+    assert c.post("/api/carteira", json=corpo).status_code == 401
+
+
+def test_plano_traz_regras_e_pregoes(cliente):
+    c, _ = cliente
+    p = c.get("/api/plano", headers=_auth()).json()
+    assert p["pregoes"][-1] == "2026-12-04" and p["regras"] == {}
+
+
+def test_evento_com_aviso_vai_ao_telegram(cliente, monkeypatch):
+    c, _ = cliente
+    enviados = []
+    monkeypatch.setattr(servidor.avisos, "enviar", lambda t: enviados.append(t))
+    c.post("/api/eventos", headers=_auth(), json={"tipo": "EXECUTOR", "detalhe": "resumo", "avisar": True})
+    c.post("/api/eventos", headers=_auth(), json={"tipo": "EXECUTOR", "detalhe": "só registro"})
+    assert enviados == ["resumo"]
