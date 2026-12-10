@@ -239,3 +239,18 @@ def test_main_avisa_mesmo_com_erro_inesperado(monkeypatch):
     import executor.corretoras.mt5 as M
     monkeypatch.setattr(M, "MT5", lambda: CorretoraFalsa())
     assert X.main([]) == 1 and "PAROU" in enviados[0]
+
+
+def test_negocios_vao_com_a_conta_e_erro_neles_nao_derruba_o_executor(cfg):
+    c, api = CorretoraFalsa(), APIFalsa()
+    c.negocios = lambda desde=None: [{"ticket": 1, "ativo": "ITUB4"}]
+    X.rodar(c, api, cfg, HOJE)
+    assert api.negocios_enviados[0]["conta"] == "Rico-DEMO" and api.negocios_enviados[0]["demo"] is True
+
+    def quebra(desde=None):
+        raise ValueError("negócio estranho")
+    c2, api2 = CorretoraFalsa(), APIFalsa()
+    c2.negocios = quebra
+    rel = X.rodar(c2, api2, cfg, HOJE)
+    assert len(c2.compras) == 1                        # a compra (com stop) aconteceu normalmente
+    assert any("negócios" in e and "ValueError" in e for e in rel.erros)

@@ -13,7 +13,7 @@ from __future__ import annotations
 import secrets
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from cerebro.painel import dados as D
 from comum import avisos
@@ -114,6 +114,8 @@ def evento(ev: Evento, e: EstadoRobo = Depends(estado)) -> dict:
 
 
 class Negocio(BaseModel):
+    conta: str = Field(..., min_length=1, max_length=60)      # nome do servidor, ex.: Rico-DEMO
+    demo: bool
     ticket: int
     data_hora: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$")
     ativo: str = Field(..., pattern=r"^[A-Z0-9]{4,12}$")
@@ -127,13 +129,20 @@ class Negocio(BaseModel):
 
 
 class Negocios(BaseModel):
-    negocios: list[Negocio] = Field(..., max_length=5000)
+    negocios: list[dict] = Field(..., max_length=5000)      # validados um a um
 
 
 @app.post("/api/negocios", dependencies=[Depends(autorizado)])
 def negocios(n: Negocios, e: EstadoRobo = Depends(estado)) -> dict:
-    """Compras e vendas executadas na conta (para o relatório semanal e o de IR)."""
-    return {"ok": True, "recebidos": e.salvar_negocios([x.model_dump() for x in n.negocios])}
+    """Compras e vendas executadas na conta (para o relatório semanal e o de IR).
+    Um negócio estranho é recusado sozinho: os outros são gravados."""
+    validos, recusados = [], []
+    for item in n.negocios:
+        try:
+            validos.append(Negocio.model_validate(item).model_dump())
+        except ValidationError as erro:
+            recusados.append({"ticket": item.get("ticket"), "erro": str(erro.errors()[0].get("msg", ""))[:100]})
+    return {"ok": not recusados, "recebidos": e.salvar_negocios(validos), "recusados": recusados}
 
 
 @app.post("/api/carteira", dependencies=[Depends(autorizado)])

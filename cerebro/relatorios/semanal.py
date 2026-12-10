@@ -23,8 +23,8 @@ def _rs(x: float) -> str:
 
 
 def semana_anterior(hoje: date) -> tuple[date, date]:
-    """Segunda e domingo da semana passada."""
-    seg = hoje - timedelta(days=hoje.weekday() + 7)
+    """Segunda e domingo da última semana completa (no domingo, a semana que termina hoje)."""
+    seg = hoje - timedelta(days=6) if hoje.weekday() == 6 else hoje - timedelta(days=hoje.weekday() + 7)
     return seg, seg + timedelta(days=6)
 
 
@@ -111,7 +111,11 @@ def texto_semana(painel: Painel, negocios: pd.DataFrame, hist_real: pd.DataFrame
         linhas.append("• O executor ainda não mandou nenhuma foto da conta.")
     else:
         h = hist_real.set_index(pd.to_datetime(hist_real["data"]))["capital"]
-        linhas.append(f"• Capital do robô: {_variacao(_valor_em(h, ini - timedelta(days=1)) or (float(h.iloc[0]) if len(h) else None), _valor_em(h, fim))}")
+        antes = _valor_em(h, ini - timedelta(days=1))
+        if antes is None:                      # executor começou nesta semana: primeira foto da semana
+            dentro = h[(h.index >= pd.Timestamp(ini)) & (h.index <= pd.Timestamp(fim))]
+            antes = float(dentro.iloc[0]) if len(dentro) else None
+        linhas.append(f"• Capital do robô: {_variacao(antes, _valor_em(h, fim))}")
         dias = pd.to_datetime(hist_real["data"]).dt.date
         rodou = int(((dias >= ini) & (dias <= fim)).sum())
         linhas.append(f"• Dias em que o executor rodou: {rodou}")
@@ -146,8 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     configurar_logs("relatorios.log")
     hoje = date.fromisoformat(args.hoje) if args.hoje else date.today()
     e = EstadoRobo()
-    texto = texto_semana(dados.ler(), e.negocios(), e.carteira_real_hist(), hoje,
-                         demo=env("CONTA_MT5", "demo") != "real")
+    demo = env("CONTA_MT5", "demo") != "real"
+    texto = texto_semana(dados.ler(), e.negocios(demo=demo), e.carteira_real_hist(), hoje, demo=demo)
     e.salvar_relatorio("semanal", texto)
     print(texto)
     log.info(texto)

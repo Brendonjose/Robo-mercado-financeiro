@@ -183,7 +183,9 @@ for tipo, titulo in [("semanal", "📅 Relatório semanal (simulado x MT5)"), ("
 with st.expander("🧾 IR mês a mês (tabela para o contador)"):
     try:
         from cerebro.relatorios import ir as IR
-        ap = IR.apurar(estado.negocios(), IR.RegrasIR.do_arquivo())
+        from comum.config import env as _env
+        ap = IR.apurar(estado.negocios(demo=_env("CONTA_MT5", "demo") != "real"), IR.RegrasIR.do_arquivo(),
+                       ate_mes=str(pd.Timestamp.today().to_period("M")))
         if ap.meses.empty:
             st.write("Nenhuma venda registrada ainda.")
         else:

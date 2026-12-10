@@ -195,12 +195,16 @@ def rodar(corretora: Corretora, api: CerebroAPI | None, cfg: Configuracao, hoje:
                 api.carteira(round(patrimonio, 2), round(ctx.caixa, 2),
                              [{"ativo": p.ativo, "qtd": p.qtd, "preco_medio": p.preco_medio,
                                "preco_atual": p.preco_atual, "stop": p.stop, "alvo": p.alvo} for p in atuais])
-            except (ErroAPI, ErroCorretora) as e:
-                rel.erros.append(f"envio da carteira ao painel: {e}")
+            except Exception as e:                 # relatório nunca derruba o executor
+                rel.erros.append(f"envio da carteira ao painel: {type(e).__name__}: {e}")
             try:                                   # negócios: relatório semanal e de IR no servidor
-                api.negocios(corretora.negocios(hoje - timedelta(days=45)))
-            except (ErroAPI, ErroCorretora) as e:
-                rel.erros.append(f"envio dos negócios ao servidor: {e}")
+                lista = [{**n, "conta": conta.servidor, "demo": conta.demo}
+                         for n in corretora.negocios(hoje - timedelta(days=45))]
+                r = api.negocios(lista)
+                if r.get("recusados"):
+                    rel.erros.append(f"servidor recusou {len(r['recusados'])} negócio(s): {r['recusados'][:3]}")
+            except Exception as e:                 # relatório nunca derruba o executor
+                rel.erros.append(f"envio dos negócios ao servidor: {type(e).__name__}: {e}")
         return rel
     finally:
         corretora.desconectar()

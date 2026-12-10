@@ -65,8 +65,36 @@ def _custos(n: pd.DataFrame, regras: RegrasIR) -> pd.Series:
     return informado.where(informado > 0, estimado)
 
 
-def apurar(negocios: pd.DataFrame, regras: RegrasIR | None = None) -> Apuracao:
-    """negocios: data_hora, ativo, lado (C/V), qtd, preco, custos (R$)."""
+def feriados(ano: int) -> set:
+    """Feriados nacionais (bancários) que caem em dia de semana: fixos + Carnaval, Sexta Santa e
+    Corpus Christi (calculados a partir da Páscoa)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mes, dia = (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1
+    pascoa = pd.Timestamp(ano, mes, dia)
+    fixos = [(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)]
+    moveis = [pascoa - pd.Timedelta(days=48), pascoa - pd.Timedelta(days=47),
+              pascoa - pd.Timedelta(days=2), pascoa + pd.Timedelta(days=60)]
+    return {pd.Timestamp(ano, m_, d_).date() for m_, d_ in fixos} | {x.date() for x in moveis}
+
+
+def vencimento_darf(mes: pd.Period) -> pd.Timestamp:
+    """Último dia útil do mês seguinte (sem fim de semana nem feriado nacional)."""
+    venc = (mes + 1).to_timestamp(how="end").normalize()
+    while venc.weekday() >= 5 or venc.date() in feriados(venc.year):
+        venc -= pd.Timedelta(days=1)
+    return venc
+
+
+def apurar(negocios: pd.DataFrame, regras: RegrasIR | None = None, ate_mes: str | None = None) -> Apuracao:
+    """negocios: data_hora, ativo, lado (C/V), qtd, preco, custos (R$).
+    ate_mes (AAAA-MM): estende a apuração até esse mês (para não sumir DARF pendente abaixo de R$ 10)."""
     regras = regras or RegrasIR()
     avisos: list[str] = []
     colunas_mes = ["mes", "vendas_comum", "lucro_comum", "isento", "prejuizo_comum_usado",
@@ -110,6 +138,10 @@ def apurar(negocios: pd.DataFrame, regras: RegrasIR | None = None) -> Apuracao:
             if resto > pos["qtd"]:
                 avisos.append(f"{dia} {ativo}: venda de {resto} sem compra registrada para tudo "
                               f"(só {pos['qtd']} em carteira): confira o histórico")
+                sem_custo = resto - pos["qtd"]          # entra no total de vendas, resultado desconhecido
+                vendas.append({"dia": dia, "ativo": ativo, "modalidade": "comum", "qtd": sem_custo,
+                               "valor_venda": sem_custo * sv / sq, "custo_medio": float("nan"),
+                               "resultado": 0.0})
                 resto = pos["qtd"]
             if resto:
                 medio = pos["custo_total"] / pos["qtd"]
@@ -142,7 +174,11 @@ def apurar(negocios: pd.DataFrame, regras: RegrasIR | None = None) -> Apuracao:
     linhas = []
     prej_c = prej_dt = darf_pendente = irrf_sobra = 0.0
     inicio, fim = vd["mes"].min(), vd["mes"].max()
+    if ate_mes:
+        fim = max(fim, pd.Period(ate_mes, freq="M"))
     for mes in pd.period_range(inicio, fim, freq="M"):
+        if mes.month == 1:
+            irrf_sobra = 0.0                    # sobra do ano anterior vai para a declaração anual
         m = vd[vd["mes"] == mes]
         com, dtr = m[m["modalidade"] == "comum"], m[m["modalidade"] == "day trade"]
         vendas_c, lucro_c = float(com["valor_venda"].sum()), float(com["resultado"].sum())
@@ -181,9 +217,7 @@ def apurar(negocios: pd.DataFrame, regras: RegrasIR | None = None) -> Apuracao:
             darf, darf_pendente = total, 0.0
         else:
             darf, darf_pendente = 0.0, total
-        venc = (mes + 1).to_timestamp(how="end").normalize()
-        while venc.weekday() >= 5:             # último dia útil (sem contar feriados)
-            venc -= pd.Timedelta(days=1)
+        venc = vencimento_darf(mes)
         linhas.append({
             "mes": str(mes), "vendas_comum": vendas_c, "lucro_comum": lucro_c, "isento": isento,
             "prejuizo_comum_usado": usado_c, "base_comum": base_c, "ir_comum": ir_c, "irrf_comum": irrf_c,
@@ -209,6 +243,15 @@ def texto_mes(ap: Apuracao, mes: str, regras: RegrasIR | None = None, demo: bool
     if m.empty:
         return f"{titulo}\nNenhuma venda no mês: nada a declarar nem a pagar."
     r = m.iloc[0]
+    if not r.vendas_comum and not r.vendas_daytrade:
+        if r.darf_a_pagar:
+            return (f"{titulo}\nNenhuma venda no mês, mas há imposto pendente de meses anteriores.\n"
+                    f"💸 DARF a pagar: {_rs(r.darf_a_pagar)} (código {regras.darf_codigo}, "
+                    f"vence até {pd.Timestamp(r.darf_vencimento):%d/%m/%Y})")
+        if r.darf_acumulado_anterior:
+            return (f"{titulo}\nNenhuma venda no mês. Imposto pendente abaixo de R$ 10: "
+                    f"{_rs(r.darf_acumulado_anterior)} (soma no próximo DARF).")
+        return f"{titulo}\nNenhuma venda no mês: nada a declarar nem a pagar."
     linhas = [titulo, "",
               "Operações comuns (swing):",
               f"• Vendas: {_rs(r.vendas_comum)}"
@@ -261,9 +304,10 @@ def main(argv: list[str] | None = None) -> int:
     configurar_logs("relatorios.log")
     mes = args.mes or str(pd.Timestamp.today().to_period("M") - 1)
     regras = RegrasIR.do_arquivo()
-    ap = apurar(EstadoRobo().negocios(), regras)
+    demo = env("CONTA_MT5", "demo") != "real"
+    ap = apurar(EstadoRobo().negocios(demo=demo), regras, ate_mes=mes)
     salvar_csv(ap)
-    texto = texto_mes(ap, mes, regras, demo=env("CONTA_MT5", "demo") != "real")
+    texto = texto_mes(ap, mes, regras, demo=demo)
     EstadoRobo().salvar_relatorio("ir", texto)
     print(texto)
     log.info(texto)

@@ -38,8 +38,12 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
                 log.warning("Comando %s RECUSADO de chat não autorizado %s", comando, chat_id)
                 return  # não responde a estranhos
             log.info("Comando %s recebido do chat autorizado", comando)
-            resposta = acao()
-            await update.message.reply_text(resposta)
+            try:
+                resposta = acao()
+            except Exception:
+                log.exception("Comando %s falhou", comando)
+                resposta = "⚠️ Não consegui gerar isso agora. O erro ficou registrado no log do servidor."
+            await update.message.reply_text(resposta[:4000])
             log.info("Resposta enviada para %s", comando)
         return handler
 

@@ -120,26 +120,30 @@ class EstadoRobo:
         """Grava (ou atualiza) os negócios enviados pelo executor. Devolve quantos chegaram."""
         with self._conectar() as c:
             c.execute("""CREATE TABLE IF NOT EXISTS negocios (
-                ticket INTEGER PRIMARY KEY, data_hora TEXT NOT NULL, ativo TEXT NOT NULL,
+                conta TEXT NOT NULL, demo INTEGER NOT NULL, ticket INTEGER NOT NULL,
+                data_hora TEXT NOT NULL, ativo TEXT NOT NULL,
                 simbolo TEXT NOT NULL, lado TEXT NOT NULL CHECK (lado IN ('C','V')),
                 qtd INTEGER NOT NULL, preco REAL NOT NULL, custos REAL NOT NULL DEFAULT 0,
-                posicao INTEGER, resultado REAL)""")
-            c.executemany("INSERT OR REPLACE INTO negocios VALUES (?,?,?,?,?,?,?,?,?,?)",
-                          [(n["ticket"], n["data_hora"], n["ativo"], n["simbolo"], n["lado"], n["qtd"],
-                            n["preco"], n.get("custos") or 0.0, n.get("posicao"), n.get("resultado"))
+                posicao INTEGER, resultado REAL, PRIMARY KEY (conta, ticket))""")
+            c.executemany("INSERT OR REPLACE INTO negocios VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          [(n["conta"], int(bool(n["demo"])), n["ticket"], n["data_hora"], n["ativo"],
+                            n["simbolo"], n["lado"], n["qtd"], n["preco"], n.get("custos") or 0.0,
+                            n.get("posicao"), n.get("resultado"))
                            for n in negocios])
         return len(negocios)
 
-    def negocios(self):
-        """Todos os negócios gravados, em ordem de data (DataFrame; vazio se não houver)."""
+    def negocios(self, demo: bool | None = None):
+        """Negócios gravados, em ordem de data (DataFrame; vazio se não houver).
+        demo=True só os da conta demo; demo=False só os da conta real (nunca misturar no IR)."""
         import pandas as pd
-        colunas = ["ticket", "data_hora", "ativo", "simbolo", "lado", "qtd", "preco", "custos",
+        colunas = ["conta", "demo", "ticket", "data_hora", "ativo", "simbolo", "lado", "qtd", "preco", "custos",
                    "posicao", "resultado"]
         with self._conectar() as c:
             existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='negocios'").fetchone()
             if not existe:
                 return pd.DataFrame(columns=colunas)
-            return pd.read_sql("SELECT * FROM negocios ORDER BY data_hora, ticket", c)
+            filtro, args = ("", ()) if demo is None else (" WHERE demo = ?", (int(demo),))
+            return pd.read_sql(f"SELECT * FROM negocios{filtro} ORDER BY data_hora, ticket", c, params=args)
 
     def carteira_real_hist(self):
         """Capital da conta demo/real em cada dia em que o executor rodou (DataFrame)."""

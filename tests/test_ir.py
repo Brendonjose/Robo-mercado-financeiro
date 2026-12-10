@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from cerebro.relatorios.ir import RegrasIR, apurar, texto_mes
+from cerebro.relatorios.ir import RegrasIR, apurar, texto_mes, vencimento_darf
 
 SEM_CUSTO = RegrasIR(custos_estimados_pct=0.0)
 
@@ -123,3 +123,36 @@ def test_texto_do_mes_mostra_darf():
 def test_regras_do_arquivo():
     r = RegrasIR.do_arquivo()
     assert r.ir_comum_pct == 15.0 and r.ir_daytrade_pct == 20.0 and r.isencao_vendas_mes == 20000.0
+
+
+def test_darf_pendente_nao_some_em_mes_sem_vendas():
+    ap = apurar(neg(("2026-10-01T10:05", "PETR4", "C", 10, 10.0),
+                    ("2026-10-01T15:00", "PETR4", "V", 10, 13.0)), SEM_CUSTO, ate_mes="2026-11")
+    nov = mes(ap, "2026-11")
+    assert nov.darf_acumulado_anterior == pytest.approx(5.70)
+    assert "R$ 5,70" in texto_mes(ap, "2026-11", SEM_CUSTO)
+
+
+def test_vencimento_pula_feriados():
+    assert vencimento_darf(pd.Period("2027-02", freq="M")).date().isoformat() == "2027-03-31"
+    # março de 2024: dia 29 foi Sexta-feira Santa -> vence na quinta, 28
+    assert vencimento_darf(pd.Period("2024-02", freq="M")).date().isoformat() == "2024-03-28"
+
+
+def test_sobra_de_irrf_nao_passa_de_ano():
+    ap = apurar(neg(("2026-12-01T10:05", "PETR4", "C", 100, 10.0),
+                    ("2026-12-01T15:00", "PETR4", "V", 100, 9.0),             # dt -100
+                    ("2026-12-02T10:05", "BBAS3", "C", 1000, 25.0),
+                    ("2026-12-21T10:05", "BBAS3", "V", 1000, 24.9),           # comum -100, IRRF 1,25 sobra
+                    ("2027-01-04T10:05", "ITUB4", "C", 1000, 30.0),
+                    ("2027-01-20T10:05", "ITUB4", "V", 1000, 31.0)), SEM_CUSTO)
+    jan = mes(ap, "2027-01")
+    # lucro 1000 - prejuízo 100 = 900 -> 135; só o IRRF de janeiro (1,55) desconta
+    assert jan.ir_comum == pytest.approx(135.0) and jan.darf_a_pagar == pytest.approx(133.45)
+
+
+def test_venda_maior_que_a_carteira_conta_no_total_de_vendas():
+    ap = apurar(neg(("2026-12-01T10:05", "ITUB4", "C", 100, 100.0),
+                    ("2026-12-08T10:05", "ITUB4", "V", 300, 100.0)), SEM_CUSTO)
+    assert mes(ap, "2026-12").vendas_comum == pytest.approx(30000.0)
+    assert not mes(ap, "2026-12").isento

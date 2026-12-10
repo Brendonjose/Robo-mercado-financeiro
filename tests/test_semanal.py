@@ -12,6 +12,7 @@ from comum.estado import EstadoRobo
 def test_semana_anterior():
     assert semana_anterior(date(2026, 12, 14)) == (date(2026, 12, 7), date(2026, 12, 13))
     assert semana_anterior(date(2026, 12, 16)) == (date(2026, 12, 7), date(2026, 12, 13))
+    assert semana_anterior(date(2026, 12, 13)) == (date(2026, 12, 7), date(2026, 12, 13))   # domingo
 
 
 def _ops():
@@ -58,12 +59,15 @@ def test_texto_semana_sem_dados_nao_quebra(tmp_path):
 
 def test_estado_guarda_negocios_historico_e_relatorio(tmp_path):
     e = EstadoRobo(tmp_path / "robo.db")
-    n = {"ticket": 1, "data_hora": "2026-12-08T10:05:10", "ativo": "ITUB4", "simbolo": "ITUB4F",
+    n = {"conta": "Rico-DEMO", "demo": True, "ticket": 1, "data_hora": "2026-12-08T10:05:10", "ativo": "ITUB4", "simbolo": "ITUB4F",
          "lado": "C", "qtd": 5, "preco": 35.1, "custos": 0.0, "posicao": 7, "resultado": None}
     e.salvar_negocios([n])
     e.salvar_negocios([{**n, "preco": 35.2}])              # reenvio do mesmo ticket atualiza
     df = e.negocios()
     assert len(df) == 1 and df.iloc[0]["preco"] == 35.2
+    e.salvar_negocios([{**n, "conta": "Rico-PRD", "demo": False}])   # mesmo ticket noutra conta: não apaga
+    assert len(e.negocios()) == 2 and len(e.negocios(demo=True)) == 1
+    assert e.negocios(demo=False).iloc[0]["conta"] == "Rico-PRD"
     e.salvar_carteira_real(760.0, 500.0, [])
     e.salvar_carteira_real(761.0, 500.0, [])               # mesmo dia: fica a última foto
     h = e.carteira_real_hist()
@@ -79,3 +83,10 @@ def test_comandos_semana_e_ir_no_telegram(tmp_path):
     t = comandos.texto_ir(e)
     assert "IR de" in t and "Mês atual" in t
     assert "/semana" in comandos.AJUDA and "/ir" in comandos.AJUDA
+
+
+def test_capital_quando_o_executor_comecou_na_semana():
+    hist = pd.DataFrame({"data": ["2026-12-09", "2026-12-11", "2026-12-16"],
+                         "capital": [750.0, 752.0, 760.0], "caixa": [750.0, 750.0, 750.0]})
+    t = texto_semana(Painel(), _neg(), hist, date(2026, 12, 14))
+    assert "R$ 750,00 → R$ 752,00" in t                    # não usa a foto de depois da semana

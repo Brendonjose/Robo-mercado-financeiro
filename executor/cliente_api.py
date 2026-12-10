@@ -34,6 +34,8 @@ class CerebroAPI:
                                         headers={"Authorization": f"Bearer {self.token}"})
                 if r.status_code in (401, 403):
                     raise ErroAPI("token da API recusado pelo servidor (confira API_TOKEN no .env)")
+                if 400 <= r.status_code < 500:      # pedido recusado: repetir não adianta
+                    raise ErroAPI(f"servidor recusou o pedido ({r.status_code}): {r.text[:200]}")
                 r.raise_for_status()
                 return r.json()
             except ErroAPI:

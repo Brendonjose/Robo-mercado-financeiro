@@ -102,8 +102,8 @@ def texto_semana(estado: EstadoRobo) -> str:
     from comum.config import env
     caminho = getattr(estado, "_caminho", None)
     painel = dados.ler(caminho) if caminho else dados.ler()
-    return gerar(painel, estado.negocios(), estado.carteira_real_hist(), date.today(),
-                 demo=env("CONTA_MT5", "demo") != "real")
+    demo = env("CONTA_MT5", "demo") != "real"
+    return gerar(painel, estado.negocios(demo=demo), estado.carteira_real_hist(), date.today(), demo=demo)
 
 
 def texto_ir(estado: EstadoRobo) -> str:
@@ -113,8 +113,8 @@ def texto_ir(estado: EstadoRobo) -> str:
     from cerebro.relatorios import ir
     from comum.config import env
     regras = ir.RegrasIR.do_arquivo()
-    ap = ir.apurar(estado.negocios(), regras)
     demo = env("CONTA_MT5", "demo") != "real"
     atual = pd.Timestamp.today().to_period("M")
+    ap = ir.apurar(estado.negocios(demo=demo), regras, ate_mes=str(atual))
     return (ir.texto_mes(ap, str(atual - 1), regras, demo) + "\n\n— Mês atual (parcial) —\n"
             + ir.texto_mes(ap, str(atual), regras, demo))
