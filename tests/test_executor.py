@@ -241,12 +241,14 @@ def test_main_avisa_mesmo_com_erro_inesperado(monkeypatch):
     assert X.main([]) == 1 and "PAROU" in enviados[0]
 
 
-def test_negocios_vao_com_a_conta_e_erro_neles_nao_derruba_o_executor(cfg):
+def test_negocios_vao_com_a_conta(cfg):
     c, api = CorretoraFalsa(), APIFalsa()
     c.negocios = lambda desde=None: [{"ticket": 1, "ativo": "ITUB4"}]
     X.rodar(c, api, cfg, HOJE)
     assert api.negocios_enviados[0]["conta"] == "Rico-DEMO" and api.negocios_enviados[0]["demo"] is True
 
+
+def test_erro_ao_ler_negocios_nao_derruba_o_executor(cfg):
     def quebra(desde=None):
         raise ValueError("negócio estranho")
     c2, api2 = CorretoraFalsa(), APIFalsa()

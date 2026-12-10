@@ -25,7 +25,7 @@ O executor passou a mandar ao servidor as compras e vendas feitas no MT5. Atuali
    ```
    git pull
    ```
-2. Este comando roda os testes (deve mostrar `176 passed`):
+2. Este comando roda os testes (deve mostrar `183 passed`):
    ```
    python -m pytest -p no:warnings
    ```
@@ -36,7 +36,7 @@ O executor passou a mandar ao servidor as compras e vendas feitas no MT5. Atuali
    ```
    cd ~/robo-trader && bash deploy/atualizar.sh
    ```
-   ✅ Esperado: `176 passed` e `Atualizado.`
+   ✅ Esperado: `183 passed` e `Atualizado.`
 2. Este comando mostra os horários dos relatórios:
    ```
    systemctl list-timers robo-semanal.timer robo-ir.timer
