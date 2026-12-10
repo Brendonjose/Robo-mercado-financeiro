@@ -197,6 +197,10 @@ def rodar(corretora: Corretora, api: CerebroAPI | None, cfg: Configuracao, hoje:
                                "preco_atual": p.preco_atual, "stop": p.stop, "alvo": p.alvo} for p in atuais])
             except (ErroAPI, ErroCorretora) as e:
                 rel.erros.append(f"envio da carteira ao painel: {e}")
+            try:                                   # negócios: relatório semanal e de IR no servidor
+                api.negocios(corretora.negocios(hoje - timedelta(days=45)))
+            except (ErroAPI, ErroCorretora) as e:
+                rel.erros.append(f"envio dos negócios ao servidor: {e}")
         return rel
     finally:
         corretora.desconectar()

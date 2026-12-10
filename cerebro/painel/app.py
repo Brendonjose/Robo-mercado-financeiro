@@ -170,6 +170,29 @@ with st.expander("Últimos eventos (parar, retomar, avisos)"):
     else:
         st.write("Nenhum.")
 
+# ---------- relatórios semanal e de IR ----------
+st.subheader("Relatórios")
+for tipo, titulo in [("semanal", "📅 Relatório semanal (simulado x MT5)"), ("ir", "🧾 Imposto de renda do mês")]:
+    with st.expander(titulo):
+        r = estado.ultimo_relatorio(tipo)
+        if r:
+            st.caption(f"Gerado em {_br(r['data_hora'])}")
+            st.text(r["texto"])
+        else:
+            st.write("Ainda não gerado (o semanal sai na segunda às 11h; o de IR, no dia 5 de cada mês).")
+with st.expander("🧾 IR mês a mês (tabela para o contador)"):
+    try:
+        from cerebro.relatorios import ir as IR
+        ap = IR.apurar(estado.negocios(), IR.RegrasIR.do_arquivo())
+        if ap.meses.empty:
+            st.write("Nenhuma venda registrada ainda.")
+        else:
+            st.dataframe(ap.meses, hide_index=True, use_container_width=True)
+            st.download_button("Baixar vendas (CSV)", ap.vendas.to_csv(index=False, sep=";", decimal=","),
+                               file_name="ir_vendas.csv", mime="text/csv")
+    except Exception as e:                     # o painel nunca cai por causa do relatório
+        st.write(f"Não consegui calcular agora: {type(e).__name__}")
+
 # ---------- backtest e pesquisa ----------
 rel = D.relatorio_mais_recente()
 with st.expander("Relatório do backtest"):

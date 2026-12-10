@@ -174,3 +174,21 @@ def test_resultado_conta_saida_pelo_stop_da_corretora(monkeypatch):
         NS(magic=0, entry=1, position_id=5, profit=-9.5, commission=0.0, swap=0.0),         # stop da corretora
         NS(magic=0, entry=1, position_id=9, profit=50.0, commission=0.0, swap=0.0)]         # operação manual
     assert c.resultado_realizado() == -9.5
+
+
+def test_negocios_do_robo_inclui_saida_pelo_stop(monkeypatch):
+    monkeypatch.setenv("EXECUTOR_INICIO", "2026-12-01")
+    c, m = _corr()
+    t = 1765447503          # 11/12/2025 10:05:03 (hora do servidor)
+    m.history_deals_get = lambda de, ate: [
+        NS(ticket=1, time=t, symbol="ITUB4F", type=0, magic=M.MAGICO, entry=0, position_id=5, volume=5.0,
+           price=35.1, profit=0.0, commission=0.0, swap=0.0, fee=0.0),
+        NS(ticket=2, time=t + 3600, symbol="ITUB4F", type=1, magic=0, entry=1, position_id=5, volume=5.0,
+           price=33.0, profit=-10.5, commission=-0.2, swap=0.0, fee=0.0),
+        NS(ticket=3, time=t, symbol="PETR4", type=0, magic=0, entry=0, position_id=9, volume=100.0,
+           price=30.0, profit=0.0, commission=0.0, swap=0.0, fee=0.0)]          # operação manual
+    n = c.negocios()
+    assert [x["ticket"] for x in n] == [1, 2]
+    assert n[0]["ativo"] == "ITUB4" and n[0]["lado"] == "C" and n[0]["resultado"] is None
+    assert n[1]["lado"] == "V" and n[1]["resultado"] == -10.5 and n[1]["custos"] == 0.2
+    assert n[0]["data_hora"].endswith("10:05:03")

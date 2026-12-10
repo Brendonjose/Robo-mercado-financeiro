@@ -113,6 +113,29 @@ def evento(ev: Evento, e: EstadoRobo = Depends(estado)) -> dict:
     return {"ok": True}
 
 
+class Negocio(BaseModel):
+    ticket: int
+    data_hora: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$")
+    ativo: str = Field(..., pattern=r"^[A-Z0-9]{4,12}$")
+    simbolo: str = Field(..., pattern=r"^[A-Z0-9$]{4,14}$")
+    lado: str = Field(..., pattern=r"^[CV]$")
+    qtd: int = Field(..., gt=0, le=1_000_000)
+    preco: float = Field(..., gt=0, lt=100_000)
+    custos: float = Field(0.0, ge=0, lt=10_000)
+    posicao: int | None = None
+    resultado: float | None = None
+
+
+class Negocios(BaseModel):
+    negocios: list[Negocio] = Field(..., max_length=5000)
+
+
+@app.post("/api/negocios", dependencies=[Depends(autorizado)])
+def negocios(n: Negocios, e: EstadoRobo = Depends(estado)) -> dict:
+    """Compras e vendas executadas na conta (para o relatório semanal e o de IR)."""
+    return {"ok": True, "recebidos": e.salvar_negocios([x.model_dump() for x in n.negocios])}
+
+
 @app.post("/api/carteira", dependencies=[Depends(autorizado)])
 def carteira(c: CarteiraReal, e: EstadoRobo = Depends(estado)) -> dict:
     e.salvar_carteira_real(c.capital, c.caixa, [p.model_dump() for p in c.posicoes])

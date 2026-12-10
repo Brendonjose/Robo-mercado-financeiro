@@ -1,0 +1,9 @@
+# Relatório mensal de IR (apoio ao contador) no Telegram. Disparado pelo robo-ir.timer.
+[Unit]
+Description=Robo Trader B3 - relatorio mensal de IR
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.relatorios.ir --enviar

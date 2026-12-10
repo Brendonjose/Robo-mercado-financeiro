@@ -55,3 +55,6 @@ class CerebroAPI:
 
     def carteira(self, capital: float, caixa: float, posicoes: list[dict]) -> dict:
         return self._pedir("POST", "carteira", {"capital": capital, "caixa": caixa, "posicoes": posicoes})
+
+    def negocios(self, lista: list[dict]) -> dict:
+        return self._pedir("POST", "negocios", {"negocios": lista})

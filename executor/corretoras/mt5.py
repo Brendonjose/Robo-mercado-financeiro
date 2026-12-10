@@ -141,6 +141,29 @@ class MT5(Corretora):
         return float(sum(d.profit + d.commission + d.swap + getattr(d, "fee", 0.0)
                          for d in deals if d.entry == saida and d.position_id in do_robo))
 
+    def negocios(self, desde: date | None = None) -> list[dict]:
+        """Compras e vendas das posições abertas pelo robô (inclusive saídas pelo stop/alvo)."""
+        inicio_robo = date.fromisoformat(env("EXECUTOR_INICIO", "2026-12-01"))
+        de = datetime.combine(inicio_robo, datetime.min.time(), timezone.utc)
+        deals = self.mt5.history_deals_get(de, datetime.now(timezone.utc) + timedelta(days=1)) or []
+        entrada, saida = getattr(self.mt5, "DEAL_ENTRY_IN", 0), getattr(self.mt5, "DEAL_ENTRY_OUT", 1)
+        compra = getattr(self.mt5, "DEAL_TYPE_BUY", 0)
+        do_robo = {d.position_id for d in deals if d.magic == MAGICO and d.entry == entrada}
+        out = []
+        for d in deals:
+            if d.position_id not in do_robo or d.entry not in (entrada, saida) or not d.volume:
+                continue
+            quando = _hora(d.time)
+            if desde and quando.date() < desde:
+                continue
+            custos = abs(float(d.commission)) + abs(float(getattr(d, "fee", 0.0) or 0.0))
+            out.append({"ticket": int(d.ticket), "data_hora": quando.isoformat(timespec="seconds"),
+                        "ativo": base(d.symbol), "simbolo": d.symbol,
+                        "lado": "C" if d.type == compra else "V", "qtd": int(d.volume),
+                        "preco": float(d.price), "custos": round(custos, 2), "posicao": int(d.position_id),
+                        "resultado": round(float(d.profit), 2) if d.entry == saida else None})
+        return out
+
     # ---------- ordens ----------
     def _preenchimento(self, info) -> list[int]:
         """Ordem de tentativa do tipo de preenchimento (RETURN primeiro na B3)."""

@@ -79,3 +79,11 @@ class Corretora(ABC):
     @abstractmethod
     def resultado_realizado(self, desde: date | None = None) -> float:
         """Lucro/prejuízo (R$) das operações do robô já encerradas desde a data (None = desde sempre)."""
+
+    def negocios(self, desde: date | None = None) -> list[dict]:
+        """Negócios executados do robô (compras e vendas), para o relatório semanal e o de IR.
+
+        Cada item: ticket, data_hora (ISO), ativo (código cheio, sem o F), simbolo, lado ("C"/"V"),
+        qtd, preco, custos (R$, positivo), posicao (número da posição), resultado (R$, só nas vendas).
+        """
+        return []

@@ -1,0 +1,11 @@
+# Regras de imposto de renda (pessoa física, ações no mercado à vista da B3).
+# Usadas no relatório mensal para o contador. Confirme com o contador antes de pagar qualquer DARF.
+
+ir_comum_pct: 15.0              # swing trade (operações comuns): 15% sobre o lucro do mês
+ir_daytrade_pct: 20.0           # day trade: 20% sobre o lucro do mês, sem isenção
+isencao_vendas_mes: 20000.0     # vendas de ações (operações comuns) até R$ 20 mil no mês: lucro isento
+irrf_comum_pct: 0.005           # "dedo-duro" retido pela corretora sobre o VALOR das vendas comuns
+irrf_daytrade_pct: 1.0          # retido pela corretora sobre o LUCRO do day trade no dia
+darf_minimo: 10.0               # DARF abaixo de R$ 10 não se paga: soma no mês seguinte
+darf_codigo: "6015"             # código de receita do DARF (ganhos líquidos em bolsa, pessoa física)
+custos_estimados_pct: 0.030     # se a corretora não informar os custos: emolumentos + liquidação B3

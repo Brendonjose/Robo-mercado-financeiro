@@ -103,3 +103,15 @@ def test_evento_com_aviso_vai_ao_telegram(cliente, monkeypatch):
     c.post("/api/eventos", headers=_auth(), json={"tipo": "EXECUTOR", "detalhe": "resumo", "avisar": True})
     c.post("/api/eventos", headers=_auth(), json={"tipo": "EXECUTOR", "detalhe": "só registro"})
     assert enviados == ["resumo"]
+
+
+def test_negocios_chegam_ao_servidor(cliente):
+    c, e = cliente
+    n = {"ticket": 11, "data_hora": "2026-12-11T10:05:03", "ativo": "ITUB4", "simbolo": "ITUB4F",
+         "lado": "C", "qtd": 5, "preco": 35.1, "custos": 0.0, "posicao": 7, "resultado": None}
+    assert c.post("/api/negocios", json={"negocios": [n]}).status_code == 401
+    r = c.post("/api/negocios", headers=_auth(), json={"negocios": [n]})
+    assert r.status_code == 200 and r.json()["recebidos"] == 1
+    assert e.negocios().iloc[0]["ativo"] == "ITUB4"
+    ruim = {**n, "lado": "X"}
+    assert c.post("/api/negocios", headers=_auth(), json={"negocios": [ruim]}).status_code == 422

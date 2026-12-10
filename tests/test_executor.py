@@ -68,6 +68,10 @@ class APIFalsa:
         self.enviada = (capital, caixa, posicoes)
         return {"ok": True}
 
+    def negocios(self, lista):
+        self.negocios_enviados = lista
+        return {"ok": True, "recebidos": len(lista)}
+
     def plano(self):
         return {"ligado": self.ligado, "regras": {"max_dias": 10}, "pregoes": PREGOES,
                 "data_decisao": self.data_decisao,
@@ -93,6 +97,7 @@ def test_compra_com_stop_e_quantidade_pelo_risco(cfg):
     # risco 1,5% de 750 = 11,25 / R$ 2 de distância = 5 ações; 25% de 750 = 187,50 / 35 = 5
     assert qtd == 5 and c.desconectou and api.batidas == [True]
     assert api.enviada[0] == 750.0                     # carteira real enviada ao painel
+    assert api.negocios_enviados == []                 # negócios enviados para os relatórios
 
 
 def test_stop_recalculado_com_o_preco_de_agora(cfg):

@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade) concluída: estratégia escolhida, regressão logística. Fase 4 (servidor) concluída: decisão diária simulada, regras de risco, painel no celular com HTTPS e senha, API com token e backup diário. Próximo: Fase 5 (executor no computador com o MT5, conta demo). O robô ainda **não envia ordens**.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade) concluída: estratégia escolhida, regressão logística. Fase 4 (servidor) concluída: decisão diária simulada, regras de risco, painel no celular com HTTPS e senha, API com token e backup diário. Fase 5 em andamento: executor no computador com o MT5, operando só na **conta demo**; relatório semanal (simulado × MT5) e relatório mensal de IR para o contador.
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
@@ -19,6 +19,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 9. [Painel web no celular (HTTPS + senha)](docs/guias/09-painel-web.md)
 10. [API do cérebro e backup diário na AWS (S3)](docs/guias/10-api-e-backup.md)
 11. [Executor na conta demo do MT5 (Fase 5)](docs/guias/11-executor-demo.md)
+12. [Relatório semanal e relatório mensal de IR](docs/guias/12-relatorios-semanal-e-ir.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
@@ -34,6 +35,8 @@ Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 | Fazer um backup agora (servidor) | `python -m comum.backup` |
 | Executor do dia sem enviar ordens (Windows) | `python -m executor.diario --simular` |
 | Teste de 1 ordem na demo (Windows, em pregão) | `python -m executor.corretoras.teste_ordem_mt5 --ativo ITSA4` |
+| Relatório da semana passada (servidor) | `python -m cerebro.relatorios.semanal --enviar` |
+| Relatório de IR de um mês (servidor) | `python -m cerebro.relatorios.ir --mes 2026-12 --enviar` |
 
 ## Onde fica cada coisa
 | Pasta | Conteúdo |

@@ -15,7 +15,9 @@ AJUDA = (
     "/status — situação do robô\n"
     "/parar — para o robô (botão de emergência)\n"
     "/retomar — libera o robô\n"
-    "/resumo — resumo do dia"
+    "/resumo — resumo do dia\n"
+    "/semana — relatório da semana passada (simulado x MT5)\n"
+    "/ir — imposto de renda do mês (apoio ao contador)"
 )
 
 
@@ -55,7 +57,7 @@ def texto_status(estado: EstadoRobo, cfg: Configuracao, ambiente: str) -> str:
         f"Stop diário: {r.stop_diario_pct}% (R$ {perda_dia:,.2f})\n"
         f"Opera: {', '.join(operaveis) or 'nada'}\n"
         f"Só monitora: {', '.join(cfg.futuros_monitorados()) or 'nada'}\n\n"
-        "Fase 4: carteira simulada (decisão diária do swing). Nenhuma ordem real é enviada."
+        "Fase 5: carteira simulada + executor na conta DEMO do MT5. Nenhuma ordem com dinheiro real."
     )
 
 
@@ -89,3 +91,30 @@ def texto_resumo(estado: EstadoRobo) -> str:
         (ultimo or "📊 Resumo\nCarteira simulada: nenhuma decisão ainda (a primeira sai após a coleta das 21h30).")
         + "\n\nÚltimos eventos:\n" + ("\n".join(linhas) if linhas else "• nenhum")
     )
+
+
+def texto_semana(estado: EstadoRobo) -> str:
+    """Gera na hora o relatório da semana passada."""
+    from datetime import date
+
+    from cerebro.painel import dados
+    from cerebro.relatorios.semanal import texto_semana as gerar
+    from comum.config import env
+    caminho = getattr(estado, "_caminho", None)
+    painel = dados.ler(caminho) if caminho else dados.ler()
+    return gerar(painel, estado.negocios(), estado.carteira_real_hist(), date.today(),
+                 demo=env("CONTA_MT5", "demo") != "real")
+
+
+def texto_ir(estado: EstadoRobo) -> str:
+    """IR do mês atual (parcial) e, se houver, do mês anterior."""
+    import pandas as pd
+
+    from cerebro.relatorios import ir
+    from comum.config import env
+    regras = ir.RegrasIR.do_arquivo()
+    ap = ir.apurar(estado.negocios(), regras)
+    demo = env("CONTA_MT5", "demo") != "real"
+    atual = pd.Timestamp.today().to_period("M")
+    return (ir.texto_mes(ap, str(atual - 1), regras, demo) + "\n\n— Mês atual (parcial) —\n"
+            + ir.texto_mes(ap, str(atual), regras, demo))

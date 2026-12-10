@@ -1,0 +1,10 @@
+# Dia 5 de cada mês às 11:00 (fala do mês anterior; o DARF vence no último dia útil do mês).
+[Unit]
+Description=Agenda do relatorio mensal de IR
+
+[Timer]
+OnCalendar=*-*-05 11:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

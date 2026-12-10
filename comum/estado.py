@@ -102,6 +102,11 @@ class EstadoRobo:
                 capital REAL NOT NULL, caixa REAL NOT NULL, posicoes TEXT NOT NULL)""")
             c.execute("INSERT OR REPLACE INTO carteira_real VALUES (1, ?, ?, ?, ?)",
                       (agora(), capital, caixa, json.dumps(posicoes)))
+            # histórico: uma foto por dia (a última do dia vale), para o relatório semanal
+            c.execute("""CREATE TABLE IF NOT EXISTS carteira_real_hist (
+                data TEXT PRIMARY KEY, capital REAL NOT NULL, caixa REAL NOT NULL)""")
+            c.execute("INSERT OR REPLACE INTO carteira_real_hist VALUES (?, ?, ?)",
+                      (agora()[:10], capital, caixa))
 
     def carteira_real(self) -> dict | None:
         import json
@@ -109,3 +114,51 @@ class EstadoRobo:
             existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='carteira_real'").fetchone()
             r = c.execute("SELECT data_hora, capital, caixa, posicoes FROM carteira_real").fetchone() if existe else None
         return {"data_hora": r[0], "capital": r[1], "caixa": r[2], "posicoes": json.loads(r[3])} if r else None
+
+    # ---------- negócios executados (conta demo/real), para os relatórios ----------
+    def salvar_negocios(self, negocios: list[dict]) -> int:
+        """Grava (ou atualiza) os negócios enviados pelo executor. Devolve quantos chegaram."""
+        with self._conectar() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS negocios (
+                ticket INTEGER PRIMARY KEY, data_hora TEXT NOT NULL, ativo TEXT NOT NULL,
+                simbolo TEXT NOT NULL, lado TEXT NOT NULL CHECK (lado IN ('C','V')),
+                qtd INTEGER NOT NULL, preco REAL NOT NULL, custos REAL NOT NULL DEFAULT 0,
+                posicao INTEGER, resultado REAL)""")
+            c.executemany("INSERT OR REPLACE INTO negocios VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          [(n["ticket"], n["data_hora"], n["ativo"], n["simbolo"], n["lado"], n["qtd"],
+                            n["preco"], n.get("custos") or 0.0, n.get("posicao"), n.get("resultado"))
+                           for n in negocios])
+        return len(negocios)
+
+    def negocios(self):
+        """Todos os negócios gravados, em ordem de data (DataFrame; vazio se não houver)."""
+        import pandas as pd
+        colunas = ["ticket", "data_hora", "ativo", "simbolo", "lado", "qtd", "preco", "custos",
+                   "posicao", "resultado"]
+        with self._conectar() as c:
+            existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='negocios'").fetchone()
+            if not existe:
+                return pd.DataFrame(columns=colunas)
+            return pd.read_sql("SELECT * FROM negocios ORDER BY data_hora, ticket", c)
+
+    def carteira_real_hist(self):
+        """Capital da conta demo/real em cada dia em que o executor rodou (DataFrame)."""
+        import pandas as pd
+        with self._conectar() as c:
+            existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='carteira_real_hist'").fetchone()
+            if not existe:
+                return pd.DataFrame(columns=["data", "capital", "caixa"])
+            return pd.read_sql("SELECT * FROM carteira_real_hist ORDER BY data", c)
+
+    # ---------- relatórios prontos (semanal, IR), para o Telegram e o painel ----------
+    def salvar_relatorio(self, tipo: str, texto: str) -> None:
+        with self._conectar() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS relatorios (
+                tipo TEXT PRIMARY KEY, data_hora TEXT NOT NULL, texto TEXT NOT NULL)""")
+            c.execute("INSERT OR REPLACE INTO relatorios VALUES (?, ?, ?)", (tipo, agora(), texto))
+
+    def ultimo_relatorio(self, tipo: str) -> dict | None:
+        with self._conectar() as c:
+            existe = c.execute("SELECT 1 FROM sqlite_master WHERE name='relatorios'").fetchone()
+            r = c.execute("SELECT data_hora, texto FROM relatorios WHERE tipo = ?", (tipo,)).fetchone() if existe else None
+        return {"data_hora": r[0], "texto": r[1]} if r else None

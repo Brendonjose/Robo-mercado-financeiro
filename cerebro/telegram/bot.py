@@ -54,6 +54,8 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
     app.add_handler(CommandHandler("parar", protegido(lambda: comandos.executar_parar(estado))))
     app.add_handler(CommandHandler("retomar", protegido(lambda: comandos.executar_retomar(estado))))
     app.add_handler(CommandHandler("resumo", protegido(lambda: comandos.texto_resumo(estado))))
+    app.add_handler(CommandHandler("semana", protegido(lambda: comandos.texto_semana(estado))))
+    app.add_handler(CommandHandler("ir", protegido(lambda: comandos.texto_ir(estado))))
     return app
 
 

@@ -1,0 +1,9 @@
+# Relatório semanal (simulado x MT5) no Telegram. Disparado pelo robo-semanal.timer.
+[Unit]
+Description=Robo Trader B3 - relatorio semanal
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.relatorios.semanal --enviar
