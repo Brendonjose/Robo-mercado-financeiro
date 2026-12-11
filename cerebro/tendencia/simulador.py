@@ -6,7 +6,8 @@ Regras (fixadas antes de ver o resultado, sem otimizar):
 - **Saída** quando o fechamento rompe o canal contrário de `saida` dias, ou no stop.
 - **Stop** a `stop_vol` x oscilação média (média de 20 dias da variação absoluta diária).
   Como só temos o fechamento, o stop é conferido no fechamento e a saída sai no preço do
-  dia (pior do que um stop na corretora, ou seja, conservador).
+  dia. ATENÇÃO: isso NÃO é conservador — com stop intradiário (na corretora) o resultado
+  real tende a ser pior (teste no período 2021–2026: PF 1,75 → 1,28).
 - O sinal é calculado no fechamento do dia t e executado no fechamento do dia t+1
   (sem usar informação do futuro).
 - **Tamanho** pela volatilidade: perda no stop = `risco_pct` do capital. ETFs: no máximo
@@ -84,6 +85,7 @@ def simular(precos: pd.DataFrame, valor_unit: pd.DataFrame, ativos: dict[str, At
     maxs = px.shift(1).rolling(r.saida).max()
     mins = px.shift(1).rolling(r.saida).min()
     ret = px.pct_change()
+    vu_ontem = valor_unit.shift(1)
 
     datas = px.index[(px.index >= pd.Timestamp(inicio)) & ((fim is None) | (px.index <= pd.Timestamp(fim or "2100")))]
     so_etf = all(ativos[n].tipo == "etf" for n in nomes)
@@ -115,20 +117,25 @@ def simular(precos: pd.DataFrame, valor_unit: pd.DataFrame, ativos: dict[str, At
                     "resultado": liquido, "custos": p.custos})
         del posicoes[p.ativo]
 
+    def apurar_ir():
+        """IR de 15% sobre o lucro do mês, abatendo o prejuízo acumulado de meses anteriores."""
+        nonlocal caixa, lucro_mes, prejuizo_acum, ir_total
+        base = lucro_mes - prejuizo_acum
+        if lucro_mes < 0:
+            prejuizo_acum += -lucro_mes
+        elif base > 0:
+            imposto = base * r.ir_pct / 100
+            caixa -= imposto
+            ir_total += imposto
+            prejuizo_acum = 0.0
+        else:
+            prejuizo_acum -= lucro_mes
+        lucro_mes = 0.0
+
     for i, d in enumerate(datas):
         # 0) IR do mês anterior (pago no mês seguinte; aqui, na virada)
         if mes_atual is not None and d.month != mes_atual:
-            base = lucro_mes - prejuizo_acum
-            if lucro_mes < 0:
-                prejuizo_acum += -lucro_mes
-            elif base > 0:
-                imposto = base * r.ir_pct / 100
-                caixa -= imposto
-                ir_total += imposto
-                prejuizo_acum = 0.0
-            else:
-                prejuizo_acum -= lucro_mes
-            lucro_mes = 0.0
+            apurar_ir()
         mes_atual = d.month
 
         # 1) rendimento do dinheiro parado (CDI do dia)
@@ -142,11 +149,17 @@ def simular(precos: pd.DataFrame, valor_unit: pd.DataFrame, ativos: dict[str, At
         for p in list(posicoes.values()):
             rt = ret.at[d, p.ativo]
             if not np.isnan(rt):
-                v_ontem = valor_unit.at[d, p.ativo] / (1 + rt) if so_etf else valor_unit.at[d, p.ativo]
                 if so_etf:
+                    v_ontem = valor_unit.at[d, p.ativo] / (1 + rt)
                     p.resultado += p.qtd * (valor_unit.at[d, p.ativo] - v_ontem)
                 else:
-                    p.resultado += p.lado * p.qtd * valor_unit.at[d, p.ativo] * rt
+                    # ajuste do dia = valor do contrato de ONTEM x variação de hoje. (Antes usava o
+                    # valor de hoje, o que dava um ganho extra de ~rt² por dia a quem estava comprado:
+                    # muito grande no bitcoin.)
+                    v_ontem = vu_ontem.at[d, p.ativo]
+                    if np.isnan(v_ontem):
+                        v_ontem = valor_unit.at[d, p.ativo]
+                    p.resultado += p.lado * p.qtd * v_ontem * rt
             p.dias += 1
             at = ativos[p.ativo]
             if at.rolagem_dias and p.dias % at.rolagem_dias == 0:
@@ -214,6 +227,8 @@ def simular(precos: pd.DataFrame, valor_unit: pd.DataFrame, ativos: dict[str, At
     if len(datas):
         for p in list(posicoes.values()):
             fechar(p, datas[-1], "fim do teste")
+        # IR do último mês (antes ficava de fora, inflando o patrimônio final)
+        apurar_ir()
         pat[datas[-1]] = patrimonio(datas[-1])
     return Resultado(pd.Series(pat, dtype=float), pd.DataFrame(ops), ir_total, r)
 
