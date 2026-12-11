@@ -141,3 +141,12 @@ def test_ir_com_prejuizo_compensado():
     assert imp.loc["2025-07", "imposto"] == pytest.approx(1.6)      # 20% de (18 - 10)
     m = metricas(r, p)
     assert m["lucro_liquido"] == pytest.approx(6.4) and m["operacoes"] == 2 and m["imposto_total"] == 1.6
+
+
+def test_vaga_so_libera_depois_da_barra_de_saida():
+    p = ParametrosDT(pote=500, risco_pct=1, max_posicoes=1, **SEM_CUSTO)
+    t = _trades([_t("A", "2025-06-02", 10.5, 11, 10, 9, 10),
+                 _t("B", "2025-06-02", 11.0, 12, 10, 9, 10),     # entra na abertura da barra em que A sai
+                 _t("C", "2025-06-02", 11.1, 12, 10, 9, 10)])
+    r = simular(t, p)
+    assert list(r.operacoes.ativo) == ["A", "C"]

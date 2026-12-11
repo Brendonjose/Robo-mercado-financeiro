@@ -145,7 +145,9 @@ def simular(trades: pd.DataFrame, p: ParametrosDT | None = None) -> ResultadoDT:
 
     def fechar_ate(hora):
         nonlocal pote, perda_dia, lucro_mes
-        for pos in sorted([x for x in abertas if x["hora_saida"] <= hora], key=lambda x: x["hora_saida"]):
+        # a saída acontece DENTRO da barra que começa em hora_saida: só libera a vaga e o dinheiro
+        # para entradas em barras posteriores (nunca na abertura dessa mesma barra)
+        for pos in sorted([x for x in abertas if x["hora_saida"] < hora], key=lambda x: x["hora_saida"]):
             abertas.remove(pos)
             pote += pos["resultado"]
             lucro_mes += pos["resultado"]
