@@ -20,6 +20,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 10. [API do cérebro e backup diário na AWS (S3)](docs/guias/10-api-e-backup.md)
 11. [Executor na conta demo do MT5 (Fase 5)](docs/guias/11-executor-demo.md)
 12. [Relatório semanal e relatório mensal de IR](docs/guias/12-relatorios-semanal-e-ir.md)
+13. [Dados do MT5 para o estudo de tendência (ETFs e futuros)](docs/guias/13-tendencia-dados-mt5.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 
