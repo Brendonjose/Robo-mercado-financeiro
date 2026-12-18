@@ -176,17 +176,27 @@ def rodar(corretora: Corretora, api: CerebroAPI | None, cfg: Configuracao, hoje:
         if motivo_plano:
             rel.erros.append(f"compras canceladas: {motivo_plano}")
             compras = []
+        if compras and not simular and not conta.pode_operar:
+            # sem 'Algo Trading' nenhuma ordem passa: não tenta e NÃO marca o dia como feito,
+            # para a próxima execução (depois de ligar o botão) ainda poder comprar
+            rel.linhas.append(f"Compras do plano ({len(compras)}) adiadas até o 'Algo Trading' ser ligado.")
+            compras = []
         if compras and not simular and _marca(hoje).exists():
             rel.linhas.append("As compras de hoje já foram feitas numa execução anterior: não repito.")
             compras = []
+        erros_antes = len(rel.erros)
         for c in compras:
             try:
                 _comprar_um(c, corretora, ctx, cfg, rel, simular)
             except Exception as e:                 # um ativo com problema não para os outros
                 rel.erros.append(f"{c.get('ativo', '?')}: erro inesperado {type(e).__name__}: {e}")
         if compras and not simular:
-            PASTA_MARCAS.mkdir(parents=True, exist_ok=True)
-            _marca(hoje).write_text("ok", encoding="utf-8")
+            if len(rel.erros) == erros_antes:      # só marca o dia quando nenhuma compra falhou
+                PASTA_MARCAS.mkdir(parents=True, exist_ok=True)
+                _marca(hoje).write_text("ok", encoding="utf-8")
+            else:
+                rel.linhas.append("Houve falha em compra: o dia NÃO foi marcado como feito; "
+                                  "rodar de novo tenta só o que faltou.")
 
         # 6) foto da carteira real para o painel
         if api is not None and plano is not None and not simular:

@@ -273,3 +273,23 @@ def test_main_avisa_mesmo_com_saida_cp1252(monkeypatch):
     monkeypatch.setattr(M, "MT5", lambda: CorretoraFalsa())
     X.main([])
     assert enviados and "teste" in enviados[0]
+
+
+def test_algo_trading_desligado_nao_gasta_o_dia(cfg):
+    """Sem 'Algo Trading' o dia não é marcado: ligando o botão, a próxima execução compra."""
+    rel = X.rodar(CorretoraFalsa(pode_operar=False), APIFalsa(), cfg, HOJE)
+    assert any("adiadas" in l for l in rel.linhas) and not X._marca(HOJE).exists()
+    c = CorretoraFalsa()
+    X.rodar(c, APIFalsa(), cfg, HOJE)
+    assert [x[0] for x in c.compras] == ["ITUB4"] and X._marca(HOJE).exists()
+
+
+def test_compra_que_falha_nao_marca_o_dia(cfg):
+    class SemCotacao(CorretoraFalsa):
+        def cotacao(self, ativo):
+            raise ErroCorretora(f"sem cotação de {ativo} agora (mercado fechado?)")
+    rel = X.rodar(SemCotacao(), APIFalsa(), cfg, HOJE)
+    assert rel.erros and not X._marca(HOJE).exists()
+    c = CorretoraFalsa()
+    X.rodar(c, APIFalsa(), cfg, HOJE)
+    assert len(c.compras) == 1
