@@ -256,3 +256,20 @@ def test_erro_ao_ler_negocios_nao_derruba_o_executor(cfg):
     rel = X.rodar(c2, api2, cfg, HOJE)
     assert len(c2.compras) == 1                        # a compra (com stop) aconteceu normalmente
     assert any("negócios" in e and "ValueError" in e for e in rel.erros)
+
+
+def test_main_avisa_mesmo_com_saida_cp1252(monkeypatch):
+    """Pela tarefa agendada a saída é um arquivo em cp1252 (sem emojis): o aviso
+    no Telegram tem de sair mesmo assim."""
+    import io
+    import sys
+    enviados = []
+    falso = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", falso)
+    monkeypatch.setattr(X, "rodar", lambda *a, **k: X.Relatorio(linhas=["🤖 teste"]))
+    monkeypatch.setattr(X.avisos, "enviar", lambda t: enviados.append(t))
+    monkeypatch.setattr(X, "CerebroAPI", lambda: (_ for _ in ()).throw(ErroAPI("sem api")))
+    import executor.corretoras.mt5 as M
+    monkeypatch.setattr(M, "MT5", lambda: CorretoraFalsa())
+    X.main([])
+    assert enviados and "teste" in enviados[0]

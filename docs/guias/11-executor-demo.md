@@ -98,7 +98,7 @@ aparece "Executor: último contato em ...".
 
 ## 6. Deixar automático (todo dia útil às 10h05)
 
-Este comando cria a tarefa no Agendador do Windows (troque `D:` pela letra do seu SSD):
+Este comando cria a tarefa no Agendador do Windows. ⚠️ **Troque `D:` pela letra do seu SSD** (no seu caso, `E:`), senão a tarefa não acha o arquivo:
 ```
 schtasks /create /tn "Robo - executor" /tr "D:\robo-trader\deploy\windows\executor.bat" /sc weekly /d MON,TUE,WED,THU,FRI /st 10:05
 ```

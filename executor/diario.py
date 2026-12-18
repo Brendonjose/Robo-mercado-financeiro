@@ -266,7 +266,19 @@ def _heartbeat(api: CerebroAPI | None, mt5_ok: bool, detalhe: str, rel: Relatori
         return None
 
 
+def _saida_utf8() -> None:
+    """Pela tarefa agendada, a saída vai para um arquivo e o Windows usa a codificação
+    antiga (cp1252), que não tem emojis: o print quebrava ANTES do aviso no Telegram.
+    Aqui a saída passa a aceitar qualquer caractere (o que não couber vira '?')."""
+    for fluxo in (sys.stdout, sys.stderr):
+        try:
+            fluxo.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _saida_utf8()
     p = argparse.ArgumentParser(description="Executor diário do swing (conta demo)")
     p.add_argument("--simular", action="store_true", help="mostra o que faria, sem enviar ordens")
     args = p.parse_args(argv)
@@ -292,7 +304,10 @@ def main(argv: list[str] | None = None) -> int:
         rel = Relatorio(erros=[f"erro inesperado: {type(e).__name__}: {e}"])
         texto = (f"🚨 Executor PAROU com erro inesperado: {type(e).__name__}: {e}\n"
                  "Confira no MT5 se há posição sem stop.\n" + traceback.format_exc()[-600:])
-    print(texto)
+    try:
+        print(texto)
+    except Exception:                         # a tela nunca impede o aviso no Telegram
+        pass
     log.info(texto)
     enviado = False
     if api is not None:
