@@ -37,3 +37,17 @@ def test_resumo_lista_eventos(tmp_path):
     e = EstadoRobo(tmp_path / "robo.db")
     e.retomar("x")
     assert "RETOMAR" in comandos.texto_resumo(e)
+
+
+def test_posicao_sem_foto_e_com_posicoes(tmp_path):
+    e = EstadoRobo(tmp_path / "robo.db")
+    assert "Ainda não chegou" in comandos.texto_posicao(e)
+    e.salvar_carteira_real(749.98, 600.0, [
+        {"ativo": "ITUB4", "qtd": 4, "preco_medio": 35.0, "preco_atual": 36.5, "stop": 33.0, "alvo": 38.0},
+        {"ativo": "BBAS3", "qtd": 2, "preco_medio": 25.0, "preco_atual": 24.0, "stop": None, "alvo": None}])
+    t = comandos.texto_posicao(e)
+    assert "R$ 749,98" in t and "ITUB4: 4 a R$ 35,00" in t and "+R$ 6,00" in t
+    assert "BBAS3" in t and "−R$ 2,00" in t and "SEM STOP" in t
+    e.salvar_carteira_real(750.0, 750.0, [])
+    assert "Nenhuma posição aberta" in comandos.texto_posicao(e)
+    assert "/posicao" in comandos.AJUDA

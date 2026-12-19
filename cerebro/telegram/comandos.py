@@ -16,6 +16,7 @@ AJUDA = (
     "/parar — para o robô (botão de emergência)\n"
     "/retomar — libera o robô\n"
     "/resumo — resumo do dia\n"
+    "/posicao — posições do robô na conta do MT5 (última foto enviada pelo executor)\n"
     "/semana — relatório da semana passada (simulado x MT5)\n"
     "/ir — imposto de renda do mês (apoio ao contador)"
 )
@@ -118,3 +119,32 @@ def texto_ir(estado: EstadoRobo) -> str:
     ap = ir.apurar(estado.negocios(demo=demo), regras, ate_mes=str(atual))
     return (ir.texto_mes(ap, str(atual - 1), regras, demo) + "\n\n— Mês atual (parcial) —\n"
             + ir.texto_mes(ap, str(atual), regras, demo))
+
+
+def _rs(x) -> str:
+    return f"R$ {float(x):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def texto_posicao(estado: EstadoRobo) -> str:
+    """Carteira da conta do MT5, como o executor mandou na última execução (não é ao vivo)."""
+    c = estado.carteira_real()
+    if not c:
+        return ("📂 Posições no MT5\nAinda não chegou nenhuma foto da carteira: ela é enviada pelo "
+                "executor do computador a cada execução (dias úteis às 10h05).")
+    linhas = [f"📂 Posições no MT5 (foto de {c['data_hora']})",
+              f"Capital do robô: {_rs(c['capital'])} · caixa {_rs(c['caixa'])}"]
+    posicoes = c.get("posicoes") or []
+    if not posicoes:
+        linhas.append("Nenhuma posição aberta.")
+    for p in posicoes:
+        qtd, pm, atual = p.get("qtd") or 0, p.get("preco_medio") or 0, p.get("preco_atual")
+        res = (atual - pm) * qtd if atual else None
+        txt = f"• {p.get('ativo')}: {qtd} a {_rs(pm)}"
+        if atual:
+            txt += f" · agora {_rs(atual)} ({'+' if res >= 0 else '−'}{_rs(abs(res))})"
+        txt += f" · stop {_rs(p['stop']) if p.get('stop') else '⚠️ SEM STOP'}"
+        if p.get("alvo"):
+            txt += f" · alvo {_rs(p['alvo'])}"
+        linhas.append(txt)
+    linhas.append("\nOs preços são do momento da foto; ao vivo, só no MT5.")
+    return "\n".join(linhas)
