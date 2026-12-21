@@ -216,3 +216,15 @@ def test_cotacao_sem_nada_continua_mercado_fechado():
     m.symbol_info_tick = lambda s: None
     with pytest.raises(M.ErroCorretora, match="mercado fechado"):
         c.cotacao("PETR4")
+
+
+def test_lista_cheia_mas_ativo_ja_visivel_segue():
+    """Observação do Mercado cheia (5.000): symbol_select falha com 'Out of memory', mas se o
+    ativo já está na lista dá para operar."""
+    c, m = _corr()
+    m.symbol_select = lambda s, _: False
+    m.symbol_info = lambda s: NS(visible=s == "PETR4", filling_mode=2, trade_tick_size=0.01, digits=2)
+    m.last_error = lambda: (-3, "Terminal: Out of memory")
+    assert c.cotacao("PETR4") == (29.99, 30.0)
+    with pytest.raises(M.ErroCorretora, match="Ocultar tudo"):
+        c.cotacao("PETR4F")

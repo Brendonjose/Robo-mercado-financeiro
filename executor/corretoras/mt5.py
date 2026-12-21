@@ -87,9 +87,15 @@ class MT5(Corretora):
     # ---------- leitura ----------
     def _selecionar(self, simbolo: str):
         if not self.mt5.symbol_select(simbolo, True):
-            existe = self.mt5.symbol_info(simbolo) is not None
-            raise ErroCorretora(f"ativo {simbolo} " + ("existe, mas o MT5 não deixou colocá-lo na Observação do "
-                                "Mercado" if existe else "não encontrado no MT5") + f" — erro do MT5: {self.mt5.last_error()}")
+            info = self.mt5.symbol_info(simbolo)
+            if info is not None and getattr(info, "visible", False):
+                return info              # já está na Observação do Mercado: segue (a lista pode estar cheia)
+            erro = self.mt5.last_error()
+            if info is None:
+                raise ErroCorretora(f"ativo {simbolo} não encontrado no MT5 — erro do MT5: {erro}")
+            raise ErroCorretora(f"ativo {simbolo} existe, mas o MT5 não deixou colocá-lo na Observação do Mercado "
+                                f"(lista cheia? limite de 5.000 ativos: clique com o botão direito nela e "
+                                f"escolha 'Ocultar tudo') — erro do MT5: {erro}")
         info = self.mt5.symbol_info(simbolo)
         if info is None:
             raise ErroCorretora(f"sem informações de {simbolo}")
