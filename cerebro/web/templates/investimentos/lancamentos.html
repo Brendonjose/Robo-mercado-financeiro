@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block titulo %}Histórico de investimentos{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="/static/investimentos.css">{% endblock %}
+{% block conteudo %}
+<p class="inv-voltar"><a href="/investimentos">‹ Investimentos</a></p>
+<h1>Histórico</h1>
+<p class="sub">Todas as compras, vendas e proventos. Apagar aqui não tem volta (se foi importado, importar de novo traz de volta).</p>
+
+{% if realizados %}
+<h2>Lucro realizado nas vendas</h2>
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Ativo</th><th class="num">Lucro realizado</th></tr></thead>
+  <tbody>{% for p in realizados %}<tr><td>{{ p.ticker }}</td><td class="num {{ 'positivo' if p.lucro_realizado > 0 else 'negativo' }}">{{ p.lucro_realizado|brl_s }}</td></tr>{% endfor %}</tbody>
+  <tfoot><tr><td>Total</td><td class="num">{{ total_realizado|brl_s }}</td></tr></tfoot>
+</table></div>
+{% endif %}
+
+<h2 id="proventos">Proventos</h2>
+{% if por_ano %}
+<div class="dois">
+  <section>
+    <h3>Por ano</h3>
+    <div class="tabela-rolagem"><table class="tabela">
+      <thead><tr><th>Ano</th><th class="num">Pagamentos</th><th class="num">Total</th></tr></thead>
+      <tbody>{% for a in por_ano %}<tr><td>{{ a.ano }}</td><td class="num">{{ a.qtd }}</td><td class="num">{{ a.valor|brl }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td class="num">{{ total_proventos|brl }}</td></tr></tfoot>
+    </table></div>
+  </section>
+  <section>
+    <h3>Por ativo</h3>
+    <div class="tabela-rolagem"><table class="tabela">
+      <thead><tr><th>Ativo</th><th class="num">Pagamentos</th><th class="num">Total</th></tr></thead>
+      <tbody>{% for a in por_ativo %}<tr><td>{{ a.ticker or 'Sem ativo identificado' }}</td><td class="num">{{ a.qtd }}</td><td class="num">{{ a.valor|brl }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+
+<details>
+  <summary>Todos os proventos ({{ proventos|length }})</summary>
+  <div class="tabela-rolagem"><table class="tabela">
+    <thead><tr><th>Pagamento</th><th>Ativo</th><th>Tipo</th><th class="num">Valor</th><th></th></tr></thead>
+    <tbody>{% for p in proventos %}
+      <tr><td>{{ p.data|data }}</td><td>{{ p.ticker or '—' }}</td><td>{{ p.tipo }}</td><td class="num">{{ p.valor|brl }}</td>
+        <td class="num"><form method="post" action="/investimentos/provento/{{ p.id }}/apagar"><button class="botao-link" aria-label="Apagar provento {{ p.id }}">apagar</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</details>
+{% else %}
+<p class="vazio">Nenhum provento lançado.</p>
+{% endif %}
+
+<h2>Operações</h2>
+{% if operacoes %}
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Data</th><th>Ativo</th><th></th><th class="num">Qtd.</th><th class="num">Preço</th><th class="num">Total</th><th></th></tr></thead>
+  <tbody>{% for o in operacoes %}
+    <tr>
+      <td>{{ o.data|data }}</td>
+      <td><strong>{{ o.ticker }}</strong><span class="inv-nome">nº {{ o.id }}{% if o.corretora %} · {{ o.corretora }}{% endif %} · {{ o.origem }}</span></td>
+      <td><span class="etiqueta {{ 'alerta' if o.operacao == 'venda' }}">{{ o.operacao }}</span></td>
+      <td class="num">{{ '%g'|format(o.quantidade)|replace('.', ',') }}</td>
+      <td class="num">{{ o.preco|brl }}</td>
+      <td class="num">{{ (o.valor + o.taxas)|brl }}</td>
+      <td class="num"><form method="post" action="/investimentos/operacao/{{ o.id }}/apagar"><button class="botao-link" aria-label="Apagar operação {{ o.id }}">apagar</button></form></td>
+    </tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}
+<p class="vazio">Nenhuma operação lançada.</p>
+{% endif %}
+{% endblock %}

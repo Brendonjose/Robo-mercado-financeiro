@@ -71,3 +71,14 @@ def test_sem_bucket_faz_so_local(tmp_path, monkeypatch):
     monkeypatch.setattr(B.limpar_local, "__defaults__", (tmp_path / "bk", 7))
     texto = B.rodar()
     assert "Backup local" in texto and "não configurado" in texto
+
+
+def test_pacote_inclui_banco_pessoal(tmp_path):
+    import sqlite3
+    import tarfile
+    banco = _banco(tmp_path)
+    with sqlite3.connect(banco.parent / "pessoal.db") as c:
+        c.execute("CREATE TABLE t (x)")
+    pacote = B.montar_pacote(banco, tmp_path / "sem_modelos", tmp_path / "bk")
+    with tarfile.open(pacote) as tar:
+        assert "pessoal.db" in tar.getnames()

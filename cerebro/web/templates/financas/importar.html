@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block titulo %}Importar extrato{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="/static/financas.css">{% endblock %}
+{% block conteudo %}
+<p class="fin-voltar"><a href="/financas">‹ Finanças</a></p>
+<h1>Importar extrato</h1>
+<p class="sub">Baixe o extrato no app ou site do banco e envie aqui. Pode mandar o mesmo arquivo de novo: o que já foi importado é ignorado.</p>
+
+<form method="post" action="/financas/importar" enctype="multipart/form-data" class="formulario">
+  <label class="campo"><span>Conta do extrato</span>
+    <select name="conta_id">{% for c in contas %}<option value="{{ c.id }}">{{ c.nome }}</option>{% endfor %}</select></label>
+  <label class="campo fin-largo"><span>Arquivo (.ofx ou .csv)</span><input type="file" name="arquivo" accept=".ofx,.qfx,.csv,text/csv" required></label>
+  <button class="botao">Importar</button>
+</form>
+
+<h2>Onde baixar</h2>
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Banco</th><th>Formato</th><th>Caminho (pode mudar com o app)</th></tr></thead>
+  <tbody>
+    <tr><td>Nubank conta</td><td>CSV ou OFX</td><td>App: extrato › exportar, ou pedir por e-mail</td></tr>
+    <tr><td>Nubank cartão</td><td>CSV</td><td>App: fatura › exportar fatura (colunas date, title, amount)</td></tr>
+    <tr><td>Itaú</td><td>OFX</td><td>Internet banking: extrato › salvar em OFX / Money</td></tr>
+    <tr><td>Bradesco</td><td>OFX</td><td>Internet banking: extrato › exportar › OFX</td></tr>
+  </tbody>
+</table></div>
+<p class="discreto">Valores negativos viram despesa e positivos viram receita. No CSV do cartão Nubank é o contrário (compra vem positiva) e o sistema já corrige.</p>
+
+<h2>Regras de categoria</h2>
+<p class="discreto">Se a descrição tiver a palavra, o lançamento cai na categoria. Vale para importação, Telegram e lançamentos sem categoria escolhida. A palavra mais longa ganha.</p>
+<form method="post" action="/financas/regras" class="formulario">
+  <label class="campo"><span>Palavra-chave</span><input name="palavra" placeholder="academia" required maxlength="40"></label>
+  <label class="campo"><span>Categoria</span><select name="categoria">{% for c in categorias %}<option>{{ c }}</option>{% endfor %}</select></label>
+  <button class="botao">Salvar regra</button>
+</form>
+<div class="tabela-rolagem"><table class="tabela fin-regras">
+  <thead><tr><th>Categoria</th><th>Palavras</th></tr></thead>
+  <tbody>{% for cat, lista in regras.items() %}
+    <tr><td>{{ cat }}</td><td>{% for r in lista %}<form method="post" action="/financas/regras/{{ r.id }}/excluir" class="fin-palavra"><span>{{ r.palavra }}</span><button class="botao-link" aria-label="Apagar regra {{ r.palavra }}">×</button></form>{% endfor %}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endblock %}

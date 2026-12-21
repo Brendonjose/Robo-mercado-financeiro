@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17231f">
+  <title>{% block titulo %}Patrimônio{% endblock %} · Brendon</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/site.css">
+  {% block cabeca %}{% endblock %}
+</head>
+<body>
+<div class="moldura">
+  <nav class="trilho" aria-label="Menu principal">
+    <a class="marca" href="/">Patrimônio<small>finanças, investimentos e robô</small></a>
+    <div class="menu">
+      {% set itens = [
+        ("/", "geral", "Visão geral", '<path d="M3 12h4v8H3zM10 6h4v14h-4zM17 9h4v11h-4z"/>'),
+        ("/financas", "financas", "Finanças", '<path d="M3 6h18v12H3zM3 10h18M7 15h4"/>'),
+        ("/investimentos", "investimentos", "Investimentos", '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>'),
+        ("/robo", "robo", "Robô", '<path d="M7 8h10v10H7zM12 4v4M9 12h.01M15 12h.01M10 15h4"/>'),
+      ] %}
+      {% for href, chave, nome, icone in itens %}
+      <a href="{{ href }}" {% if ativo == chave %}aria-current="page"{% endif %}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icone|safe }}</svg>{{ nome }}
+      </a>
+      {% endfor %}
+    </div>
+  </nav>
+  <main class="conteudo">
+    {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso }}</p>{% endif %}
+    {% block conteudo %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

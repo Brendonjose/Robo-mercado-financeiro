@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block titulo %}Finanças{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="/static/financas.css">{% endblock %}
+{% block conteudo %}
+<h1>Finanças</h1>
+<p class="sub">Contas, gastos do mês e dívidas parceladas. Também dá para lançar pelo Telegram: <code>/gasto 50 mercado nubank</code>.</p>
+
+<dl class="indicadores fin-topo">
+  <div><dt>Saldo nas contas</dt><dd class="{{ 'negativo' if saldo_contas < 0 }}">{{ saldo_contas|brl }}</dd></div>
+  <div><dt>Receitas no mês</dt><dd class="positivo">{{ totais.receitas|brl }}</dd></div>
+  <div><dt>Despesas no mês</dt><dd class="negativo">{{ totais.despesas|brl }}</dd></div>
+  <div><dt>Sobra do mês</dt><dd class="{{ 'positivo' if totais.sobra >= 0 else 'negativo' }}">{{ totais.sobra|brl_s }}</dd></div>
+  <div><dt>Dívidas em aberto</dt><dd>{{ dividas_total|brl }}</dd></div>
+</dl>
+<p class="discreto fin-nota">Receitas, despesas e sobra referem-se a {{ nome_mes }}. Transferências entre suas contas não contam.</p>
+
+<h2>Lançar</h2>
+<form method="post" action="/financas/lancamentos" class="formulario fin-lancar">
+  <label class="campo"><span>Tipo</span>
+    <select name="tipo">
+      <option value="despesa">Despesa</option>
+      <option value="receita">Receita</option>
+      <option value="transferencia">Transferência</option>
+    </select></label>
+  <label class="campo"><span>Valor (R$)</span><input name="valor" inputmode="decimal" placeholder="50,90" required></label>
+  <label class="campo fin-largo"><span>Descrição</span><input name="descricao" placeholder="Supermercado, Uber, salário..." maxlength="120"></label>
+  <label class="campo"><span>Categoria</span>
+    <select name="categoria">
+      <option value="">Automática</option>
+      <optgroup label="Despesas">{% for c in categorias_despesa %}<option>{{ c }}</option>{% endfor %}</optgroup>
+      <optgroup label="Receitas">{% for c in categorias_receita if c not in categorias_despesa %}<option>{{ c }}</option>{% endfor %}</optgroup>
+    </select></label>
+  <label class="campo"><span>Conta</span>
+    <select name="conta_id">{% for c in contas %}<option value="{{ c.id }}" {% if c.id == conta_padrao %}selected{% endif %}>{{ c.nome }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Para a conta (transferência)</span>
+    <select name="conta_destino_id"><option value="">—</option>{% for c in contas %}<option value="{{ c.id }}">{{ c.nome }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Data</span><input type="date" name="data" value="{{ hoje if eh_mes_atual else mes ~ '-01' }}" required></label>
+  <button class="botao">Gravar</button>
+</form>
+
+<div class="fin-mes" id="mes">
+  <h2>Lançamentos de {{ nome_mes }}</h2>
+  <nav class="linha-acoes" aria-label="Escolher mês">
+    <a class="botao secundario" href="/financas?mes={{ mes_anterior }}#mes" aria-label="Mês anterior">‹ Anterior</a>
+    <form method="get" action="/financas" class="fin-escolher-mes">
+      <input type="month" name="mes" value="{{ mes }}" aria-label="Mês">
+      <button class="botao secundario">Ver</button>
+    </form>
+    <a class="botao secundario" href="/financas?mes={{ mes_seguinte }}#mes" aria-label="Mês seguinte">Seguinte ›</a>
+  </nav>
+</div>
+
+{% if lancamentos %}
+<div class="tabela-rolagem"><table class="tabela fin-lancamentos">
+  <thead><tr><th>Data</th><th>Descrição</th><th class="num">Valor</th><th class="fin-pc"><span class="visualmente-oculto">Ações</span></th></tr></thead>
+  <tbody>
+  {% for l in lancamentos %}
+    <tr>
+      <td class="fin-data">{{ l.data[8:10] }}/{{ l.data[5:7] }}</td>
+      <td>
+        <a class="fin-desc" href="/financas/lancamentos/{{ l.id }}">{{ l.descricao or '(sem descrição)' }}</a>
+        <span class="fin-meta">{{ l.categoria }} · {{ l.conta }}{% if l.tipo == 'transferencia' %} → {{ l.conta_destino }}{% endif %}{% if l.origem == 'telegram' %} · Telegram{% elif l.origem == 'importacao' %} · extrato{% endif %} · #{{ l.id }}</span>
+      </td>
+      <td class="num {{ 'positivo' if l.tipo == 'receita' else ('negativo' if l.tipo == 'despesa') }}">
+        {% if l.tipo == 'receita' %}{{ l.valor|brl_s }}{% elif l.tipo == 'despesa' %}{{ (-l.valor)|brl }}{% else %}<span class="fin-transf">{{ l.valor|brl }}</span>{% endif %}
+      </td>
+      <td class="fin-acoes fin-pc">
+        <form method="post" action="/financas/lancamentos/{{ l.id }}/excluir">
+          <input type="hidden" name="mes" value="{{ mes }}">
+          <button class="botao-link" aria-label="Apagar lançamento {{ l.id }}">apagar</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><td></td><td>Sobra do mês</td><td class="num {{ 'positivo' if totais.sobra >= 0 else 'negativo' }}">{{ totais.sobra|brl_s }}</td><td class="fin-pc"></td></tr></tfoot>
+</table></div>
+{% else %}
+<p class="vazio">Nada lançado em {{ nome_mes }}. Use o formulário acima, o Telegram ou <a href="/financas/importar">importe o extrato do banco</a>.</p>
+{% endif %}
+
+{% if por_categoria %}
+<h2>Para onde foi o dinheiro</h2>
+<div class="tabela-rolagem"><table class="tabela fin-categorias">
+  <thead><tr><th>Categoria</th><th class="fin-barra-col"><span class="visualmente-oculto">Proporção</span></th><th class="num">Total</th><th class="num">%</th></tr></thead>
+  <tbody>{% for c in por_categoria %}
+    <tr><td>{{ c.categoria }} <span class="fin-meta-inline">{{ c.qtd }}×</span></td>
+      <td class="fin-barra-col"><span class="fin-barra" style="width:{{ '%.1f'|format(c.pct) }}%"></span></td>
+      <td class="num">{{ c.total|brl }}</td><td class="num">{{ c.pct|pct(false) }}</td></tr>
+  {% endfor %}</tbody>
+  <tfoot><tr><td>Despesas</td><td class="fin-barra-col"></td><td class="num">{{ totais.despesas|brl }}</td><td class="num">100%</td></tr></tfoot>
+</table></div>
+{% endif %}
+
+<h2 id="dividas">Dívidas e parcelamentos</h2>
+{% if dividas %}
+<p class="discreto fin-nota">Falta pagar neste mês: <strong>{{ dividas_mes|brl }}</strong>. "Pagar" grava a parcela como despesa na conta da dívida; "Adiantar" paga a do mês seguinte.</p>
+<div class="tabela-rolagem"><table class="tabela fin-dividas">
+  <thead><tr><th>Dívida</th><th class="num fin-pc">Parcela</th><th class="num fin-pc">Pagas</th><th class="fin-pc">Vence</th><th class="num">Restante</th><th class="fin-pc">Termina</th><th class="fin-pc">Situação</th><th><span class="visualmente-oculto">Ações</span></th></tr></thead>
+  <tbody>{% for d in dividas %}
+    {% set etiqueta %}{% if d.status == 'ATRASADA' %}<span class="etiqueta ruim">Atrasada</span>{% elif d.status == 'PAGAR' %}<span class="etiqueta alerta">Pagar</span>{% else %}<span class="etiqueta">Pago no mês</span>{% endif %}{% endset %}
+    <tr>
+      <td><a class="fin-desc" href="/financas/dividas/{{ d.id }}">{{ d.descricao }}</a><span class="fin-meta">{{ d.conta or 'sem conta' }} · #{{ d.id }}</span>
+        <span class="fin-meta fin-cel">{{ d.valor_parcela|brl }} · {{ d.pagas }}/{{ d.qtd_parcelas }} · vence {{ d.proximo_vencimento[8:10] }}/{{ d.proximo_vencimento[5:7] }} · até {{ d.mes_final[5:7] }}/{{ d.mes_final[:4] }} {{ etiqueta }}</span></td>
+      <td class="num fin-pc">{{ d.valor_parcela|brl }}</td>
+      <td class="num fin-pc">{{ d.pagas }}/{{ d.qtd_parcelas }}</td>
+      <td class="fin-data fin-pc">{{ d.proximo_vencimento|data }}</td>
+      <td class="num">{{ d.total_restante|brl }}</td>
+      <td class="fin-data fin-pc">{{ d.mes_final[5:7] }}/{{ d.mes_final[:4] }}</td>
+      <td class="fin-pc">{{ etiqueta }}</td>
+      <td class="fin-acoes"><form method="post" action="/financas/dividas/{{ d.id }}/pagar"><button class="botao fin-mini {{ 'secundario' if d.status == 'PAGO' }}" title="{{ 'Adiantar a próxima parcela' if d.status == 'PAGO' else 'Gravar a parcela como paga' }}">{{ 'Adiantar' if d.status == 'PAGO' else 'Pagar' }}</button></form></td>
+    </tr>
+  {% endfor %}</tbody>
+  <tfoot><tr><td>Total</td><td class="num fin-pc">{{ dividas|sum(attribute='valor_parcela')|brl }}</td><td class="fin-pc"></td><td class="fin-pc"></td><td class="num">{{ dividas_total|brl }}</td><td class="fin-pc"></td><td class="fin-pc"></td><td></td></tr></tfoot>
+</table></div>
+{% else %}
+<p class="vazio">Nenhuma dívida em aberto. Cadastre abaixo os parcelamentos que você controla na planilha.</p>
+{% endif %}
+{% if quitadas %}<p class="discreto">Quitadas: {% for d in quitadas %}<a href="/financas/dividas/{{ d.id }}">{{ d.descricao }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+
+<details {% if not dividas %}open{% endif %}>
+  <summary>Cadastrar dívida parcelada</summary>
+  {% include "financas/_form_divida.html" %}
+</details>
+
+<h2>Contas</h2>
+<div class="tabela-rolagem"><table class="tabela fin-contas">
+  <tbody>{% for c in contas %}<tr><td>{{ c.nome }}</td><td class="num {{ 'negativo' if c.saldo < 0 }}">{{ c.saldo|brl }}</td></tr>{% endfor %}</tbody>
+  <tfoot><tr><td>Total</td><td class="num">{{ saldo_contas|brl }}</td></tr></tfoot>
+</table></div>
+<p class="linha-acoes"><a class="botao secundario" href="/financas/contas">Editar contas e saldos iniciais</a> <a class="botao secundario" href="/financas/importar">Importar extrato (OFX ou CSV)</a></p>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block titulo %}Editar lançamento{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="/static/financas.css">{% endblock %}
+{% block conteudo %}
+<p class="fin-voltar"><a href="/financas?mes={{ l.data[:7] }}#mes">‹ Lançamentos de {{ l.data[5:7] }}/{{ l.data[:4] }}</a></p>
+<h1>Lançamento #{{ l.id }}</h1>
+<p class="sub">Gravado {% if l.origem == 'telegram' %}pelo Telegram{% elif l.origem == 'importacao' %}pela importação de extrato{% elif l.origem == 'divida' %}ao pagar uma parcela de dívida{% else %}pelo site{% endif %}.</p>
+
+<form method="post" action="/financas/lancamentos/{{ l.id }}" class="formulario">
+  <label class="campo"><span>Tipo</span>
+    <select name="tipo">{% for k, v in tipos.items() %}<option value="{{ k }}" {% if l.tipo == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Valor (R$)</span><input name="valor" inputmode="decimal" value="{{ (l.valor|brl)[3:] }}" required></label>
+  <label class="campo fin-largo"><span>Descrição</span><input name="descricao" value="{{ l.descricao }}" maxlength="120"></label>
+  <label class="campo"><span>Categoria</span>
+    <select name="categoria"><option value="">Automática</option>{% for c in categorias %}<option {% if l.categoria == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Conta</span>
+    <select name="conta_id">{% for c in contas %}<option value="{{ c.id }}" {% if l.conta_id == c.id %}selected{% endif %}>{{ c.nome }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Para a conta (transferência)</span>
+    <select name="conta_destino_id"><option value="">—</option>{% for c in contas %}<option value="{{ c.id }}" {% if l.conta_destino_id == c.id %}selected{% endif %}>{{ c.nome }}</option>{% endfor %}</select></label>
+  <label class="campo"><span>Data</span><input type="date" name="data" value="{{ l.data }}" required></label>
+  <button class="botao">Salvar</button>
+</form>
+
+<form method="post" action="/financas/lancamentos/{{ l.id }}/excluir" class="linha-acoes">
+  <input type="hidden" name="mes" value="{{ l.data[:7] }}">
+  <button class="botao perigo">Apagar este lançamento</button>
+</form>
+{% if l.divida_id %}<p class="discreto">Este lançamento é o pagamento de uma parcela. Apagar devolve a parcela para "a pagar".</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block titulo %}Robô{% endblock %}
+{% block conteudo %}
+<h1>Robô trader</h1>
+<p class="sub">Swing trade em ações. Cada compra nasce com stop registrado na corretora.</p>
+
+<dl class="indicadores">
+  <div><dt>Situação</dt><dd class="{{ 'positivo' if status.ligado else 'negativo' }}">{{ 'Ligado' if status.ligado else 'Parado' }}</dd></div>
+  <div><dt>Capital da conta</dt><dd>{{ real.capital|reais if real else '—' }}</dd></div>
+  <div><dt>Caixa livre</dt><dd>{{ real.caixa|reais if real else '—' }}</dd></div>
+  <div><dt>Último contato do executor</dt><dd style="font-size:20px">{{ contato.data_hora|data if contato else '—' }}{% if contato %} {{ contato.data_hora[11:16] }}{% endif %}</dd></div>
+</dl>
+<p class="discreto">{{ status.motivo }}</p>
+
+<h2>Posições abertas</h2>
+{% if posicoes %}
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Ação</th><th class="num">Qtd</th><th class="num">Preço médio</th><th class="num">Atual</th><th class="num">Resultado</th><th class="num">Stop</th><th class="num">Alvo</th></tr></thead>
+  <tbody>{% for p in posicoes %}<tr>
+    <td>{{ p.ativo }}</td><td class="num">{{ p.qtd }}</td><td class="num">{{ p.preco_medio|reais }}</td>
+    <td class="num">{{ p.preco_atual|reais if p.preco_atual else '—' }}</td>
+    <td class="num {{ 'positivo' if (p.resultado or 0) >= 0 else 'negativo' }}">{{ p.resultado|reais if p.resultado is not none else '—' }}</td>
+    <td class="num">{% if p.stop %}{{ p.stop|reais }}{% else %}<span class="etiqueta ruim">sem stop</span>{% endif %}</td>
+    <td class="num">{{ p.alvo|reais if p.alvo else '—' }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<p class="discreto">Foto enviada pelo executor em {{ real.data_hora|data }} {{ real.data_hora[11:16] }}.</p>
+{% else %}<p class="vazio">Nenhuma posição aberta agora. O robô só compra quando um sinal está entre os 1% mais confiáveis; semanas sem compra são normais.</p>{% endif %}
+
+<h2>Compras previstas para o próximo pregão</h2>
+{% if candidatos %}
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Ação</th><th class="num">Qtd aprox.</th><th class="num">Preço ref.</th><th class="num">Stop</th><th class="num">Alvo</th><th class="num">Confiança</th></tr></thead>
+  <tbody>{% for c in candidatos %}<tr><td>{{ c.ativo }}</td><td class="num">{{ c.qtd }}</td><td class="num">{{ c.preco_ref|reais }}</td>
+    <td class="num">{{ c.stop_ref|reais }}</td><td class="num">{{ c.alvo_ref|reais }}</td><td class="num">{{ (100*c.prob)|round|int }}%</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="vazio">Nenhuma ação passou na régua hoje.</p>{% endif %}
+
+<h2>Carteira simulada</h2>
+{% if curva %}
+<p class="discreto" style="margin:0">Capital desde {{ curva_ini|data }}: <strong>{{ curva_fim|reais }}</strong></p>
+<div style="margin:8px 0 4px">{{ curva|safe }}</div>
+{% else %}<p class="vazio">A curva aparece depois de alguns pregões de simulação.</p>{% endif %}
+
+<h2>Operações encerradas</h2>
+{% if historico %}
+<p class="discreto">{{ resumo_op.n }} operações, {{ resumo_op.acerto|round|int }}% de acerto, resultado <strong class="{{ 'positivo' if resumo_op.total >= 0 else 'negativo' }}">{{ resumo_op.total|reais }}</strong>.</p>
+<div class="tabela-rolagem"><table class="tabela">
+  <thead><tr><th>Ação</th><th>Entrada</th><th>Saída</th><th class="num">Qtd</th><th class="num">Resultado</th><th class="num">Retorno</th><th>Motivo</th></tr></thead>
+  <tbody>{% for o in historico %}<tr><td>{{ o.ativo }}</td><td>{{ o.entrada|data }}</td><td>{{ o.saida|data }}</td><td class="num">{{ o.qtd }}</td>
+    <td class="num {{ 'positivo' if o.resultado >= 0 else 'negativo' }}">{{ o.resultado|reais }}</td><td class="num">{{ o.retorno_pct|pct }}</td><td>{{ o.motivo }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="vazio">Nenhuma operação encerrada ainda.</p>{% endif %}
+
+<h2>Modelo e relatórios</h2>
+<p>{% if decisao %}Última decisão: pregão de {{ decisao.data|data }}, {{ decisao.sinais|int }} sinal(is).<br>{% endif %}
+{% if modelo %}Modelo {{ modelo.versao }}, treinado em {{ modelo.treinado_em|data }}. Próximo retreino: {{ retreino }}.{% endif %}</p>
+{% if rel_semanal %}<details><summary>Relatório semanal ({{ rel_semanal.data_hora|data }})</summary><pre style="white-space:pre-wrap;font:14px/1.5 var(--fonte)">{{ rel_semanal.texto }}</pre></details>{% endif %}
+{% if rel_ir %}<details><summary>Imposto de renda do mês ({{ rel_ir.data_hora|data }})</summary><pre style="white-space:pre-wrap;font:14px/1.5 var(--fonte)">{{ rel_ir.texto }}</pre></details>{% endif %}
+{% if tem_backtest %}<p><a href="/robo/backtest">Abrir o relatório do backtest</a></p>{% endif %}
+
+<h2>Últimos acontecimentos</h2>
+{% if eventos %}<div class="tabela-rolagem"><table class="tabela"><tbody>
+  {% for e in eventos %}<tr><td class="discreto" style="white-space:nowrap;width:1%">{{ e.data_hora|data }} {{ e.data_hora[11:16] }}</td><td>{{ e.detalhe }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="vazio">Nada registrado ainda.</p>{% endif %}
+
+<h2>{{ 'Parar o robô' if status.ligado else 'Retomar o robô' }}</h2>
+<form method="post" action="/robo/chave" class="linha-acoes">
+  <input type="hidden" name="acao" value="{{ 'parar' if status.ligado else 'retomar' }}">
+  <label><input type="checkbox" name="confirmo" value="sim" style="width:auto;min-height:0"> Confirmo</label>
+  <button class="botao {{ 'perigo' if status.ligado else '' }}">{{ 'Parar o robô' if status.ligado else 'Retomar o robô' }}</button>
+</form>
+<p class="discreto">Parar impede compras novas. As posições abertas continuam com stop e alvo na corretora.</p>
+{% endblock %}

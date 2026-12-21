@@ -25,8 +25,11 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
     estado = EstadoRobo()
     ambiente = env("AMBIENTE", "desenvolvimento")
 
-    def protegido(acao):
-        """Envolve um comando: só o chat autorizado é atendido."""
+    def protegido(acao, com_args: bool = False):
+        """Envolve um comando: só o chat autorizado é atendido.
+
+        com_args=True: a ação recebe a lista de palavras depois do comando
+        (ex.: "/gasto 50 mercado" -> ["50", "mercado"])."""
         async def handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             chat_id = update.effective_chat.id
             comando = update.message.text if update.message else "?"
@@ -39,7 +42,7 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
                 return  # não responde a estranhos
             log.info("Comando %s recebido do chat autorizado", comando)
             try:
-                resposta = acao()
+                resposta = acao(list(context.args or [])) if com_args else acao()
             except Exception:
                 log.exception("Comando %s falhou", comando)
                 resposta = "⚠️ Não consegui gerar isso agora. O erro ficou registrado no log do servidor."
@@ -61,6 +64,10 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
     app.add_handler(CommandHandler(["posicao", "posicoes"], protegido(lambda: comandos.texto_posicao(estado))))
     app.add_handler(CommandHandler("semana", protegido(lambda: comandos.texto_semana(estado))))
     app.add_handler(CommandHandler("ir", protegido(lambda: comandos.texto_ir(estado))))
+    # sistema pessoal: cada módulo registra os próprios comandos
+    from cerebro.telegram import cmd_financas, cmd_investimentos
+    cmd_financas.registrar(app, protegido)
+    cmd_investimentos.registrar(app, protegido)
     return app
 
 

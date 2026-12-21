@@ -18,7 +18,21 @@ AJUDA = (
     "/resumo — resumo do dia\n"
     "/posicao — posições do robô na conta do MT5 (última foto enviada pelo executor)\n"
     "/semana — relatório da semana passada (simulado x MT5)\n"
-    "/ir — imposto de renda do mês (apoio ao contador)"
+    "/ir — imposto de renda do mês (apoio ao contador)\n"
+    "\nFinanças:\n"
+    "/gasto 50 mercado nubank — lança uma despesa\n"
+    "/receita 3000 salario itau — lança uma receita\n"
+    "/saldo — saldo das contas e do mês\n"
+    "/dividas — parcelas do mês e total devido\n"
+    "/pagar 3 — paga a próxima parcela da dívida nº 3\n"
+    "/desfazer 12 — apaga o lançamento nº 12\n"
+    "\nInvestimentos:\n"
+    "/compra BBAS3 10 25,50 xp — registra uma compra\n"
+    "/venda BBAS3 5 30 xp — registra uma venda\n"
+    "/provento BBAS3 12,34 dividendo — registra um provento\n"
+    "/carteira — posições e resultado\n"
+    "/proventos — proventos do mês e de 12 meses\n"
+    "/desfazerinv 7 — apaga a operação nº 7"
 )
 
 

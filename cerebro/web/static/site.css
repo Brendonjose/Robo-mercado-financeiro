@@ -1,0 +1,154 @@
+/* Sistema visual do site pessoal.
+   Ideia: a "planilha de orçamento" de um engenheiro orçamentista. Números grandes em
+   letra de placa de obra (Big Shoulders), texto em Public Sans com algarismos tabulares,
+   fundo papel frio, tinta verde-escura. O único elemento chamativo é a barra de
+   composição do patrimônio na visão geral; o resto é tabela limpa. */
+
+:root {
+  --papel: #f3f5f1;
+  --folha: #ffffff;
+  --tinta: #17231f;
+  --tinta-2: #4d5a55;
+  --linha: #d7dcd5;
+  --verde: #1e5b4f;
+  --positivo: #23784a;
+  --negativo: #a3263a;
+  --ambar: #c9921a;
+  --azul-cinza: #6f8792;
+  --raio: 6px;
+  --largura: 980px;
+  --fonte-num: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --fonte: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--papel); color: var(--tinta);
+  font: 16px/1.5 var(--fonte); font-variant-numeric: tabular-nums;
+}
+a { color: var(--verde); }
+:focus-visible { outline: 3px solid var(--ambar); outline-offset: 2px; }
+
+/* ---------- moldura: trilho à esquerda (computador), barra embaixo (celular) ---------- */
+.moldura { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
+.trilho {
+  position: sticky; top: 0; height: 100vh; padding: 28px 20px;
+  background: var(--tinta); color: #e8eee9; display: flex; flex-direction: column; gap: 28px;
+}
+.marca { font: 700 26px/1 var(--fonte-num); letter-spacing: .02em; color: #fff; text-decoration: none; }
+.marca small { display: block; font: 400 13px/1.3 var(--fonte); color: #a9b8b1; margin-top: 6px; letter-spacing: 0; }
+.menu { display: flex; flex-direction: column; gap: 2px; }
+.menu a {
+  color: #c9d5cf; text-decoration: none; padding: 9px 12px; border-radius: var(--raio);
+  font-weight: 500; display: flex; gap: 10px; align-items: center;
+}
+.menu a:hover { background: #24332e; color: #fff; }
+.menu a[aria-current="page"] { background: var(--verde); color: #fff; }
+.menu svg { width: 18px; height: 18px; flex: none; }
+
+.conteudo { padding: 36px 40px 80px; max-width: var(--largura); width: 100%; }
+
+@media (max-width: 860px) {
+  .moldura { display: block; }
+  .trilho {
+    position: fixed; bottom: 0; top: auto; left: 0; right: 0; height: auto; z-index: 10;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); flex-direction: row;
+  }
+  .marca { display: none; }
+  .menu { flex-direction: row; width: 100%; justify-content: space-around; }
+  .menu a { flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 8px; }
+  .conteudo { padding: 20px 16px 100px; }
+}
+
+/* ---------- tipografia ---------- */
+h1 { font: 700 40px/1.05 var(--fonte-num); margin: 0 0 4px; letter-spacing: .01em; }
+h2 { font: 700 24px/1.1 var(--fonte-num); margin: 40px 0 12px; letter-spacing: .01em; }
+h3 { font-size: 16px; margin: 20px 0 8px; }
+.sub { color: var(--tinta-2); margin: 0 0 24px; max-width: 62ch; }
+.numero { font: 700 56px/1 var(--fonte-num); letter-spacing: .01em; }
+.numero-m { font: 600 30px/1.05 var(--fonte-num); }
+.discreto { color: var(--tinta-2); font-size: 14px; }
+.positivo { color: var(--positivo); }
+.negativo { color: var(--negativo); }
+
+/* ---------- indicadores em linha (não são cartões: são colunas de uma planilha) ---------- */
+.indicadores {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  border-top: 2px solid var(--tinta); border-bottom: 1px solid var(--linha); margin: 8px 0 8px;
+}
+.indicadores > div { padding: 12px 16px 12px 0; }
+.indicadores > div + div { border-left: 1px solid var(--linha); padding-left: 16px; }
+.indicadores dt { font-size: 13px; color: var(--tinta-2); }
+.indicadores dd { margin: 2px 0 0; font: 600 26px/1.1 var(--fonte-num); }
+@media (max-width: 560px) {
+  .indicadores { grid-template-columns: 1fr 1fr; }
+  .indicadores > div:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .indicadores > div:nth-child(n+3) { border-top: 1px solid var(--linha); }
+}
+
+/* ---------- tabelas ---------- */
+.tabela-rolagem { overflow-x: auto; margin: 0 -4px; }
+table.tabela { width: 100%; border-collapse: collapse; font-size: 15px; background: var(--folha); }
+.tabela th {
+  text-align: left; font-weight: 600; font-size: 13px; color: var(--tinta-2);
+  padding: 8px 10px; border-bottom: 2px solid var(--tinta); white-space: nowrap; background: var(--papel);
+}
+.tabela td { padding: 9px 10px; border-bottom: 1px solid var(--linha); vertical-align: top; }
+.tabela .num, .tabela th.num { text-align: right; white-space: nowrap; }
+.tabela tfoot td { font-weight: 700; border-top: 2px solid var(--tinta); border-bottom: 0; }
+.tabela tr:hover td { background: #f8faf7; }
+
+/* ---------- formulários ---------- */
+.formulario { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items: end;
+  background: var(--folha); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px; }
+.campo { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.campo span { color: var(--tinta-2); }
+input, select, textarea {
+  font: inherit; color: inherit; background: #fff; border: 1px solid #b9c2bb; border-radius: var(--raio);
+  padding: 9px 10px; min-height: 42px; width: 100%;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--verde); outline: 2px solid #1e5b4f33; }
+.botao {
+  font: 600 15px/1 var(--fonte); border: 0; border-radius: var(--raio); padding: 12px 18px; min-height: 42px;
+  background: var(--verde); color: #fff; cursor: pointer; text-decoration: none; display: inline-flex;
+  align-items: center; justify-content: center; gap: 8px;
+}
+.botao:hover { background: #17483e; }
+.botao.secundario { background: transparent; color: var(--verde); border: 1px solid var(--verde); }
+.botao.perigo { background: var(--negativo); }
+.botao-link { background: none; border: 0; color: var(--negativo); cursor: pointer; font: inherit; font-size: 14px; padding: 0; }
+
+/* ---------- avisos ---------- */
+.aviso { border-left: 4px solid var(--verde); background: var(--folha); padding: 12px 14px; margin: 0 0 20px; }
+.aviso.erro { border-color: var(--negativo); }
+.aviso.atencao { border-color: var(--ambar); }
+.vazio { padding: 28px 16px; text-align: left; color: var(--tinta-2); border: 1px dashed #b9c2bb; border-radius: var(--raio); }
+
+/* ---------- barra de composição do patrimônio (o destaque da visão geral) ---------- */
+.composicao { margin: 28px 0 8px; }
+.composicao .ativos, .composicao .passivos { display: flex; height: 44px; }
+.composicao .passivos { height: 22px; }
+.composicao .base { border-top: 2px solid var(--tinta); }
+.composicao .seg { min-width: 3px; position: relative; }
+.composicao .seg + .seg { border-left: 2px solid var(--papel); }
+.seg.contas { background: var(--azul-cinza); }
+.seg.investimentos { background: var(--verde); }
+.seg.robo { background: var(--ambar); }
+.seg.dividas { background: repeating-linear-gradient(135deg, var(--negativo) 0 6px, #c24a5c 6px 12px); }
+.legenda { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.legenda i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .composicao .ativos .seg { animation: crescer .7s cubic-bezier(.2,.7,.2,1) both; transform-origin: left; }
+  @keyframes crescer { from { transform: scaleX(0); } }
+}
+
+/* ---------- utilidades ---------- */
+.linha-acoes { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+.dois { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+@media (max-width: 860px) { .dois { grid-template-columns: 1fr; gap: 0; } }
+.etiqueta { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #e3e9e4; color: var(--tinta-2); }
+.etiqueta.alerta { background: #f6e7c8; color: #6b4b06; }
+.etiqueta.ruim { background: #f3d9dd; color: #7a1527; }
+details > summary { cursor: pointer; color: var(--verde); font-weight: 600; margin: 8px 0; }

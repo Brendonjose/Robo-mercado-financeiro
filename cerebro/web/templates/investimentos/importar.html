@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block titulo %}Importar investimentos{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="/static/investimentos.css">{% endblock %}
+{% block conteudo %}
+<p class="inv-voltar"><a href="/investimentos">‹ Investimentos</a></p>
+<h1>Importar</h1>
+<p class="sub">Pode importar o mesmo arquivo mais de uma vez: o que já existe não é duplicado.</p>
+
+<div class="dois">
+  <section>
+    <h2>Sua planilha</h2>
+    <p>O Excel "Controle de Patrimônio", com as abas <em>Operações - B3</em>, <em>Proventos - B3</em> e <em>Consolidado - B3</em>.</p>
+    <form method="post" action="/investimentos/importar/planilha" enctype="multipart/form-data" class="formulario inv-upload">
+      <label class="campo"><span>Arquivo .xlsx</span><input type="file" name="arquivo" accept=".xlsx" required></label>
+      <button class="botao">Importar planilha</button>
+    </form>
+    <details>
+      <summary>Como a planilha é lida</summary>
+      <ul class="inv-lista">
+        <li>Se o código do ativo veio quebrado (<code>#VALUE!</code>), ele é achado pelo nome da empresa na aba Consolidado.</li>
+        <li>Compra com preço zero conta como bonificação ou desdobramento: soma cotas sem mudar o custo.</li>
+        <li>Proventos sem código: o ativo é deduzido pela quantidade de cotas na data; se não der para saber, fica "sem ativo" (mas entra nos totais).</li>
+        <li>Linhas de proventos coladas duas vezes (blocos repetidos) contam uma vez só.</li>
+      </ul>
+    </details>
+  </section>
+  <section>
+    <h2>Arquivos da B3</h2>
+    <p>Na <a href="https://www.investidor.b3.com.br" rel="noopener">Área do Investidor da B3</a> (gratuita): Extratos, <em>Negociação</em> (compras e vendas) e <em>Movimentação</em> (proventos). Baixe em Excel.</p>
+    <form method="post" action="/investimentos/importar/b3" enctype="multipart/form-data" class="formulario inv-upload">
+      <label class="campo"><span>Arquivo .xlsx</span><input type="file" name="arquivo" accept=".xlsx" required></label>
+      <button class="botao">Importar da B3</button>
+    </form>
+    <p class="discreto inv-nota">Código fracionário (BBAS3F) entra como BBAS3. Transferências e liquidações da Movimentação são ignoradas: as compras e vendas vêm do arquivo de Negociação.</p>
+  </section>
+</div>
+{% endblock %}

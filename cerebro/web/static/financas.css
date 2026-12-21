@@ -1,0 +1,88 @@
+/* Finanças: complementos do site.css (mesma linguagem de planilha). */
+
+.visualmente-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.fin-nota { margin: 6px 0 0; }
+.fin-voltar { margin: 0 0 8px; font-size: 14px; }
+.fin-voltar a { text-decoration: none; }
+code { font-size: 14px; background: #e6ebe5; padding: 1px 5px; border-radius: 4px; }
+
+/* cinco indicadores: no computador cabem numa linha */
+.fin-topo { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.fin-topo dd { font-size: 24px; }
+
+/* formulário de lançamento: descrição mais larga */
+.fin-largo { grid-column: span 2; }
+@media (max-width: 560px) {
+  .formulario { grid-template-columns: 1fr 1fr; padding: 12px; gap: 10px; }
+  .fin-largo { grid-column: 1 / -1; }
+  .formulario .botao { grid-column: 1 / -1; }
+  .fin-topo > div:last-child:nth-child(odd) { grid-column: 1 / -1; border-left: 0; padding-left: 0; }
+}
+
+/* navegação de mês */
+.fin-mes { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 4px 16px; margin-top: 40px; }
+.fin-mes h2 { margin: 0; }
+.fin-mes h2::first-letter { text-transform: uppercase; }
+.fin-mes .linha-acoes { margin: 0 0 4px; gap: 6px; }
+.fin-escolher-mes { display: flex; gap: 6px; }
+.fin-escolher-mes input { width: 190px; }
+.fin-mes .botao, .fin-mini { padding: 8px 12px; min-height: 36px; font-size: 14px; }
+.fin-mes + .tabela-rolagem, .fin-mes + .vazio { margin-top: 12px; }
+
+/* lançamentos: descrição em cima, categoria e conta embaixo (cabe no celular) */
+.fin-data { white-space: nowrap; color: var(--tinta-2); width: 1%; }
+.fin-desc { color: var(--tinta); text-decoration: none; font-weight: 500; }
+.fin-desc:hover { text-decoration: underline; color: var(--verde); }
+.fin-meta { display: block; font-size: 13px; color: var(--tinta-2); margin-top: 1px; }
+.fin-meta-inline { font-size: 13px; color: var(--tinta-2); }
+.fin-acoes { width: 1%; white-space: nowrap; text-align: right; }
+.fin-acoes form { margin: 0; }
+.fin-transf { color: var(--tinta-2); }
+.fin-lancamentos td { vertical-align: middle; }
+.fin-lancamentos .num { font-weight: 600; }
+
+/* barra de proporção por categoria */
+.fin-barra-col { width: 38%; }
+.fin-barra { display: block; height: 10px; background: var(--verde); min-width: 2px; }
+.fin-categorias td { vertical-align: middle; }
+@media (max-width: 560px) { .fin-barra-col { width: 25%; } }
+
+.fin-dividas td { vertical-align: middle; }
+.fin-contas { max-width: 480px; }
+
+/* edição de contas em linha */
+.fin-contas-edicao input, .fin-contas-edicao select { min-height: 36px; padding: 6px 8px; }
+.fin-contas-edicao td { vertical-align: middle; }
+.fin-contas-edicao td:first-child { min-width: 140px; }
+.fin-num { text-align: right; min-width: 110px; }
+
+/* regras: palavras como etiquetas com × para apagar */
+.fin-palavra { display: inline-flex; align-items: center; gap: 4px; margin: 2px 6px 2px 0;
+  background: #e3e9e4; border-radius: 99px; padding: 1px 4px 1px 10px; font-size: 13px; }
+.fin-palavra .botao-link { font-size: 16px; line-height: 1; padding: 0 4px; color: var(--tinta-2); }
+.fin-palavra .botao-link:hover { color: var(--negativo); }
+
+/* celular: colunas secundárias somem; o resumo vai numa linha embaixo da descrição.
+   Apagar um lançamento fica na página dele (toque na descrição). */
+.fin-cel { display: none; }
+.fin-cel .etiqueta { margin-left: 4px; }
+@media (max-width: 560px) {
+  .fin-pc { display: none; }
+  .fin-cel { display: block; }
+  .fin-escolher-mes { display: none; }
+  .fin-mes .linha-acoes { width: 100%; justify-content: space-between; }
+  .fin-dividas .fin-meta.fin-cel { margin-top: 3px; }
+}
+
+/* contas no celular: cada conta vira um bloco de duas colunas */
+@media (max-width: 560px) {
+  .fin-contas-edicao thead { display: none; }
+  .fin-contas-edicao tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding: 12px 0;
+    border-bottom: 1px solid var(--linha); }
+  .fin-contas-edicao td { display: block; border: 0; padding: 0; }
+  .fin-contas-edicao td:first-child { min-width: 0; }
+  .fin-contas-edicao td.num { text-align: left; align-self: center; }
+  .fin-contas-edicao .fin-num { min-width: 0; text-align: left; }
+  .fin-contas-edicao td:nth-child(5)::after { content: " ativa"; font-size: 14px; color: var(--tinta-2); }
+  .fin-contas-edicao td:nth-child(5), .fin-contas-edicao td:nth-child(6) { align-self: center; }
+}

@@ -1,0 +1,181 @@
+"""Contas da carteira: posição por ativo com preço médio, lucro realizado e proventos.
+
+Preço médio (PM), do jeito da Receita Federal:
+- compra: custo += valor + taxas; quantidade += qtd; PM = custo / quantidade;
+- venda: NÃO muda o PM. Lucro realizado = (valor da venda - taxas) - qtd x PM;
+  o custo baixa na proporção vendida;
+- se a quantidade zera, o PM zera (a próxima compra começa do zero).
+No mesmo dia, as compras entram antes das vendas.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+from cerebro.investimentos import banco
+
+
+@dataclass
+class Posicao:
+    ticker: str
+    nome: str | None = None
+    tipo: str = "Ações"
+    quantidade: float = 0.0
+    custo: int = 0                 # centavos: quanto custou o que ainda está na carteira
+    lucro_realizado: int = 0       # centavos
+    cotacao: int | None = None     # centavos por unidade
+    data_cotacao: str | None = None
+    erro_cotacao: str | None = None
+    historico: list = field(default_factory=list, repr=False)   # (data, quantidade depois)
+
+    @property
+    def preco_medio(self) -> float:
+        """Em centavos (pode ter fração)."""
+        return self.custo / self.quantidade if self.quantidade > 0 else 0.0
+
+    @property
+    def valor_atual(self) -> int:
+        """A preço de mercado; sem cotação, vale o custo (não inventa lucro)."""
+        if self.cotacao is None:
+            return self.custo
+        return round(self.quantidade * self.cotacao)
+
+    @property
+    def resultado(self) -> int:
+        return self.valor_atual - self.custo
+
+    @property
+    def resultado_pct(self) -> float | None:
+        return 100 * self.resultado / self.custo if self.custo else None
+
+    def quantidade_em(self, dia: str) -> float:
+        """Quantidade que havia no fim do dia `dia` (ISO)."""
+        q = 0.0
+        for d, qtd in self.historico:
+            if d > dia:
+                break
+            q = qtd
+        return q
+
+
+def _aplicar(p: Posicao, op) -> None:
+    qtd = float(op["quantidade"])
+    if op["operacao"] == "compra":
+        p.custo += int(op["valor"]) + int(op["taxas"] or 0)
+        p.quantidade += qtd
+    else:
+        vendida = min(qtd, p.quantidade) if p.quantidade > 0 else 0.0
+        custo_baixa = round(p.preco_medio * vendida)
+        p.lucro_realizado += int(op["valor"]) - int(op["taxas"] or 0) - custo_baixa
+        p.custo -= custo_baixa
+        p.quantidade -= vendida
+        if p.quantidade <= 1e-9:
+            p.quantidade, p.custo = 0.0, 0
+    p.quantidade = round(p.quantidade, 8)
+    p.historico.append((op["data"], p.quantidade))
+
+
+def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
+    """Todas as posições (ordenadas da maior para a menor em valor atual)."""
+    banco.criar_tabelas(con)
+    ativos = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_ativos")}
+    cot = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_cotacoes")}
+    pos: dict[str, Posicao] = {}
+    for op in con.execute("SELECT * FROM inv_operacoes ORDER BY data, "
+                          "CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id"):
+        t = op["ticker"]
+        if t not in pos:
+            a = ativos.get(t)
+            pos[t] = Posicao(t, a["nome"] if a else None, a["tipo"] if a else "Ações")
+        _aplicar(pos[t], op)
+    for p in pos.values():
+        c = cot.get(p.ticker)
+        if c is not None and c["preco"]:
+            p.cotacao, p.data_cotacao, p.erro_cotacao = c["preco"], c["data"], c["erro"]
+    lista = [p for p in pos.values() if incluir_zeradas or p.quantidade > 0]
+    return sorted(lista, key=lambda p: (-p.valor_atual, p.ticker))
+
+
+def totais(posicoes: list[Posicao]) -> dict:
+    abertas = [p for p in posicoes if p.quantidade > 0]
+    investido = sum(p.custo for p in abertas)
+    valor = sum(p.valor_atual for p in abertas)
+    return {"investido": investido, "valor_atual": valor, "resultado": valor - investido,
+            "resultado_pct": 100 * (valor - investido) / investido if investido else None,
+            "lucro_realizado": sum(p.lucro_realizado for p in posicoes)}
+
+
+def alocacao(posicoes: list[Posicao]) -> list[dict]:
+    """Valor atual por tipo de ativo, na ordem fixa dos tipos."""
+    total = sum(p.valor_atual for p in posicoes if p.quantidade > 0) or 1
+    saida = []
+    for tipo in banco.TIPOS_ATIVO:
+        v = sum(p.valor_atual for p in posicoes if p.quantidade > 0 and p.tipo == tipo)
+        if v:
+            saida.append({"tipo": tipo, "valor": v, "pct": 100 * v / total})
+    return saida
+
+
+# ---------------------------------------------------------------- proventos
+def _hoje() -> date:
+    from datetime import datetime
+    return datetime.now(banco.FUSO).date()
+
+
+def inicio_12m(hoje: date | None = None) -> str:
+    """Primeiro dia da janela de 12 meses: dia 1 do mês de 11 meses atrás."""
+    hoje = hoje or _hoje()
+    return _meses_atras(hoje, 12)[0] + "-01"
+
+
+def proventos_12m(con, hoje: date | None = None) -> int:
+    """Soma dos 12 meses do calendário até hoje (o mês atual e os 11 anteriores),
+    a mesma janela do gráfico de proventos por mês."""
+    banco.criar_tabelas(con)
+    hoje = hoje or _hoje()
+    r = con.execute("SELECT COALESCE(SUM(valor), 0) FROM inv_proventos WHERE data >= ? AND data <= ?",
+                    (inicio_12m(hoje), hoje.isoformat())).fetchone()
+    return int(r[0])
+
+
+def _meses_atras(hoje: date, n: int) -> list[str]:
+    a, m = hoje.year, hoje.month
+    saida = []
+    for _ in range(n):
+        saida.append(f"{a:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            a, m = a - 1, 12
+    return list(reversed(saida))
+
+
+def proventos_por_mes(con, meses: int = 12, hoje: date | None = None) -> list[dict]:
+    """Últimos `meses` meses (inclui o atual), com zero nos meses sem provento."""
+    banco.criar_tabelas(con)
+    hoje = hoje or _hoje()
+    lista = _meses_atras(hoje, meses)
+    somas = {r[0]: int(r[1]) for r in con.execute(
+        "SELECT substr(data, 1, 7), SUM(valor) FROM inv_proventos WHERE substr(data, 1, 7) >= ? "
+        "GROUP BY 1", (lista[0],))}
+    return [{"mes": m, "valor": somas.get(m, 0)} for m in lista]
+
+
+def proventos_por_ano(con) -> list[dict]:
+    banco.criar_tabelas(con)
+    return [{"ano": r[0], "valor": int(r[1]), "qtd": r[2]} for r in con.execute(
+        "SELECT substr(data, 1, 4), SUM(valor), COUNT(*) FROM inv_proventos GROUP BY 1 ORDER BY 1 DESC")]
+
+
+def proventos_por_ativo(con) -> list[dict]:
+    banco.criar_tabelas(con)
+    return [{"ticker": r[0], "valor": int(r[1]), "qtd": r[2]} for r in con.execute(
+        "SELECT ticker, SUM(valor), COUNT(*) FROM inv_proventos GROUP BY ticker ORDER BY 2 DESC")]
+
+
+def proventos_do_mes(con, hoje: date | None = None) -> int:
+    banco.criar_tabelas(con)
+    hoje = hoje or _hoje()
+    r = con.execute("SELECT COALESCE(SUM(valor), 0) FROM inv_proventos WHERE substr(data, 1, 7) = ?",
+                    (hoje.strftime("%Y-%m"),)).fetchone()
+    return int(r[0])
