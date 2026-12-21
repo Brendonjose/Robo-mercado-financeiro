@@ -192,3 +192,25 @@ def test_negocios_do_robo_inclui_saida_pelo_stop(monkeypatch):
     assert n[0]["ativo"] == "ITUB4" and n[0]["lado"] == "C" and n[0]["resultado"] is None
     assert n[1]["lado"] == "V" and n[1]["resultado"] == -10.5 and n[1]["custos"] == 0.2
     assert n[0]["data_hora"].endswith("10:05:03")
+
+
+def test_cotacao_espera_o_primeiro_preco_de_ativo_recem_aberto():
+    """Ativo que acabou de entrar na Observação do Mercado: os primeiros pedidos vêm zerados."""
+    c, m = _corr()
+    respostas = iter([None, NS(bid=0.0, ask=0.0), NS(bid=29.99, ask=30.0)])
+    m.symbol_info_tick = lambda s: next(respostas)
+    assert c.cotacao("PETR4F") == (29.99, 30.0)
+
+
+def test_cotacao_livro_sem_venda_explica():
+    c, m = _corr()
+    m.symbol_info_tick = lambda s: NS(bid=29.0, ask=0.0)
+    with pytest.raises(M.ErroCorretora, match="sem ofertas de venda"):
+        c.cotacao("PETR4F")
+
+
+def test_cotacao_sem_nada_continua_mercado_fechado():
+    c, m = _corr()
+    m.symbol_info_tick = lambda s: None
+    with pytest.raises(M.ErroCorretora, match="mercado fechado"):
+        c.cotacao("PETR4")

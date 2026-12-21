@@ -59,6 +59,7 @@ class MT5(Corretora):
                 raise ErroCorretora("biblioteca MetaTrader5 não instalada (só existe no Windows)") from e
         self.mt5 = mt5
         self.espera = espera_confirmacao
+        self.espera_cotacao = 0.5 if espera_confirmacao else 0.0
 
     # ---------- conexão e conta ----------
     def conectar(self) -> None:
@@ -92,12 +93,25 @@ class MT5(Corretora):
             raise ErroCorretora(f"sem informações de {simbolo}")
         return info
 
+    TENTATIVAS_COTACAO = 10      # x 0,5 s: até ~5 s esperando a 1ª cotação de um ativo recém-aberto
+
     def cotacao(self, ativo: str) -> tuple[float, float]:
+        """(compra, venda) de agora. Um ativo que não estava na "Observação do Mercado" do MT5
+        acaba de ser adicionado por _selecionar e a 1ª cotação demora um pouco a chegar:
+        por isso esperamos alguns instantes antes de desistir."""
         self._selecionar(ativo)
-        tick = self.mt5.symbol_info_tick(ativo)
-        if tick is None or tick.ask <= 0 or tick.bid <= 0:
-            raise ErroCorretora(f"sem cotação de {ativo} agora (mercado fechado?)")
-        return float(tick.bid), float(tick.ask)
+        tick = None
+        for n in range(self.TENTATIVAS_COTACAO):
+            tick = self.mt5.symbol_info_tick(ativo)
+            if tick is not None and tick.ask > 0 and tick.bid > 0:
+                return float(tick.bid), float(tick.ask)
+            if n < self.TENTATIVAS_COTACAO - 1:
+                time.sleep(self.espera_cotacao)
+        if tick is not None and (tick.ask > 0 or tick.bid > 0):
+            lado = "venda" if tick.ask <= 0 else "compra"
+            raise ErroCorretora(f"{ativo}: livro sem ofertas de {lado} agora (pouca liquidez, "
+                                f"comum no fracionário); tento de novo na próxima execução")
+        raise ErroCorretora(f"sem cotação de {ativo} agora (mercado fechado?)")
 
     def _posicoes_mt5(self, ativo: str | None = None) -> list:
         todas = []
