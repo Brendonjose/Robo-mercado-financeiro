@@ -162,7 +162,7 @@ Até a Fase 4, tudo roda no ambiente de desenvolvimento e no notebook (sem custo
 | **2B. Dados** | Histórico diário (COTAHIST, yfinance, BCB) rodando na EC2 | ✅ Concluída (07/12/2026). Gravador intradiário do MT5: retomado em 08/12/2026 (MT5 demo da Rico) |
 | **3. Backtest swing** | 4 abordagens (médias, IFR2, regressão logística, LightGBM), walk-forward 2018–2026, rodando no ambiente do Claude Code | ✅ Concluída (08/12/2026). Escolhida: **regressão logística** (régua dos 1% mais confiantes, risco 1,5%, máx. 25% por ação, **retreino a cada 3 meses**). PF 1,59, queda 9%, 359 op.; cofre 2024–2026 PF 2,13 |
 | **4. Servidor** | VPS Windows SP, painel, Telegram, API, risco com testes, backup | ✅ Concluída (09/12/2026) na EC2 Linux: decisão diária simulada, regras de risco com testes, painel (Streamlit + Caddy HTTPS + DuckDNS, login e senha), API com token, backup diário (local + S3) |
-| **5. Demo** | Pregões em conta demo do MT5 | Nenhum erro de ordem, stop ou fechamento |
+| **5. Demo** | **20 pregões** em conta demo do MT5 (decidido 21/12/2026; contagem desde as primeiras compras em 21/12, fim previsto ~21/01/2027) | Nenhum erro de ordem, stop ou fechamento nos 20 pregões |
 | **6. Real – 1 mês** | R$ 1–2 mil, swing em ações | 1 mês com relatório semanal |
 | **7+. Evolução** | Day trade; IA de notícias/pesquisa; longo prazo; exterior e cripto | Uma de cada vez, com aprovação |
 

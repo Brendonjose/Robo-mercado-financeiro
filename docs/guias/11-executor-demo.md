@@ -109,7 +109,7 @@ schtasks /create /tn "Robo - executor" /tr "D:\robo-trader\deploy\windows\execut
 
 ## 7. Acompanhar (critério da Fase 5)
 
-Por uns **10 pregões**, confira todo dia:
+Por **20 pregões** (cerca de 1 mês útil), confira todo dia:
 - a mensagem do executor no Telegram (compras, vendas por prazo, recusas, erros);
 - no painel, **"Conta demo (executor no MT5)"** × **"Posições abertas"** (simulação): devem andar juntas;
 - no MT5, cada posição do robô com **stop (S/L)** preenchido.
