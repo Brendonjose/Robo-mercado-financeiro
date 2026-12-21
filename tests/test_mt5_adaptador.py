@@ -25,6 +25,8 @@ class MT5Falso:
         return s.rstrip("F") in {"PETR4", "ABEV3"}
 
     def symbol_info(self, s):
+        if s.rstrip("F") not in {"PETR4", "ABEV3"}:
+            return None
         return NS(filling_mode=self.filling_mode, trade_tick_size=0.01, digits=2)
 
     def symbol_info_tick(self, s):

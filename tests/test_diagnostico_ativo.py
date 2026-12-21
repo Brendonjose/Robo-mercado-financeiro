@@ -30,5 +30,5 @@ def test_diagnostico_mostra_falha_ao_adicionar():
     t = "\n".join(D.diagnosticar(Falso(), ["PETR4", "ALUP11"]))
     assert "na Observação do Mercado: 1" in t
     assert "✅ PETR4: estava na lista: sim" in t
-    assert "❌ ALUP11: estava na lista: não · adicionar: FALHOU (-1, 'limite')" in t
+    assert "❌ ALUP11: estava na lista: não · adicionar: FALHOU — erro do MT5: (-1, 'limite')" in t
     assert "❌ ALUP11F: não existe" in t

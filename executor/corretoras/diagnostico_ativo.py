@@ -24,10 +24,10 @@ def diagnosticar(mt5, ativos: list[str]) -> list[str]:
         for simbolo in (a, a + "F"):
             info = mt5.symbol_info(simbolo)
             if info is None:
-                linhas.append(f"❌ {simbolo}: não existe nesta corretora ({mt5.last_error()})")
+                linhas.append(f"❌ {simbolo}: não existe nesta corretora — erro do MT5: {mt5.last_error()}")
                 continue
             sel = mt5.symbol_select(simbolo, True)
-            erro = "" if sel else f" ({mt5.last_error()})"
+            erro = "" if sel else f" — erro do MT5: {mt5.last_error()}"
             tick = None
             for _ in range(10):
                 tick = mt5.symbol_info_tick(simbolo)
