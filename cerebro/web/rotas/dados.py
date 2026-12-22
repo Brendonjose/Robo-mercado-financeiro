@@ -17,10 +17,10 @@ from datetime import date
 
 from fastapi import APIRouter
 
-from cerebro.financas import apagar, banco as fin
+from cerebro.financas import apagar, banco as fin, gastos as consulta
 from cerebro.investimentos import banco as inv
 from cerebro.investimentos import carteira, dividendos, evolucao
-from cerebro.web import consulta_gastos, filtros
+from cerebro.web import filtros
 from cerebro.web.base import data_br, mes_por_extenso
 from comum import pessoal_db
 
@@ -48,7 +48,7 @@ def _resposta(numeros: dict, frase: str | None = None, **campos) -> dict:
     return {"numeros": numeros, "frase": frase, "nota": campos.pop("nota", None), **campos}
 
 
-def _filtros_apagar(conta, origem, situacao) -> dict:
+def filtros_apagar(conta, origem, situacao) -> dict:
     return {"conta_id": filtros.inteiro(conta), "origem": filtros.escolha(origem, ORIGENS),
             "situacao": filtros.escolha(situacao, SITUACOES)}
 
@@ -58,7 +58,7 @@ def _filtros_apagar(conta, origem, situacao) -> dict:
 def a_pagar(mes: str = "", conta: str = "", origem: str = "", situacao: str = ""):
     m = filtros.mes(mes)
     with abrir() as con:
-        r = apagar.do_mes(con, m, **_filtros_apagar(conta, origem, situacao))
+        r = apagar.do_mes(con, m, **filtros_apagar(conta, origem, situacao))
     frase = None if r["itens"] or r["atrasadas"] else f"Nenhuma conta para pagar em {mes_por_extenso(m)}."
     return _resposta({k: r[k] for k in ("falta", "pago", "total")}, frase, mes=m, itens=r["itens"],
                      atrasadas=r["atrasadas"])
@@ -67,7 +67,7 @@ def a_pagar(mes: str = "", conta: str = "", origem: str = "", situacao: str = ""
 @router.get("/proximos")
 def proximos(conta: str = "", origem: str = "", situacao: str = ""):
     with abrir() as con:
-        meses = apagar.proximos(con, fin.mes_atual(), **_filtros_apagar(conta, origem, situacao))
+        meses = apagar.proximos(con, fin.mes_atual(), **filtros_apagar(conta, origem, situacao))
         divida = apagar.divida_total(con)
     serie = lambda nome, chave, **extra: {"nome": nome, "valores": [m[chave] for m in meses], **extra}  # noqa: E731
     return _resposta({"divida": divida["total"], "parcelas": divida["parcelas"], "cartoes": divida["cartoes"]},
@@ -208,13 +208,14 @@ def itens_do_mes(con, mes: str, hoje: date, filtro: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- gastos
 @router.get("/gastos")
-def gastos(p: str = "", de: str = "", ate: str = "", categoria: str = "", conta: str = ""):
+def gastos(p: str = "", de: str = "", ate: str = "", categoria: str = "", conta: str = "", q: str = ""):
     inicio, fim = filtros.periodo(p, de, ate)
     with abrir() as con:
-        r = consulta_gastos.resumo(con, inicio, fim, categoria.strip() or None, filtros.inteiro(conta))
+        r = consulta.resumo(con, inicio, fim, categoria.strip() or None, filtros.inteiro(conta), q)
     return _resposta({k: r[k] for k in ("receitas", "despesas", "sobra")},
                      None if r["meses"] else "Nenhuma receita ou despesa neste período.",
                      eixo=[m["mes"] for m in r["meses"]],
                      series=[{"nome": "Receitas", "cor": "c1", "estilo": "cheia", "valores": [m["receitas"] for m in r["meses"]]},
                              {"nome": "Despesas", "cor": "c3", "estilo": "cheia", "valores": [m["despesas"] for m in r["meses"]]}],
-                     itens=[{"nome": c["categoria"], "valor": c["valor"], "pct": None} for c in r["categorias"]])
+                     itens=[{"nome": c["categoria"], "valor": c["valor"], "pct": None, "cor": "c3"}
+                            for c in r["categorias"]])

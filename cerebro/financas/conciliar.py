@@ -349,6 +349,32 @@ def propor(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
     return pares
 
 
+def situacoes(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
+    """O que vai acontecer com cada linha do arquivo, na mesma ordem: [{'transacao', 'situacao', 'categoria', 'par'}].
+
+    situacao: 'par' (há um par de `propor` para conferir), 'repetida' (já importada), 'zero' (sem valor),
+    'pagamento' (crédito de fatura no cartão, sem a saída da conta) ou 'nova'. Não grava nada.
+    """
+    pares = {p["i"]: p for p in propor(con, conta_id, transacoes)}
+    conta, vistas, saida = banco.conta(con, conta_id), set(), []
+    for i, (t, chave) in enumerate(zip(transacoes, importar.chaves(conta_id, transacoes))):
+        categoria = None
+        if t["valor"] == 0:
+            situacao = "zero"
+        elif chave in vistas or ja_vista(con, chave):
+            situacao = "repetida"
+        elif i in pares:
+            situacao = "par"
+        elif credito_de_pagamento(conta, t):
+            situacao = "pagamento"
+        else:
+            situacao = "nova"
+            categoria = banco.categorizar(con, t["descricao"], "receita" if t["valor"] > 0 else "despesa")
+        vistas.add(chave)
+        saida.append({"transacao": t, "situacao": situacao, "categoria": categoria, "par": pares.get(i)})
+    return saida
+
+
 # ---------------------------------------------------------------- gravar um par confirmado
 def _lancamento(con, lid: int) -> dict:
     return dict(con.execute("SELECT * FROM fin_lancamentos WHERE id = ?", (lid,)).fetchone())

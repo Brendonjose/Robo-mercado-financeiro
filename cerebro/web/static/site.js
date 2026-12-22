@@ -1,4 +1,5 @@
-/* Botões do cabeçalho: esconder valores, modo noturno e menus que abrem. A escolha fica no navegador. */
+/* Botões do cabeçalho (esconder valores, modo noturno e menus que abrem; a escolha fica no navegador) e
+   comportamento comum dos formulários que gravam. */
 (function () {
   'use strict';
   const raiz = document.documentElement;
@@ -44,4 +45,35 @@
     document.querySelectorAll('details.suspenso[open]').forEach((d) => { d.open = false; d.querySelector('summary').focus(); });
   });
   mostrarEstado();
+
+  // ------------------------------------------------------------ formulários que gravam
+  // <form data-condicional>: [data-so-se="tipo=a|b"] só aparece, e só é enviado, com uma dessas escolhas
+  function condicional(form) {
+    form.querySelectorAll('[data-so-se]').forEach((x) => {
+      const [nome, valores] = x.dataset.soSe.split('='), liga = valores.split('|').includes(new FormData(form).get(nome));
+      x.hidden = !liga;
+      x.querySelectorAll('input, select').forEach((c) => { c.disabled = !liga; });
+    });
+  }
+  const condicionais = () => document.querySelectorAll('form[data-condicional]').forEach(condicional);
+  condicionais();
+  document.addEventListener('change', (e) => { if (e.target.form?.dataset.condicional !== undefined) condicional(e.target.form); });
+
+  // dois toques seguidos em "Salvar" não gravam duas vezes
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (form.method !== 'post' || e.defaultPrevented) return;
+    if (form.dataset.enviando) e.preventDefault(); else form.dataset.enviando = '1';
+  });
+  addEventListener('pageshow', () => {        // voltou pelo botão do navegador
+    document.querySelectorAll('form[data-enviando]').forEach((f) => { delete f.dataset.enviando; });
+    condicionais();
+  });
+
+  // o aviso aparece uma vez: ao atualizar ou guardar o endereço, ele não volta
+  const url = new URL(location.href);
+  if (url.searchParams.has('aviso') && !url.searchParams.has('erro')) {
+    url.searchParams.delete('aviso');
+    history.replaceState(null, '', url);
+  }
 })();

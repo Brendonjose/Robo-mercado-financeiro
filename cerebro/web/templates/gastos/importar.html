@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Importar extrato{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Importar extrato', '/gastos', 'Gastos', 'Baixe o extrato no banco e envie aqui. Antes de gravar, o site mostra o que já estava lançado para você conferir.') }}
+<section class="bloco">
+  <form class="ficha" method="post" action="/gastos/importar" enctype="multipart/form-data">
+    {{ f.conta('conta_id', 'De qual conta ou cartão é o extrato', contas, conta_id or '', vazio='Escolha', classe='inteiro', required=true) }}
+    <label class="campo inteiro"><span>Arquivo do banco (.ofx ou .csv)</span><input type="file" name="arquivo" accept=".ofx,.qfx,.csv,text/csv" required></label>
+    <p class="acoes"><button class="botao">Enviar e conferir</button></p>
+  </form>
+  <p class="nota">Pode mandar períodos que se repetem: o que já foi importado não entra de novo. Use sempre o mesmo formato para a mesma conta.</p>
+</section>
+<section class="bloco">
+  <h2>Onde baixar</h2>
+  <ul class="lista-simples lista-texto">
+    <li><b>Nubank, conta</b><span>No app, abra o extrato e escolha exportar. Vem em CSV ou OFX.</span></li>
+    <li><b>Nubank, cartão</b><span>No app, abra a fatura e escolha exportar. Vem em CSV.</span></li>
+    <li><b>Itaú</b><span>No site do banco, abra o extrato e salve em OFX (Money).</span></li>
+    <li><b>Bradesco</b><span>No site do banco, abra o extrato e exporte em OFX.</span></li>
+  </ul>
+  <p class="nota">O caminho pode mudar quando o banco atualiza o app.</p>
+</section>
+{% endblock %}

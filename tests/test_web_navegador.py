@@ -1,4 +1,4 @@
-"""O JavaScript do site: sintaxe de todo arquivo e a tela Início num navegador, com dados inventados.
+"""O JavaScript do site: sintaxe de todo arquivo e as telas num navegador, com dados inventados.
 
 Sem Node ou sem Playwright na máquina, os testes são pulados.
 """
@@ -16,12 +16,12 @@ import uvicorn
 
 from cerebro.financas import banco as fin, dividas, fixas
 from cerebro.investimentos import banco as inv
+from cerebro.web import envios
 from cerebro.web.app import app
 from tests.test_web import HOJE, con, site  # noqa: F401  (fixtures)
 
 NODE = shutil.which("node")
 ESTATICOS = Path(__file__).parents[1] / "cerebro" / "web" / "static"
-ROTEIROS = Path(__file__).parent
 
 pytestmark = pytest.mark.skipif(not NODE, reason="Node não instalado")
 
@@ -66,10 +66,11 @@ def _semear(con):  # noqa: F811
     con.commit()
 
 
-def _rodar(roteiro: Path, endereco: str):
+def _roteiro(arquivo: str, *args) -> None:
     if subprocess.run([NODE, "-e", "require('playwright')"], env=_ambiente(), capture_output=True).returncode:
         pytest.skip("Playwright não instalado")
-    r = subprocess.run([NODE, str(roteiro), endereco], env=_ambiente(), capture_output=True, text=True, timeout=90)
+    r = subprocess.run([NODE, str(Path(__file__).with_name(arquivo)), *map(str, args)], env=_ambiente(), capture_output=True,
+                       text=True, timeout=90)
     if r.returncode == 77:
         pytest.skip("navegador não abriu: " + r.stdout[:200])
     assert r.returncode == 0, "\n" + r.stdout + r.stderr
@@ -77,7 +78,17 @@ def _rodar(roteiro: Path, endereco: str):
 
 def test_inicio_no_navegador(con, endereco):  # noqa: F811
     _semear(con)
-    _rodar(ROTEIROS / "navegador_inicio.js", endereco)
+    _roteiro("navegador_inicio.js", endereco)
+
+
+def test_contas_e_gastos_no_navegador(con, endereco, tmp_path, monkeypatch):  # noqa: F811
+    _semear(con)
+    monkeypatch.setattr(envios, "PASTA", tmp_path / "envios")
+    fin.lancar(con, "2026-12-09", "Mercado Bom", 50_00, "despesa", fin.contas(con)[0]["id"])
+    extrato = tmp_path / "extrato.csv"
+    extrato.write_text("Data,Valor,Identificador,Descrição\n10/12/2026,-50.00,a1,MERCADO BOM LTDA\n"
+                       "11/12/2026,-30.00,a2,Cinema\n", encoding="utf-8")
+    _roteiro("navegador_contas.js", endereco, extrato)
 
 
 def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
@@ -91,4 +102,4 @@ def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
             inv.registrar_provento(con, f"2026-{mes:02d}-10", ticker, "Dividendo", 100 * (n + 1) + mes)
     con.execute("INSERT INTO inv_eventos_cota VALUES ('CCCC3', '2026-04-06', 'desdobramento', 2)")
     con.commit()
-    _rodar(ROTEIROS / "navegador_investimentos.js", endereco)
+    _roteiro("navegador_investimentos.js", endereco)

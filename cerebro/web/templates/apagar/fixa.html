@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}{{ fixa.descricao if fixa else 'Nova conta fixa' }}{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo(fixa.descricao if fixa else 'Nova conta fixa', '/apagar#fixas', 'A pagar', '' if fixa else 'Para o que chega todo mês: luz, internet, aluguel, mensalidade.') }}
+
+{% if fixa %}
+<section class="bloco" id="valor">
+  <h2>Valor de um mês só</h2>
+  <p class="sub">Para quando a conta vem mais cara ou mais barata. Os outros meses continuam em {{ fixa.valor|dinheiro }}.</p>
+  <form class="ficha" method="post" action="/apagar/fixas/{{ fixa.id }}/valor">
+    <label class="campo"><span>Mês</span><input type="month" name="mes" value="{{ mes }}" required></label>
+    {{ f.reais('valor', 'Valor nesse mês', valor_mes|digitado, obrigatorio=true) }}
+    <p class="acoes"><button class="botao">Salvar valor do mês</button></p>
+  </form>
+  {% if trocas %}<ul class="lista-simples">{% for t in trocas %}<li><span>{{ t.mes|mes|capitalize }}</span><b>{{ t.valor|dinheiro }}</b></li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
+
+<section class="bloco">
+  {% if fixa %}<h2>Dados da conta</h2><p class="sub">Mudar o valor aqui vale para todos os meses que ainda não foram pagos.</p>{% endif %}
+  <form class="ficha" method="post" action="/apagar/fixas{{ '/' ~ fixa.id if fixa }}">
+    {{ f.reais('valor', 'Valor por mês', v.valor, obrigatorio=true, grande=true) }}
+    {{ f.texto('descricao', 'Nome', v.descricao, classe='inteiro', obrigatorio=true, maxlength=120, placeholder='Luz, internet, aluguel') }}
+    {{ f.numero('dia', 'Vence todo dia', v.dia, obrigatorio=true) }}
+    {{ f.conta('conta_id', 'Paga por qual conta', contas, v.conta_id, vazio='Decido na hora de pagar') }}
+    {{ f.nomes('categoria', 'Categoria', categorias, v.categoria) }}
+    <label class="campo"><span>Primeiro mês</span><input type="month" name="mes_inicio" value="{{ v.mes_inicio }}" required></label>
+    <label class="campo"><span>Último mês (se tiver fim)</span><input type="month" name="mes_fim" value="{{ v.mes_fim }}"></label>
+    <p class="acoes"><button class="botao">Salvar conta fixa</button></p>
+  </form>
+</section>
+
+{% if fixa and not fixa.mes_fim %}
+<details class="bloco dobra-bloco"><summary>Encerrar esta conta</summary>
+  <p class="sub">Use quando cancelar o serviço. O que já foi pago continua guardado.</p>
+  <form class="ficha" method="post" action="/apagar/fixas/{{ fixa.id }}/encerrar">
+    <label class="campo"><span>Último mês cobrado</span><input type="month" name="mes_fim" value="{{ mes_atual }}" required></label>
+    <p class="acoes"><button class="botao perigo">Encerrar conta</button></p>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

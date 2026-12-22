@@ -53,8 +53,9 @@
     <details class="dobra"><summary>Ver {{ 'a conta já paga' if lista.pagas|length == 1 else 'as ' ~ lista.pagas|length ~ ' contas já pagas' }}</summary>
       <ul class="contas">{% for i in lista.pagas %}{{ p.item_pagar(i) }}{% endfor %}</ul></details>
     {% endif %}
+    <p class="ver-todas"><a href="/apagar?mes={{ mes }}">Ver todas e pagar</a></p>
   {% else %}
-    {% for m in menu if m.chave == 'gastos' %}{{ p.vazio('Nenhuma conta para pagar em ' ~ mes|mes ~ '. Cadastre suas dívidas e contas para ver aqui o que falta.', '/apagar' if '/apagar' in rotas else m.href ~ '#dividas', 'Cadastrar uma dívida') }}{% endfor %}
+    {{ p.vazio('Nenhuma conta para pagar em ' ~ mes|mes ~ '. Cadastre suas dívidas e contas para ver aqui o que falta.', '/apagar', 'Cadastrar contas a pagar') }}
   {% endif %}
   {% endcall %}
 

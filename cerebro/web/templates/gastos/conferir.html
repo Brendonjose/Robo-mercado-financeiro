@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Conferir extrato{% endblock %}
+{% block classe %}media{% endblock %}
+
+{% macro linha(t) %}
+<span class="par-data">{{ t.data[8:10] }}/{{ t.data[5:7] }}</span><span class="par-nome">{{ t.descricao or 'Sem descrição' }}</span><b>{{ t.valor|dinheiro(t.valor > 0) }}</b>
+{% endmacro %}
+
+{% macro novas_linhas(itens) %}
+<ul class="partes">{% for x in itens %}<li><span>{{ x.transacao.data[8:10] }}/{{ x.transacao.data[5:7] }}</span><span>{{ x.transacao.descricao or 'Sem descrição' }}<small>{{ x.categoria }}</small></span><b>{{ x.transacao.valor|dinheiro(x.transacao.valor > 0) }}</b></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% block conteudo %}
+{{ f.titulo('Confira o extrato', '/gastos/importar', 'Enviar outro arquivo', arquivo ~ ', conta ' ~ conta.nome ~ '. Nada foi gravado ainda.') }}
+<form method="post" action="/gastos/importar/gravar" class="conferencia">
+  <input type="hidden" name="envio" value="{{ envio }}"><input type="hidden" name="vistos" value="{{ vistos }}">
+  {% for x in incertos + certos %}<input type="hidden" name="mostrado_{{ x.i }}" value="{{ x.codigo }}">{% endfor %}
+
+  {% if incertos %}
+  {% call p.bloco('Responda ' ~ ('este' if incertos|length == 1 else 'estes ' ~ incertos|length), 'O valor bate com algo que já está no site, mas não dá para ter certeza. Só você sabe.', 'bloco-pergunta') %}
+  {% for x in incertos %}
+  <fieldset class="par">
+    <legend class="so-leitor">{{ x.transacao.descricao }}</legend>
+    <p class="par-linha">{{ linha(x.transacao) }}</p>
+    <p class="par-sistema">{{ x.texto }}</p>
+    <div class="respostas">
+      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="{{ x.codigo }}" required{% if x.resposta == x.codigo %} checked{% endif %}><span>É o mesmo pagamento<small>Não conta de novo</small></span></label>
+      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="outro" required{% if x.resposta == 'outro' %} checked{% endif %}><span>É outro gasto<small>Entra separado</small></span></label>
+    </div>
+  </fieldset>
+  {% endfor %}
+  {% endcall %}
+  {% endif %}
+
+  {% if certos %}
+  {% call p.bloco('Já ' ~ ('está' if certos|length == 1 else 'estão') ~ ' no site', 'Deixe marcado para não contar duas vezes. Se for outro gasto, desmarque e ele entra separado.') %}
+  {% for x in certos %}
+  <label class="par marcar"><input type="checkbox" name="par_{{ x.i }}" value="{{ x.codigo }}"{% if x.resposta == x.codigo %} checked{% endif %}>
+    <span class="par-corpo"><span class="par-linha">{{ linha(x.transacao) }}</span><span class="par-sistema">{{ x.texto }}</span></span></label>
+  {% endfor %}
+  {% endcall %}
+  {% endif %}
+
+  {% set n = novas|length %}
+  {% call p.bloco('Entram como novos' if n else 'Nada de novo para lançar', (n ~ (' lançamento' if n == 1 else ' lançamentos') ~ '. A categoria veio da descrição e dá para mudar depois.') if n else 'Todo o resto deste arquivo já estava no site.') %}
+  {% if n %}
+  {{ novas_linhas(novas[:8]) }}
+  {% if n > 8 %}<details class="dobra"><summary>{{ 'Ver o outro' if n == 9 else 'Ver os outros ' ~ (n - 8) }}</summary>{{ novas_linhas(novas[8:]) }}</details>{% endif %}
+  {% endif %}
+  {% if contagem.repetida %}<p class="nota">{{ 'Uma linha já foi importada antes e fica' if contagem.repetida == 1 else contagem.repetida ~ ' linhas já foram importadas antes e ficam' }} de fora.</p>{% endif %}
+  {% if contagem.pagamento %}<p class="nota">{{ 'Um pagamento de fatura não vira' if contagem.pagamento == 1 else contagem.pagamento ~ ' pagamentos de fatura não viram' }} receita. O dinheiro aparece quando você importar o extrato da conta de onde saiu.</p>{% endif %}
+  {% endcall %}
+
+  <div class="acoes acoes-fixas"><button class="botao">Salvar extrato</button><button class="botao secundario" form="cancelar">Cancelar</button></div>
+</form>
+<form id="cancelar" method="post" action="/gastos/importar/cancelar"><input type="hidden" name="envio" value="{{ envio }}"></form>
+{% endblock %}

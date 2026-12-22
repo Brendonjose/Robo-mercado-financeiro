@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}{{ d.descricao if d else 'Nova dívida' }}{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo(d.descricao if d else 'Nova dívida', '/apagar#dividas', 'A pagar', '' if d else 'Compra parcelada, empréstimo ou financiamento: tudo que tem um número certo de parcelas.') }}
+
+{% if d %}
+<section class="bloco">
+  <div class="numeros numeros-topo">
+    <div class="indicador"><p class="indicador-rotulo">{{ 'Falta pagar' if d.restantes else 'Quitada' }}</p><p class="indicador-valor">{{ d.total_restante|dinheiro }}</p></div>
+    <div class="indicador"><p class="indicador-rotulo">{{ 'Termina em' if d.restantes else 'Terminou em' }}</p><p class="indicador-valor indicador-texto">{{ d.mes_final|mes }}</p></div>
+  </div>
+  <div class="divida-andamento"><i class="medidor" aria-hidden="true"><i style="width:{{ '%.1f'|format(100 * d.pagas / d.qtd_parcelas) }}%"></i></i><span>{{ d.pagas }} de {{ d.qtd_parcelas }} parcelas pagas</span></div>
+  {% if d.restantes %}
+  {% if proxima %}<p class="acoes"><a class="botao" href="/apagar?mes={{ proxima }}">Ver a parcela de {{ proxima|mes }}</a></p>
+  {% else %}<p class="sub">As parcelas entram na fatura do cartão {{ d.conta }}. Pagar a fatura paga a parcela.</p>{% endif %}
+  {% endif %}
+  {% if pagamentos %}<details class="dobra"><summary>{{ 'Um pagamento registrado' if pagamentos|length == 1 else pagamentos|length ~ ' pagamentos registrados' }}</summary>
+    <ul class="lista-simples">{% for x in pagamentos %}<li><span class="lista-nome"><a href="/gastos/lancamentos/{{ x.id }}">{{ x.data|data }}</a><small>{{ x.conta }}</small></span><b>{{ x.valor|dinheiro }}</b></li>{% endfor %}</ul></details>{% endif %}
+</section>
+{% endif %}
+
+<section class="bloco">
+  {% if d %}<h2>Dados da dívida</h2>{% endif %}
+  <form class="ficha" method="post" action="/apagar/dividas{{ '/' ~ d.id if d }}">
+    {{ f.reais('valor_parcela', 'Valor de cada parcela', v.valor_parcela, obrigatorio=true, grande=true) }}
+    {{ f.texto('descricao', 'Nome', v.descricao, classe='inteiro', obrigatorio=true, maxlength=120, placeholder='Geladeira, empréstimo, carro') }}
+    {{ f.numero('qtd_parcelas', 'Quantas parcelas ao todo', v.qtd_parcelas, 1, 600, obrigatorio=true) }}
+    {{ f.numero('pagas_inicio', 'Quantas já estavam pagas', v.pagas_inicio, 0, 600, 'Antes de cadastrar aqui.') }}
+    <label class="campo"><span>Mês da primeira parcela</span><input type="month" name="data_inicio" value="{{ v.data_inicio }}" required></label>
+    {{ f.numero('dia_vencimento', 'Vence todo dia', v.dia_vencimento, obrigatorio=true) }}
+    {{ f.conta('conta_id', 'Paga por qual conta ou cartão', contas, v.conta_id, vazio='Decido na hora de pagar', classe='inteiro', ajuda='Se escolher um cartão, a parcela entra na fatura dele e não aparece separada.') }}
+    <p class="acoes"><button class="botao">Salvar dívida</button></p>
+  </form>
+</section>
+
+{% if d %}
+<details class="bloco dobra-bloco"><summary>Apagar esta dívida</summary>
+  <p class="sub">Só para o que foi cadastrado por engano. As parcelas já pagas continuam em Gastos, porque o dinheiro saiu da conta.</p>
+  <form method="post" action="/apagar/dividas/{{ d.id }}/excluir">
+    <label class="marcar"><input type="checkbox" name="confirmo" value="sim" required><span>Quero apagar {{ d.descricao }}</span></label>
+    <p class="acoes"><button class="botao perigo">Apagar dívida</button></p>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

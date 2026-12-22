@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% block titulo %}Gastos{% endblock %}
+{% block classe %}{% endblock %}
+
+{% block topo %}
+<section class="topo" aria-label="Resumo do mês">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Gastou em {{ mes_atual|mes }}</h1>
+      <p class="topo-numero">{{ totais.despesas|dinheiro }}</p>
+      <p class="topo-nota">Sem contar transferências nem investimentos</p>
+    </div>
+    <div class="topo-outros">
+      {% call p.numero('Recebeu em ' ~ mes_atual|mes, totais.receitas) %}Salário e outras entradas{% endcall %}
+      {% call p.numero('Sobrou' if totais.sobra >= 0 else 'Gastou a mais', totais.sobra|abs) %}O que recebeu menos o que gastou{% endcall %}
+      {% call p.numero('Saldo nas contas', saldo) %}Hoje, sem os cartões{% endcall %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block conteudo %}
+<div class="grade">
+  <section class="bloco larga-12" data-bloco id="resumo">
+    <h2>Receitas e despesas</h2>
+    <form class="filtros" data-filtros="#resumo, #por-mes, #categorias, #lancamentos" action="/gastos" role="search">
+      {{ p.periodo(periodos, p_atual, de, ate, periodo_padrao) }}
+      <div class="filtros-listas">
+        {{ p.lista('categoria', opcoes_categoria, categoria, 'Categoria') }}
+        {{ p.lista('conta', opcoes_conta, conta, 'Conta') }}
+      </div>
+      <label class="busca"><span class="so-leitor">Buscar lançamento</span><input type="search" name="q" value="{{ q }}" placeholder="Buscar por descrição ou categoria" autocomplete="off"></label>
+      <input type="hidden" name="n" value="{{ limite }}">
+    </form>
+    <div class="numeros">
+      {{ p.numero('Receitas', none, chave='receitas', de='/dados/gastos') }}
+      {{ p.numero('Despesas', none, chave='despesas', de='/dados/gastos') }}
+      {{ p.numero('Sobra no período', none, chave='sobra', sinal=true, de='/dados/gastos') }}
+    </div>
+  </section>
+
+  {% call p.bloco('Mês a mês', '', 'larga-7', 'por-mes') %}
+  {{ p.grafico('barras', '/dados/gastos', 'grafico-meses', 'Receitas e despesas de cada mês do período', 300) }}
+  {% endcall %}
+  {% call p.bloco('Gasto por categoria', '', 'larga-5', 'categorias') %}
+  {{ p.grafico('variacao', '/dados/gastos', 'grafico-categorias', 'Quanto foi gasto em cada categoria no período') }}
+  {% endcall %}
+
+  {% set sub %}{% if total %}{{ total }} {{ 'lançamento' if total == 1 else 'lançamentos' }} no período{% endif %}{% endset %}
+  {% call p.bloco('Lançamentos', sub, 'larga-7', 'lancamentos', true) %}
+  {% for mes, itens in meses %}
+  <h3 class="grupo">{{ mes|mes|capitalize }}</h3>
+  <ul class="contas">{% for l in itens %}
+    <li class="conta lancamento">
+      <span class="conta-dia"><b>{{ l.data[8:10] }}</b>{{ l.data|mes_curto }}</span>
+      <span class="conta-texto"><a href="/gastos/lancamentos/{{ l.id }}"><span class="conta-nome">{{ l.descricao or ('Transferência' if l.tipo == 'transferencia' else 'Sem descrição') }}</span></a>
+        <span class="conta-detalhe">{% if l.tipo == 'transferencia' %}De {{ l.conta }} para {{ l.conta_destino }}{% else %}{{ l.categoria }}, {{ l.conta }}{% endif %}</span></span>
+      {% if l.origem == 'investimento' %}<span class="etiqueta">Investimento</span>{% endif %}
+      <span class="conta-valor{{ ' conta-valor-neutro' if l.tipo == 'transferencia' or l.origem == 'investimento' }}">{% if l.tipo == 'transferencia' %}{{ l.valor|dinheiro }}{% elif l.tipo == 'receita' %}{% if l.origem == 'investimento' %}+{{ l.valor|dinheiro }}{% else %}{{ l.valor|dinheiro(true) }}{% endif %}{% else %}{{ (-l.valor)|dinheiro }}{% endif %}</span>
+    </li>{% endfor %}
+  </ul>
+  {% else %}
+  {% if tem_lancamento %}{{ p.vazio('Nenhum lançamento com esses filtros. Escolha um período maior ou apague a busca.', '/gastos', 'Limpar filtros') }}
+  {% else %}{{ p.vazio('Nenhum lançamento ainda. Importe o extrato do banco, ou lance um gasto pelo botão Lançar ou pelo Telegram.', '/gastos/importar', 'Importar extrato') }}{% endif %}
+  {% endfor %}
+  {% if total > a_vista %}<p class="ver-todas"><a data-filtro href="/gastos?n={{ mais }}">Ver mais lançamentos</a></p>{% endif %}
+  {% if total %}<p class="nota">Transferências e investimentos aparecem na lista, mas não entram nas somas de receitas e despesas.</p>{% endif %}
+  {% endcall %}
+
+  <div class="larga-5 coluna">
+    {% set sub %}Saldo de {{ saldo|dinheiro }}{% endset %}
+    {% call p.bloco('Contas', sub, '', 'saldos') %}
+    <ul class="lista-simples">{% for c in contas_saldo %}<li><a href="/gastos/contas/{{ c.id }}">{{ c.nome }}</a><b>{{ c.saldo|dinheiro }}</b></li>{% endfor %}</ul>
+    {% if cartoes %}
+    <h3 class="grupo">Falta pagar nos cartões<span>{{ cartoes|sum(attribute='deve')|dinheiro }}</span></h3>
+    <ul class="lista-simples">{% for c in cartoes %}<li><span class="lista-nome"><a href="/gastos/contas/{{ c.id }}">{{ c.nome }}</a><small>{% if c.fatura_desde %}Fecha dia {{ c.dia_fechamento }}, vence dia {{ c.dia_vencimento }}{% else %}Fatura não configurada{% endif %}</small></span><b>{{ c.deve|dinheiro }}</b></li>{% endfor %}</ul>
+    <p class="nota">Parcelas de dívidas feitas no cartão contam em Dívidas, em A pagar.</p>
+    {% endif %}
+    <p class="bloco-acoes"><a class="botao secundario" href="/gastos/contas">Contas e cartões</a></p>
+    {% endcall %}
+    {% call p.bloco('Trazer do banco', 'Envie o extrato e o site lança tudo, sem repetir o que já está aqui.', '', 'extrato') %}
+    <p class="bloco-acoes"><a class="botao" href="/gastos/importar">Importar extrato</a><a class="botao secundario" href="/gastos/regras">Regras de categoria</a></p>
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}

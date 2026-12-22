@@ -12,11 +12,13 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from cerebro.web.base import PASTA, Estaticos
-from cerebro.web.rotas import dados, dividendos, financas, geral, investimentos, robo
+from cerebro.web.rotas import apagar, dados, dividendos, gastos, geral, investimentos, robo
+from cerebro.web.seguranca import SoDoProprioSite
 
 app = FastAPI(title="Meu patrimônio", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(SoDoProprioSite)
 app.mount("/static", Estaticos(directory=str(PASTA / "static")), name="static")
-MODULOS = (geral, dados, financas, investimentos, dividendos, robo)
+MODULOS = (geral, dados, apagar, gastos, investimentos, dividendos, robo)
 for modulo in MODULOS:
     app.include_router(modulo.router)
 # páginas que existem: o menu e os links só apontam para elas (lido em base._contexto)

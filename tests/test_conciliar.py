@@ -542,3 +542,18 @@ def test_compra_de_acao_no_extrato_da_corretora(con):
     assert _confirmar(con, rico, linhas)["novos"] == 0
     assert _saldo(con, rico) == -200_00
     assert _lancs(con)[0]["origem"] == "investimento"
+
+
+def test_situacao_de_cada_linha_do_arquivo(con, corrente, cartao):
+    linhas = [{"data": "2026-12-10", "valor": -50_00, "descricao": "Mercado Bom", "fitid": "1"},
+              {"data": "2026-12-11", "valor": -70_00, "descricao": "Farmácia", "fitid": "2"},
+              {"data": "2026-12-12", "valor": 0, "descricao": "Saldo", "fitid": "3"},
+              {"data": "2026-12-13", "valor": 90_00, "descricao": "Salário", "fitid": "4"}]
+    importar.importar(con, corrente, linhas[1:2])
+    banco.lancar(con, "2026-12-09", "Mercado", 50_00, "despesa", corrente)
+    r = conciliar.situacoes(con, corrente, linhas)
+    assert [x["situacao"] for x in r] == ["par", "repetida", "zero", "nova"]
+    assert r[0]["par"]["acao"] == "lancamento" and r[3]["categoria"] == "Salário"
+    r = conciliar.situacoes(con, cartao, [{"data": "2026-12-10", "valor": 51_00, "descricao": "Pagamento recebido",
+                                           "fitid": None}])
+    assert r[0]["situacao"] == "pagamento"

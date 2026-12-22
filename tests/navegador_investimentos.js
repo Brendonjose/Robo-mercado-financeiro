@@ -180,8 +180,8 @@ const { chromium } = require('playwright');
       await semRolagem('recusado em ' + largura);
       await op.locator('[name=quantidade]').fill('1');
       await op.getByRole('button', { name: 'Gravar operação' }).click();
-      await p.waitForURL(/aviso=/);
-      confere('gravou com os filtros', p.url().includes('p=6m') && p.url().includes('ordem=pct-asc') && p.url().includes('aviso=Venda'), p.url());
+      await p.waitForSelector('.aviso:has-text("Venda")');      // o aviso sai do endereço depois de mostrado
+      confere('gravou com os filtros', p.url().includes('p=6m') && p.url().includes('ordem=pct-asc'), p.url());
 
       const prov = p.locator('#lancar-provento form');
       await prov.locator('[name=ticker]').fill('AAAA3');
