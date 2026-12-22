@@ -558,17 +558,43 @@
   document.addEventListener('change', (e) => {
     const form = e.target.form;
     if (!form || form.dataset.filtros === undefined) return;
-    // "Escolher datas" só filtra depois que uma data foi escolhida
+    // "Escolher datas" só filtra com data pronta. Digitar por cima esvazia o campo no meio do caminho e
+    // passa por anos como 0002: nada disso é escolha ainda
     mostrarOpcionais(form);
-    const datas = [...form.querySelectorAll('input[type="date"]')].filter((c) => !c.disabled);
+    const datas = datasDe(form);
     if (datas.length && datas.every((c) => !c.value)) {
-      const caixa = datas[0].closest('[data-padrao]');
-      if (e.target.type !== 'date' || !caixa) { datas[0].focus(); return; }
-      const [nome] = caixa.dataset.soSe.split('=');   // as duas foram apagadas: volta ao período padrão
-      form.elements[nome].value = caixa.dataset.padrao;
-      form.querySelector(`[name="${nome}"]:checked`)?.focus();
+      if (e.target.type !== 'date') datas[0].focus();
+      return;
     }
+    if (datas.some(anoIncompleto)) return;
     aplicar(form);
+  });
+  const datasDe = (form) => [...form.querySelectorAll('input[type="date"]')].filter((c) => !c.disabled);
+  const anoIncompleto = (c) => c.value !== '' && c.value < '1900';
+
+  /** Saiu das datas: sem nenhuma, volta ao período padrão; ano pela metade é apagado. */
+  function sairDasDatas(caixa) {
+    const form = caixa.closest('form[data-filtros]');
+    if (!form || !caixa.isConnected || caixa.hidden || caixa.contains(document.activeElement)) return;
+    const datas = datasDe(form), incompletas = datas.filter(anoIncompleto);
+    incompletas.forEach((c) => { c.value = ''; });
+    if (datas.every((c) => !c.value)) form.elements[caixa.dataset.soSe.split('=')[0]].value = caixa.dataset.padrao;
+    else if (!incompletas.length) return;
+    aplicar(form);
+  }
+  // se saiu clicando, espera o clique terminar: esconder as datas antes tiraria o alvo do lugar
+  let apertado = false;
+  const aoSoltar = [];
+  addEventListener('pointerdown', () => { apertado = true; }, true);
+  ['pointerup', 'pointercancel'].forEach((t) => addEventListener(t, () => {
+    apertado = false;
+    setTimeout(() => aoSoltar.splice(0).forEach((f) => f()));
+  }, true));
+  document.addEventListener('focusout', (e) => {
+    const caixa = e.target.closest('[data-padrao]');
+    if (!caixa || caixa.contains(e.relatedTarget)) return;
+    const sair = () => sairDasDatas(caixa);
+    if (apertado) aoSoltar.push(sair); else setTimeout(sair);
   });
   let espera;
   document.addEventListener('input', (e) => { // busca por texto: espera parar de digitar

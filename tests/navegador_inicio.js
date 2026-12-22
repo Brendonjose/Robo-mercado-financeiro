@@ -65,13 +65,39 @@ const { chromium } = require('playwright');
       && await p.locator('#grafico-evolucao svg').count() === 1, await texto('#evolucao'));
   });
 
-  await etapa('datas apagadas', async () => {
+  await etapa('datas pelo teclado', async () => {
+    const de = p.locator('input[name=de]'), pedidos = [];
+    const anota = (r) => r.url().includes('/dados/evolucao') && pedidos.push(new URL(r.url()).search);
     await p.locator('input[name=p][value=datas]').check();
-    await p.fill('input[name=de]', '2026-08-01');
+    await de.fill('2026-05-05');
     await parado();
-    await p.fill('input[name=de]', '');
+    p.on('request', anota);
+    // digitar por cima: o navegador esvazia o campo e passa pelos anos 0002, 0020 e 0202
+    await de.focus();
+    await p.keyboard.press('Backspace');
+    confere('campo vazio no meio da digitação', await de.inputValue() === '' && await de.isVisible()
+      && await p.locator('input[name=p][value=datas]').isChecked(), p.url());
+    await p.keyboard.type('06062026', { delay: 40 });
     await parado();
-    confere('datas apagadas', await p.locator('input[name=p][value="1a"]').isChecked() && p.url().includes('p=1a'), p.url());
+    p.off('request', anota);
+    confere('data digitada por cima', await de.inputValue() === '2026-06-06' && p.url().includes('p=datas&de=2026-06-06'), p.url());
+    confere('não pede com ano pela metade nem o período padrão', pedidos.length && pedidos.every((q) => q.includes('de=2026-')), pedidos);
+  });
+
+  await etapa('datas apagadas', async () => {
+    const de = p.locator('input[name=de]'), umAno = p.locator('input[name=p][value="1a"]');
+    await de.fill('');
+    await parado();
+    confere('datas apagadas, ainda no campo', !await umAno.isChecked() && await de.isVisible(), p.url());
+    await p.locator('#evolucao details.dobra summary').click();   // sai do campo clicando abaixo dele
+    await parado();
+    confere('datas apagadas', await umAno.isChecked() && p.url().includes('p=1a') && !await de.isVisible(), p.url());
+    confere('o clique que saiu do campo vale', await p.locator('#evolucao details.dobra').getAttribute('open') !== null, '');
+    await p.locator('input[name=p][value=datas]').check();
+    await de.fill('0202-06-06');
+    await p.locator('input[name=p][value="30d"]').check();
+    await parado();
+    confere('sair das datas para outro período', p.url().includes('p=30d') && !p.url().includes('de='), p.url());
   });
 
   const seguinte = '#a-pagar a[aria-label^="Mês seguinte"]';
