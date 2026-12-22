@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Contas e cartões{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Contas e cartões', '/gastos', 'Gastos', 'Só o apelido de cada um. Nunca coloque número de conta, de cartão ou senha.') }}
+{% set sub %}Saldo de {{ saldo|dinheiro }}{% endset %}
+{% call p.bloco('Contas', sub) %}
+{% if contas_saldo %}<ul class="lista-simples">{% for c in contas_saldo %}<li><span class="lista-nome"><a href="/gastos/contas/{{ c.id }}">{{ c.nome }}</a><small>{{ 'Conta corrente' if c.tipo == 'corrente' else 'Carteira ou corretora' }}</small></span><b>{{ c.saldo|dinheiro }}</b></li>{% endfor %}</ul>
+{% else %}{{ p.vazio('Nenhuma conta ativa.') }}{% endif %}
+{% endcall %}
+{% call p.bloco('Cartões', 'O que falta pagar em cada um' if cartoes else '') %}
+{% if cartoes %}<ul class="lista-simples">{% for c in cartoes %}<li><span class="lista-nome"><a href="/gastos/contas/{{ c.id }}">{{ c.nome }}</a><small>{% if c.fatura_desde %}Fecha dia {{ c.dia_fechamento }}, vence dia {{ c.dia_vencimento }}{% else %}Fatura não configurada: toque no nome para configurar{% endif %}</small></span><b>{{ c.deve|dinheiro }}</b></li>{% endfor %}</ul>
+{% else %}{{ p.vazio('Nenhum cartão cadastrado. Com ele, as compras viram fatura e aparecem em A pagar.') }}{% endif %}
+{% endcall %}
+{% if inativas %}<details class="bloco dobra-bloco"><summary>Contas desativadas</summary><ul class="lista-simples">{% for c in inativas %}<li><a href="/gastos/contas/{{ c.id }}">{{ c.nome }}</a><span>fora do saldo</span></li>{% endfor %}</ul></details>{% endif %}
+<p class="acoes"><a class="botao" href="/gastos/contas/nova">Nova conta ou cartão</a></p>
+{% endblock %}

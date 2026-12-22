@@ -3,7 +3,6 @@
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
 
 from cerebro.financas import banco, dividas, importar, resumo
 from cerebro.telegram import cmd_financas as tg
@@ -303,89 +302,3 @@ def test_tg_registrar_adiciona_comandos():
     tg.registrar(app, lambda f, com_args=False: (lambda u, c: None))
     nomes = {n for h in app.h for n in h.commands}
     assert nomes == {"gasto", "receita", "saldo", "dividas", "pagar", "desfazer"}
-
-
-# ---------------------------------------------------------------- páginas
-@pytest.fixture
-def cliente(tmp_path, monkeypatch):
-    from cerebro.web.app import app
-    from comum import pessoal_db
-    monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
-    monkeypatch.setattr(banco, "hoje", lambda: date(2026, 12, 21))
-    return TestClient(app), tmp_path / "p.db"
-
-
-def test_paginas_abrem(cliente):
-    c, _ = cliente
-    for url in ["/financas", "/financas?mes=2026-01", "/financas?mes=lixo", "/financas/contas",
-                "/financas/importar", "/static/financas.css"]:
-        assert c.get(url).status_code == 200, url
-
-
-def test_fluxo_lancamento_pelo_site(cliente):
-    c, caminho = cliente
-    with banco.sessao(caminho) as con:
-        nu = _id(con, "nubank")
-    r = c.post("/financas/lancamentos", data={"data": "2026-12-10", "descricao": "Supermercado", "valor": "1.234,56",
-                                             "tipo": "despesa", "categoria": "", "conta_id": str(nu)},
-               follow_redirects=False)
-    assert r.status_code == 303 and "gravado" in r.headers["location"]
-    pagina = c.get("/financas?mes=2026-12").text
-    assert "Supermercado" in pagina and "R$ 1.234,56" in pagina and "Mercado" in pagina
-    assert c.get("/financas/lancamentos/1").status_code == 200
-    r = c.post("/financas/lancamentos/1", data={"data": "2026-12-11", "descricao": "Feira", "valor": "20",
-                                               "tipo": "despesa", "categoria": "Mercado", "conta_id": str(nu)},
-               follow_redirects=False)
-    assert r.status_code == 303
-    with banco.sessao(caminho) as con:
-        assert banco.lancamento(con, 1)["valor"] == 2000
-    r = c.post("/financas/lancamentos", data={"data": "2026-12-10", "valor": "abc", "tipo": "despesa",
-                                             "conta_id": str(nu)}, follow_redirects=False)
-    assert "erro=1" in r.headers["location"]
-    c.post("/financas/lancamentos/1/excluir", data={"mes": "2026-12"})
-    with banco.sessao(caminho) as con:
-        assert banco.lancamento(con, 1) is None
-
-
-def test_fluxo_divida_pelo_site(cliente):
-    c, caminho = cliente
-    r = c.post("/financas/dividas", data={"descricao": "Sofá", "data_inicio": "2026-12", "valor_parcela": "199,90",
-                                         "qtd_parcelas": "5", "dia_vencimento": "5", "conta_id": "1",
-                                         "pagas_inicio": "0"}, follow_redirects=False)
-    assert r.status_code == 303
-    assert "Sofá" in c.get("/financas").text
-    assert c.get("/financas/dividas/1").status_code == 200
-    c.post("/financas/dividas/1/pagar")
-    with banco.sessao(caminho) as con:
-        assert dividas.obter(con, 1)["pagas"] == 1
-    r = c.post("/financas/dividas/1/excluir", data={}, follow_redirects=False)
-    assert "erro=1" in r.headers["location"]
-    c.post("/financas/dividas/1/excluir", data={"confirmo": "sim"})
-    with banco.sessao(caminho) as con:
-        assert dividas.obter(con, 1) is None
-
-
-def test_upload_extrato_e_regras(cliente):
-    c, caminho = cliente
-    r = c.post("/financas/importar", data={"conta_id": "2"},
-               files={"arquivo": ("extrato.ofx", OFX_SGML, "application/octet-stream")}, follow_redirects=False)
-    assert r.status_code == 303 and "3+novos" in r.headers["location"]
-    r = c.post("/financas/importar", data={"conta_id": "2"},
-               files={"arquivo": ("extrato.ofx", OFX_SGML, "application/octet-stream")}, follow_redirects=False)
-    assert "3+j" in r.headers["location"]          # "3 já existiam"
-    r = c.post("/financas/importar", data={"conta_id": "2"},
-               files={"arquivo": ("x.txt", b"qualquer coisa", "text/plain")}, follow_redirects=False)
-    assert "erro=1" in r.headers["location"]
-    c.post("/financas/regras", data={"palavra": "Academia", "categoria": "Saúde"})
-    assert "academia" in c.get("/financas/importar").text
-
-
-def test_contas_pelo_site(cliente):
-    c, caminho = cliente
-    c.post("/financas/contas", data={"nome": "Inter", "tipo": "corrente", "saldo_inicial": "1.000,00"})
-    c.post("/financas/contas/1", data={"nome": "Bradesco", "tipo": "corrente", "saldo_inicial": "-50,00", "ativa": "sim"})
-    with banco.sessao(caminho) as con:
-        saldos = {x["nome"]: x["saldo"] for x in banco.contas(con)}
-    assert saldos["Inter"] == 1000_00 and saldos["Bradesco"] == -50_00
-    r = c.post("/financas/contas", data={"nome": "Inter", "tipo": "corrente"}, follow_redirects=False)
-    assert "erro=1" in r.headers["location"]

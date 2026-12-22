@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Extrato importado{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Extrato importado', '/gastos', 'Gastos') }}
+<section class="bloco">
+  <ul class="lista-simples lista-resultado">
+    <li>{{ '1 lançamento novo' if n.novos == 1 else n.novos ~ ' lançamentos novos' }}</li>
+    {% if n.ligados %}<li>{{ '1 já estava no site e não contou de novo' if n.ligados == 1 else n.ligados ~ ' já estavam no site e não contaram de novo' }}</li>{% endif %}
+    {% if n.repetidos %}<li>{{ '1 linha já tinha sido importada antes' if n.repetidos == 1 else n.repetidos ~ ' linhas já tinham sido importadas antes' }}</li>{% endif %}
+  </ul>
+  {% if n.pagamentos %}<p class="lembrete">{{ icone('alerta') }}<span>{{ '1 pagamento do cartão ainda não entrou' if n.pagamentos == 1 else n.pagamentos ~ ' pagamentos do cartão ainda não entraram' }}: importe também o extrato da conta de onde saiu o dinheiro. <a href="/gastos/importar">Importar outro extrato</a></span></p>{% endif %}
+  {% if n.recusados %}<p class="nota">{{ 'Uma sugestão ficou' if n.recusados == 1 else n.recusados ~ ' sugestões ficaram' }} sem confirmar. Se era o mesmo pagamento, apague em Gastos o lançamento que acabou de entrar e importe o mesmo arquivo de novo: a pergunta volta.</p>{% endif %}
+  <p class="acoes"><a class="botao" href="{{ lista }}">Ver os lançamentos</a><a class="botao secundario" href="/gastos/importar">Importar outro extrato</a></p>
+</section>
+{% endblock %}

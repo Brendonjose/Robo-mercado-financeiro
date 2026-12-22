@@ -304,7 +304,7 @@
         ...estiloDica(), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: cor('linha'), opacity: .45 } },
         formatter: (ps) => {
           const i = d.itens[ps[0].dataIndex];
-          return dica(i.nome, [[brl(i.valor, emPct), emPct ? '(' + pct(i.pct, true) + ')' : 'no período', emPct ? (i.valor < 0 ? 'perda' : 'ganho') : 'c1']]);
+          return dica(i.nome, [[brl(i.valor, emPct), emPct ? '(' + pct(i.pct, true) + ')' : 'no período', emPct ? (i.valor < 0 ? 'perda' : 'ganho') : i.cor || 'c1']]);
         },
       },
       yAxis: {
@@ -317,7 +317,7 @@
         data: d.itens.map((i) => {
           const perda = v(i) < 0;
           return {
-            value: v(i), itemStyle: { color: cor(emPct ? (perda ? 'perda' : 'ganho') : 'c1'), borderRadius: perda ? [4, 0, 0, 4] : [0, 4, 4, 0] },
+            value: v(i), itemStyle: { color: cor(emPct ? (perda ? 'perda' : 'ganho') : i.cor || 'c1'), borderRadius: perda ? [4, 0, 0, 4] : [0, 4, 4, 0] },
             label: { show: true, position: perda ? 'left' : 'right', distance: 7, formatter: !emPct && escondido() ? '••••' : texto(i), color: cor('texto'), fontFamily: FONTE, fontSize: 13, fontWeight: 600 },
           };
         }),
@@ -525,7 +525,8 @@
         b.querySelector(':scope > .frase-troca')?.remove();
         const p = avisoDeFalha('Não deu para atualizar esta lista.', () => trocarBlocos([b]));
         p.classList.add('frase-troca');
-        (b.querySelector(':scope > .sub') || b.querySelector(':scope > h2')).after(p);
+        const titulo = b.querySelector(':scope > .sub') || b.querySelector(':scope > h2');
+        if (titulo) titulo.after(p); else b.prepend(p);
       });
     }
   }

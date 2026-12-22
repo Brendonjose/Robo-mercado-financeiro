@@ -748,3 +748,77 @@ def test_dividas_pagar_depois_de_desfazer_no_meio(con, corrente):
     lid, _ = dividas.pagar(con, did)
     lanc = banco.lancamento(con, lid)
     assert (lanc["ref_mes"], "1/3" in lanc["descricao"]) == ("2026-11", True)
+
+
+# ---------------------------------------------------------------- o que a tela precisa saber de cada item
+def test_item_diz_o_que_pagar_antes(con, corrente, cartao):
+    dividas.salvar(con, "Curso", "2026-11-01", 50_00, 6, 10, corrente)
+    banco.lancar(con, "2026-11-20", "Loja", 30_00, "despesa", cartao)
+    banco.lancar(con, "2026-12-20", "Loja", 40_00, "despesa", cartao)
+    itens = {i["id"]: i for m in ("2026-11", "2026-12", "2027-01") for i in apagar.do_mes(con, m)["itens"]}
+    assert itens["parcela:1:2026-11"]["pagar_antes"] is None
+    assert "11/2026" in itens["parcela:1:2026-12"]["pagar_antes"]
+    assert itens[f"fatura:{cartao}:2026-12"]["pagar_antes"] is None
+    assert "12/2026" in itens[f"fatura:{cartao}:2027-01"]["pagar_antes"]
+    # o texto é o mesmo da recusa, e some quando a anterior é paga
+    with pytest.raises(ValueError) as e:
+        apagar.pagar(con, "parcela:1:2026-12", corrente)
+    assert str(e.value) == itens["parcela:1:2026-12"]["pagar_antes"]
+    apagar.pagar(con, "parcela:1:2026-11", corrente)
+    assert _item(con, "parcela:1:2026-12")["pagar_antes"] is None
+
+
+def test_fatura_diz_qual_transferencia_pagou(con, corrente, cartao, fatura):
+    dezembro = f"fatura:{cartao}:2026-12"
+    banco.lancar(con, "2026-11-20", "Loja", 30_00, "despesa", cartao)
+    t1 = _transferir(con, corrente, cartao, 20_00, data="2026-12-05")
+    t2 = _transferir(con, corrente, cartao, 15_00, data="2026-12-06")
+    assert [x["id"] for x in _item(con, dezembro)["pago_por"]] == [t1, t2]
+    assert _item(con, dezembro)["pago_por"][0]["data"] == "2026-12-05"
+    assert _item(con, dezembro)["pagamento_id"] is None
+    assert [x["id"] for x in _item(con, fatura)["pago_por"]] == [t2]       # a sobra passa adiante
+    banco.lancar(con, "2026-11-21", "Devolução", 30_00, "receita", cartao)
+    assert _item(con, dezembro)["valor"] == 0 and _item(con, dezembro)["pago_por"] == []
+
+
+def test_item_pago_traz_o_lancamento(con, corrente):
+    dividas.salvar(con, "Curso", "2026-11-01", 50_00, 6, 10, corrente)
+    fixas.salvar(con, "Luz", 80_00, 10, corrente, "Contas da casa", "2026-12")
+    lid = banco.lancar(con, "2026-11-10", "velho", 50_00, "despesa", corrente, divida_id=1)
+    pid = apagar.pagar(con, "fixa:1:2026-12")
+    assert _item(con, "parcela:1:2026-11")["lancamento_id"] == lid
+    assert _item(con, "parcela:1:2026-12")["lancamento_id"] is None
+    assert _item(con, "fixa:1:2026-12")["lancamento_id"] == _lanc_do_pagamento(con, pid)["id"]
+
+
+def test_desfazer_item_novo_antigo_e_de_transferencia(con, corrente, cartao, fatura):
+    fixas.salvar(con, "Luz", 80_00, 10, corrente, "Contas da casa", "2026-12")
+    dividas.salvar(con, "Curso", "2026-11-01", 50_00, 6, 10, corrente)
+    antes = _foto(con)
+    apagar.pagar(con, "fixa:1:2026-12")
+    apagar.desfazer_item(con, "fixa:1:2026-12")
+    apagar.pagar(con, fatura, corrente)
+    apagar.desfazer_item(con, fatura)
+    banco.lancar(con, "2026-11-10", "velho", 50_00, "despesa", corrente, divida_id=2)       # sem registro de pagamento
+    apagar.desfazer_item(con, "parcela:2:2026-11")
+    assert _foto(con) == antes
+    with pytest.raises(ValueError, match="não está paga"):
+        apagar.desfazer_item(con, "fixa:1:2026-12")
+    _transferir(con, corrente, cartao, 628_00)
+    with pytest.raises(ValueError, match="transferência"):
+        apagar.desfazer_item(con, fatura)
+
+
+def test_divida_de_cada_cartao_soma_o_total(con, corrente, cartao, fatura):
+    outro = banco.salvar_conta(con, "Sem dias", "cartao", -20_00)
+    por_cartao = apagar.divida_dos_cartoes(con)
+    assert por_cartao == {cartao: 100_00, outro: 20_00}
+    assert sum(por_cartao.values()) == apagar.divida_total(con)["cartoes"]
+
+
+def test_limpar_os_dias_do_cartao(con, cartao):
+    banco.salvar_conta(con, "Cartão", "cartao", 0, cartao)
+    assert banco.conta(con, cartao)["dia_fechamento"] == 28                 # sem pedir, mantém
+    banco.salvar_conta(con, "Cartão", "cartao", 0, cartao, limpar_fatura=True)
+    c = banco.conta(con, cartao)
+    assert (c["dia_fechamento"], c["dia_vencimento"], c["fatura_desde"]) == (None, None, None)

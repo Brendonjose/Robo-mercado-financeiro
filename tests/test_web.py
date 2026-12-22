@@ -13,7 +13,7 @@ from comum import pessoal_db
 from comum.dinheiro import brl
 
 HOJE = date(2026, 12, 22)
-PAGINAS = ["/", "/financas", "/financas/contas", "/financas/importar", "/investimentos",
+PAGINAS = ["/", "/apagar", "/gastos", "/gastos/contas", "/gastos/importar", "/investimentos",
            "/investimentos/lancamentos", "/investimentos/importar", "/robo"]
 
 
@@ -87,9 +87,9 @@ def test_menu_so_mostra_rota_que_existe(site):
     html = site.get("/").text
     for href in set(re.findall(r'href="(/[^"#?]*)', html)):
         assert site.get(href).status_code == 200, href
-    assert [m["nome"] for m in menu_de({"/", "/financas", "/investimentos", "/robo"})] == \
+    assert [m["nome"] for m in menu_de({"/", "/gastos", "/investimentos", "/robo"})] == \
         ["Início", "Gastos", "Investimentos", "Robô"]
-    completo = menu_de({"/", "/apagar", "/gastos", "/financas", "/investimentos", "/dividendos",
+    completo = menu_de({"/", "/apagar", "/gastos", "/investimentos", "/dividendos",
                         "/relatorios", "/robo"})
     assert [(m["nome"], m["href"]) for m in completo] == [
         ("Início", "/"), ("A pagar", "/apagar"), ("Gastos", "/gastos"), ("Investimentos", "/investimentos"),
@@ -97,7 +97,7 @@ def test_menu_so_mostra_rota_que_existe(site):
 
 
 def test_menu_marca_a_pagina(site):
-    for url, nome in [("/", "Início"), ("/financas", "Gastos"), ("/investimentos", "Investimentos"), ("/robo", "Robô")]:
+    for url, nome in [("/", "Início"), ("/apagar", "A pagar"), ("/gastos", "Gastos"), ("/investimentos", "Investimentos"), ("/robo", "Robô")]:
         nav = re.search(r'<nav class="menu".*?</nav>', site.get(url).text, re.S)[0]
         assert nome in _texto(re.search(r'<a[^>]*aria-current="page".*?</a>', nav, re.S)[0]), url
 
@@ -136,7 +136,8 @@ def test_mes_escolhido_muda_a_lista_e_nao_o_topo(site, con):
 def test_item_so_aponta_para_apagar_quando_a_pagina_existe(site, con):
     from cerebro.web.base import templates
     fixas.salvar(con, "Internet", 11_990, 28, None, "Outros", "2026-12")
-    assert 'href="/apagar' not in site.get("/").text
+    html = site.get("/").text
+    assert 'href="/apagar?mes=2026-12"' in html and "Ver todas" in _texto(html)
     item = apagar.do_mes(con, "2026-12", hoje=HOJE)["itens"][0]
     peca = templates.env.from_string('{% import "_pecas.html" as p with context %}{{ p.item_pagar(item) }}')
     comum = {"item": item, "hoje": HOJE.isoformat()}

@@ -1,0 +1,41 @@
+{# Campos de formulário. No alto do template:  {% import "_campos.html" as f with context %}
+   Os valores vêm de `v` (dicionário nome -> texto), que o servidor preenche também quando o envio volta com erro. #}
+
+{% macro texto(nome, rotulo, valor='', ajuda='', classe='', obrigatorio=false) %}
+<label class="campo {{ classe }}"><span>{{ rotulo }}</span><input name="{{ nome }}" value="{{ valor }}" {% if obrigatorio %} required{% endif %} {{ kwargs|xmlattr }}>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{# Valor em reais. grande=true: o campo principal do formulário. #}
+{% macro reais(nome, rotulo, valor='', ajuda='', obrigatorio=false, grande=false, classe='') %}
+<label class="campo{{ ' campo-valor' if grande }} {{ classe }}"><span>{{ rotulo }}</span><span class="com-prefixo"><i aria-hidden="true">R$</i><input name="{{ nome }}" value="{{ valor }}" inputmode="decimal" autocomplete="off" placeholder="0,00"{% if obrigatorio %} required{% endif %} {{ kwargs|xmlattr }}></span>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{% macro numero(nome, rotulo, valor='', minimo=1, maximo=31, ajuda='', obrigatorio=false) %}
+<label class="campo"><span>{{ rotulo }}</span><input type="number" inputmode="numeric" name="{{ nome }}" value="{{ valor }}" min="{{ minimo }}" max="{{ maximo }}"{% if obrigatorio %} required{% endif %} {{ kwargs|xmlattr }}>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{# opcoes: [(valor, texto)] #}
+{% macro escolha(nome, rotulo, opcoes, atual='', ajuda='', classe='') %}
+<label class="campo {{ classe }}"><span>{{ rotulo }}</span><select name="{{ nome }}" {{ kwargs|xmlattr }}>{% for valor, texto in opcoes %}<option value="{{ valor }}"{% if valor|string == atual|string %} selected{% endif %}>{{ texto }}</option>{% endfor %}</select>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{# Lista em que o texto é o próprio valor (categorias). `vazio`: texto da primeira opção, sem valor. #}
+{% macro nomes(nome, rotulo, lista, atual='', vazio='', ajuda='') %}
+<label class="campo"><span>{{ rotulo }}</span><select name="{{ nome }}" {{ kwargs|xmlattr }}>{% if vazio %}<option value="">{{ vazio }}</option>{% endif %}{% if atual and atual not in lista %}<option selected>{{ atual }}</option>{% endif %}{% for x in lista %}<option{% if x == atual %} selected{% endif %}>{{ x }}</option>{% endfor %}</select>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{# Contas e cartões em dois grupos. vazio: texto da opção "nenhuma" (sem ele, escolher é obrigatório). #}
+{% macro conta(nome, rotulo, contas, atual='', vazio='', cartoes=true, ajuda='', classe='') %}
+<label class="campo {{ classe }}"><span>{{ rotulo }}</span><select name="{{ nome }}" {{ kwargs|xmlattr }}>
+  {% if vazio %}<option value="">{{ vazio }}</option>{% endif %}
+  {% for c in contas if c.tipo != 'cartao' %}<option value="{{ c.id }}"{% if c.id|string == atual|string %} selected{% endif %}>{{ c.nome }}</option>{% endfor %}
+  {% if cartoes and contas|selectattr('tipo', 'equalto', 'cartao')|list %}<optgroup label="Cartões">{% for c in contas if c.tipo == 'cartao' %}<option value="{{ c.id }}"{% if c.id|string == atual|string %} selected{% endif %}>{{ c.nome }}</option>{% endfor %}</optgroup>{% endif %}
+</select>{% if ajuda %}<small>{{ ajuda }}</small>{% endif %}</label>
+{% endmacro %}
+
+{# Alto das páginas de dentro: de onde veio e o título. #}
+{% macro titulo(texto, voltar, onde, sub='') %}
+<p class="voltar"><a href="{{ voltar }}">{{ icone('antes') }}{{ onde }}</a></p>
+<h1 class="titulo">{{ texto }}</h1>
+{% if sub %}<p class="titulo-sub">{{ sub }}</p>{% endif %}
+{% endmacro %}

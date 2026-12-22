@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Conferir dívidas{% endblock %}
+{% block classe %}media{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Confira as dívidas', '/apagar/dividas/planilha', 'Enviar outra planilha', 'Veio de ' ~ arquivo ~ '. Corrija o que precisar e desmarque o que não quer trazer. Nada foi gravado ainda.') }}
+{% if novas %}<p class="lembrete lembrete-solto">{{ icone('alerta') }}<span>As parcelas pagas da planilha podem estar desatualizadas. Por isso cada dívida mostra dois números: o que está escrito na planilha e o que daria pelas datas. O campo começa com o das datas; corrija se não for esse.</span></p>{% endif %}
+
+<form method="post" action="/apagar/dividas/planilha/gravar" class="conferencia" novalidate>
+  <input type="hidden" name="envio" value="{{ envio }}">
+  {% for x in linhas %}
+  {% if x.gravada %}
+  <section class="bloco bloco-feito"><h2>{{ x.descricao or 'Sem descrição' }}</h2><p class="sub">Já cadastrada. Continua como está no site.</p></section>
+  {% else %}
+  <section class="bloco">
+    <label class="marcar marcar-titulo"><input type="checkbox" name="incluir_{{ loop.index0 }}" value="sim"{% if x.v.incluir %} checked{% endif %}><span>{{ x.descricao or 'Dívida sem descrição' }}</span></label>
+    {% if x.avisos %}<ul class="avisos">{% for a in x.avisos if 'pelas datas seriam' not in a %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+    <div class="ficha ficha-tres">
+      <div class="comparar inteiro">
+        <p><span>Parcelas pagas na planilha</span><b>{{ x.pagas_planilha if x.pagas_planilha is not none else 'não diz' }}</b></p>
+        <p><span>Pelas datas</span><b>{{ x.pagas_sugeridas }}</b></p>
+        {{ f.numero('pagas_' ~ loop.index0, 'Quantas já foram pagas', x.v.pagas, 0, 600) }}
+      </div>
+      {{ f.texto('descricao_' ~ loop.index0, 'Nome', x.v.descricao, classe='inteiro', maxlength=120) }}
+      {{ f.reais('valor_' ~ loop.index0, 'Valor da parcela', x.v.valor) }}
+      {{ f.numero('qtd_' ~ loop.index0, 'Total de parcelas', x.v.qtd, 1, 600) }}
+      <label class="campo"><span>Primeira parcela</span><input type="month" name="inicio_{{ loop.index0 }}" value="{{ x.v.inicio }}"></label>
+      {{ f.numero('dia_' ~ loop.index0, 'Vence todo dia', x.v.dia) }}
+      {{ f.conta('conta_' ~ loop.index0, 'Conta ou cartão', contas, x.v.conta, vazio='Decido na hora de pagar', classe='dois', ajuda=('Na planilha: ' ~ x.banco) if x.banco else '') }}
+    </div>
+  </section>
+  {% endif %}
+  {% endfor %}
+  <div class="acoes acoes-fixas"><button class="botao"{% if not novas %} disabled{% endif %}>Salvar dívidas marcadas</button><button class="botao secundario" form="cancelar">Cancelar</button></div>
+</form>
+<form id="cancelar" method="post" action="/apagar/dividas/planilha/cancelar"><input type="hidden" name="envio" value="{{ envio }}"></form>
+{% endblock %}

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#2440E0">
   <title>{% block titulo %}Início{% endblock %} | Meu patrimônio</title>
   <script>
@@ -33,7 +34,9 @@
       <details class="suspenso">
         <summary class="botao-lancar">{{ icone('lancar') }}Lançar</summary>
         <div class="suspenso-lista">
-          {% for m in menu if m.chave == 'gastos' %}<a href="{{ m.href }}#lancar">Gasto, receita ou transferência</a>{% endfor %}
+          <a href="/gastos/lancamentos/novo?tipo=despesa">Gasto</a>
+          <a href="/gastos/lancamentos/novo?tipo=receita">Receita</a>
+          <a href="/gastos/lancamentos/novo?tipo=transferencia">Transferência entre contas</a>
           <a href="/investimentos#lancar">Compra ou venda de ativo</a>
           <a href="/investimentos#lancar-provento">Dividendo recebido</a>
         </div>

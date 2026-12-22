@@ -19,11 +19,10 @@ PASTA = Path(__file__).resolve().parent
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
          "novembro", "dezembro")
 
-# (chave, nome, ícone, endereços em ordem de preferência). Só aparece no menu a página que existe:
-# quando /gastos nascer, o item deixa de apontar para /financas sozinho.
+# (chave, nome, ícone, endereços em ordem de preferência). Só aparece no menu a página que existe.
 MENU = [("inicio", "Início", "inicio", ("/",)),
         ("apagar", "A pagar", "apagar", ("/apagar",)),
-        ("gastos", "Gastos", "gastos", ("/gastos", "/financas")),
+        ("gastos", "Gastos", "gastos", ("/gastos",)),
         ("investimentos", "Investimentos", "investimentos", ("/investimentos",)),
         ("dividendos", "Dividendos", "dividendos", ("/dividendos",)),
         ("relatorios", "Relatórios", "relatorios", ("/relatorios",)),
@@ -47,6 +46,7 @@ ICONES = {
     "sol": '<circle cx="12" cy="12" r="3.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
     "antes": '<path d="M14.5 6 8.5 12l6 6"/>',
     "depois": '<path d="M9.5 6l6 6-6 6"/>',
+    "fechar": '<path d="M7 7l10 10M17 7L7 17"/>',
     "alerta": '<path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17h.1"/>',
 }
 
@@ -151,8 +151,7 @@ def _atual(item: dict, caminho: str) -> bool:
 def _contexto(request: Request) -> dict:
     rotas = request.app.state.rotas
     menu = [{**m, "atual": _atual(m, request.url.path)} for m in menu_de(rotas)]
-    # até cinco itens cabem direto na barra do celular; com mais que isso entra o "Mais"
-    barra = menu if len(menu) <= 5 else [m for m in menu if m["chave"] in BARRA_CELULAR]
+    barra = [m for m in menu if m["chave"] in BARRA_CELULAR]
     return {"rotas": rotas, "menu": menu, "barra": barra, "mais": [m for m in menu if m not in barra]}
 
 
@@ -160,7 +159,8 @@ templates = Jinja2Templates(directory=str(PASTA / "templates"), context_processo
 templates.env.filters.update(
     brl=brl, brl_s=lambda c: brl(c, sinal=True), data=data_br, pct=_pct, dinheiro=dinheiro,
     mes=mes_por_extenso, mes_curto=lambda m: MESES[int(m[5:7]) - 1][:3],
-    reais=lambda r: brl(round((r or 0) * 100)))     # valores em reais (float) do robô
+    reais=lambda r: brl(round((r or 0) * 100)),     # valores em reais (float) do robô
+    digitado=lambda c: "" if c is None else brl(c).replace("−", "-").replace("R$ ", ""))     # para campo de formulário
 templates.env.globals.update(estatico=estatico, icone=icone, situacao=situacao)
 
 

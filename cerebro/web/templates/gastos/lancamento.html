@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}{{ 'Lançamento' if l else 'Lançar' }}{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{% set investimento = l and l.origem == 'investimento' %}
+{% set travado = l and pagamento == 'fatura' %}
+{{ f.titulo((l.descricao or tipos[l.tipo]) if l else 'Lançar', '/gastos', 'Gastos') }}
+
+{% if investimento or travado %}
+<section class="bloco">
+  <p class="valor-fixo">{{ l.valor|dinheiro }}</p>
+  <ul class="lista-simples">
+    <li><span>Tipo</span><b>{{ 'Investimento' if investimento else tipos[l.tipo] }}</b></li>
+    <li><span>Data</span><b>{{ l.data|data }}</b></li>
+    <li><span>{{ 'Da conta' if l.conta_destino else 'Conta' }}</span><b>{{ l.conta }}</b></li>
+    {% if l.conta_destino %}<li><span>Para</span><b>{{ l.conta_destino }}</b></li>{% endif %}
+  </ul>
+  {% if investimento %}
+  <p class="nota">Este lançamento veio de uma compra, venda ou provento. Para mudar ou apagar, abra a operação em Investimentos.</p>
+  <p class="acoes"><a class="botao" href="/investimentos/lancamentos">Abrir em Investimentos</a></p>
+  {% else %}
+  <p class="nota">Faz parte do pagamento de uma fatura. Para mudar o valor ou a conta, apague este lançamento e pague a fatura de novo.</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="bloco">
+  {% if pagamento %}<p class="nota nota-topo">Este lançamento paga uma {{ 'conta fixa' if pagamento == 'fixa' else 'parcela' }} de A pagar.</p>{% endif %}
+  <form class="ficha" method="post" action="/gastos/lancamentos{{ '/' ~ l.id if l }}" data-condicional>
+    {% if pagamento %}<input type="hidden" name="tipo" value="{{ v.tipo }}">
+    {% else %}<div class="inteiro">{{ p.chips('tipo', tipos.items(), v.tipo, 'Tipo de lançamento') }}</div>{% endif %}
+    {{ f.reais('valor', 'Valor', v.valor, obrigatorio=true, grande=true) }}
+    {{ f.texto('descricao', 'Descrição', v.descricao, classe='inteiro', maxlength=120, placeholder='Supermercado, salário, conserto', autocomplete='off') }}
+    {% for tipo in ('despesa', 'receita') %}<div class="condicional" data-so-se="tipo={{ tipo }}"{% if v.tipo != tipo %} hidden{% endif %}>
+      {{ f.nomes('categoria', 'Categoria', categorias[tipo], v.categoria if v.tipo == tipo else '', vazio='Escolher pela descrição', **({'disabled': true} if v.tipo != tipo else {})) }}</div>{% endfor %}
+    {{ f.conta('conta_id', 'Conta', contas, v.conta_id) }}
+    <div class="condicional" data-so-se="tipo=transferencia"{% if v.tipo != 'transferencia' %} hidden{% endif %}>
+      {{ f.conta('conta_destino_id', 'Para a conta', contas, v.conta_destino_id, vazio='Escolha', required=true, **({'disabled': true} if v.tipo != 'transferencia' else {})) }}</div>
+    <label class="campo"><span>Data</span><input type="date" name="data" value="{{ v.data }}" required></label>
+    <p class="acoes"><button class="botao">Salvar{{ ' lançamento' if not l }}</button></p>
+  </form>
+</section>
+{% endif %}
+
+{% if l and not investimento %}
+<details class="bloco dobra-bloco"><summary>Apagar este lançamento</summary>
+  <p class="sub">{% if pagamento == 'fatura' %}Desfaz o pagamento da fatura: ela volta para A pagar, e as parcelas lançadas junto saem.{% elif pagamento %}Desfaz o pagamento: a conta volta para A pagar.{% elif l.tipo == 'transferencia' %}O valor volta para {{ l.conta }} e sai de {{ l.conta_destino }}. Se pagava uma fatura, ela volta para A pagar.{% else %}O saldo da conta {{ l.conta }} é refeito sem ele.{% endif %} Não dá para recuperar depois.</p>
+  <form method="post" action="/gastos/lancamentos/{{ l.id }}/excluir"><p class="acoes"><button class="botao perigo">Apagar lançamento</button></p></form>
+</details>
+{% endif %}
+{% endblock %}

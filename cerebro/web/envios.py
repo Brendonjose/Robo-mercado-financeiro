@@ -1,0 +1,78 @@
+"""Arquivos enviados (extrato e planilha) enquanto a pessoa confere.
+
+O arquivo em si nunca é gravado: guardamos só as linhas lidas dele, numa pasta temporária que só o dono do
+serviço abre. Some ao gravar ou cancelar; o que for abandonado é apagado depois de duas horas.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import tempfile
+import time
+import zipfile
+from io import BytesIO
+from pathlib import Path
+
+PASTA = Path(tempfile.gettempdir()) / "meu-patrimonio-envios"
+LIMITE = 5_000_000                      # bytes
+LIMITE_ABERTO = 60_000_000              # a planilha é um zip: tamanho dela depois de aberta
+VALIDADE = 2 * 60 * 60                  # segundos
+VENCIDO = "Esta conferência não está mais guardada. Envie o arquivo de novo."
+
+
+def receber(arquivo) -> tuple[str, bytes]:
+    """(nome, conteúdo) do campo de arquivo; ValueError se está vazio ou é grande demais."""
+    nome = getattr(arquivo, "filename", "") or ""
+    conteudo = arquivo.file.read(LIMITE + 1) if nome else b""
+    if not conteudo:
+        raise ValueError("O arquivo veio vazio. Escolha o arquivo e envie de novo.")
+    if len(conteudo) > LIMITE:
+        raise ValueError("O arquivo passa de 5 MB. Envie um período menor.")
+    if zipfile.is_zipfile(BytesIO(conteudo)) and \
+            sum(x.file_size for x in zipfile.ZipFile(BytesIO(conteudo)).infolist()) > LIMITE_ABERTO:
+        raise ValueError("A planilha é grande demais. Envie uma cópia só com a aba das dívidas.")
+    return nome, conteudo
+
+
+def _caminho(envio: str) -> Path | None:
+    return PASTA / f"{envio}.json" if re.fullmatch(r"[0-9a-f]{32}", envio or "", flags=re.ASCII) else None
+
+
+def limpar() -> None:
+    for velho in PASTA.glob("*.json"):
+        try:
+            if time.time() - velho.stat().st_mtime > VALIDADE:
+                velho.unlink()
+        except FileNotFoundError:       # outro pedido apagou antes
+            pass
+
+
+def guardar(dados: dict, envio: str | None = None) -> str:
+    """Guarda e devolve o código do envio. Com `envio`, troca o que estava guardado."""
+    PASTA.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(PASTA, 0o700)
+    limpar()
+    envio = envio or secrets.token_hex(16)
+    provisorio = PASTA / f"{envio}.novo"
+    provisorio.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+    os.replace(provisorio, PASTA / f"{envio}.json")
+    return envio
+
+
+def ler(envio: str) -> dict | None:
+    """O que foi guardado; None se o código não existe ou venceu."""
+    limpar()
+    caminho = _caminho(envio)
+    try:
+        return json.loads(caminho.read_text(encoding="utf-8")) if caminho else None
+    except FileNotFoundError:
+        return None
+
+
+def apagar(envio: str) -> None:
+    caminho = _caminho(envio)
+    if caminho:
+        caminho.unlink(missing_ok=True)

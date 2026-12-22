@@ -282,8 +282,9 @@ def achar_conta(con, texto: str) -> dict | None:
 
 def salvar_conta(con, nome: str, tipo: str, saldo_inicial: int, conta_id: int | None = None,
                  ativa: bool = True, dia_fechamento: int | None = None, dia_vencimento: int | None = None,
-                 fatura_desde: str | None = None) -> int:
-    """Dias e mês da fatura só valem para cartão. Ao editar, None mantém o que já estava gravado."""
+                 fatura_desde: str | None = None, limpar_fatura: bool = False) -> int:
+    """Dias e mês da fatura só valem para cartão. Ao editar, None mantém o que já estava gravado;
+    `limpar_fatura` apaga os três, e o cartão deixa de ter fatura."""
     nome = (nome or "").strip()
     if not nome:
         raise ValueError("Dê um nome para a conta.")
@@ -299,6 +300,10 @@ def salvar_conta(con, nome: str, tipo: str, saldo_inicial: int, conta_id: int | 
             raise ValueError("Informe o mês da primeira fatura do cartão, para compras antigas não "
                              "aparecerem como atrasadas.")
     if conta_id:
+        if limpar_fatura:
+            fatura = (None, None, None)
+            con.execute("UPDATE fin_contas SET dia_fechamento=NULL, dia_vencimento=NULL, fatura_desde=NULL "
+                        "WHERE id=?", (conta_id,))
         con.execute("UPDATE fin_contas SET nome=?, tipo=?, saldo_inicial=?, ativa=?, "
                     "dia_fechamento=COALESCE(?, dia_fechamento), dia_vencimento=COALESCE(?, dia_vencimento), "
                     "fatura_desde=COALESCE(?, fatura_desde) WHERE id=?",

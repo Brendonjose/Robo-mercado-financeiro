@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}Regras de categoria{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Regras de categoria', '/gastos', 'Gastos', 'Quando a descrição tem a palavra, o lançamento já entra na categoria. Vale para o extrato, para o Telegram e para o que você lança sem escolher categoria.') }}
+<section class="bloco">
+  <form class="ficha" method="post" action="/gastos/regras">
+    {{ f.texto('palavra', 'Se a descrição tiver', v.palavra, obrigatorio=true, maxlength=40, placeholder='academia', autocomplete='off') }}
+    {{ f.nomes('categoria', 'Vai para', categorias, v.categoria) }}
+    <p class="acoes"><button class="botao">Salvar regra</button></p>
+  </form>
+  <p class="nota">Se duas regras servem, vale a palavra mais comprida.</p>
+</section>
+<section class="bloco">
+  <h2>Suas regras</h2>
+  {% for categoria, lista in grupos.items() %}
+  <h3 class="grupo">{{ categoria }}</h3>
+  <ul class="palavras">{% for r in lista %}<li><form method="post" action="/gastos/regras/{{ r.id }}/excluir"><span>{{ r.palavra }}</span><button aria-label="Apagar a regra {{ r.palavra }}" title="Apagar">{{ icone('fechar') }}</button></form></li>{% endfor %}</ul>
+  {% else %}<p class="sub">Nenhuma regra. Tudo entra em Outros até você criar a primeira.</p>{% endfor %}
+</section>
+{% endblock %}

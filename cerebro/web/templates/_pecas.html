@@ -47,15 +47,17 @@
 {% endmacro %}
 
 {# Uma conta a pagar (item de apagar.do_mes). Precisa de `hoje` (AAAA-MM-DD) no contexto.
-   Com {% call p.item_pagar(item) %}botão{% endcall %} dá para pôr uma ação à direita. #}
-{% macro item_pagar(item) %}
+   Com {% call p.item_pagar(item) %}botão{% endcall %} dá para pôr uma ação à direita.
+   link: para onde o nome leva (padrão: o mês dela em A pagar). nota: linha a mais embaixo do detalhe. #}
+{% macro item_pagar(item, link='', nota='') %}
 {% set texto, tom = situacao(item, hoje) %}
 {% set nome %}<span class="conta-nome">{{ item.descricao }}</span>{% endset %}
-<li class="conta{{ ' conta-paga' if item.situacao == 'paga' }}">
+<li class="conta{{ ' conta-paga' if item.situacao == 'paga' }}" data-item="{{ item.id }}">
   <span class="conta-dia"><b>{{ item.vencimento[8:10] }}</b>{{ item.vencimento|mes_curto }}</span>
   <span class="conta-texto">
-    {% if '/apagar' in rotas %}<a href="/apagar?mes={{ item.mes }}">{{ nome }}</a>{% else %}{{ nome }}{% endif %}
+    {% if link or '/apagar' in rotas %}<a href="{{ link or '/apagar?mes=' ~ item.mes }}">{{ nome }}</a>{% else %}{{ nome }}{% endif %}
     <span class="conta-detalhe">{{ item.detalhe[:1]|upper }}{{ item.detalhe[1:] }}{% if item.conta and item.origem != 'fatura' %}, {{ item.conta }}{% endif %}</span>
+    {% if nota %}<span class="conta-detalhe conta-nota">{{ nota }}</span>{% endif %}
   </span>
   {% if texto %}<span class="etiqueta {{ tom }}">{{ texto }}</span>{% endif %}
   <span class="conta-valor">{{ (item.falta or item.valor)|dinheiro }}{% if item.falta and item.pago %}<small class="conta-de">de {{ item.valor|dinheiro }}</small>{% endif %}</span>

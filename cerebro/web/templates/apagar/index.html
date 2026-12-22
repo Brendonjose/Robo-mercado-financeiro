@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% block titulo %}A pagar{% endblock %}
+{% block classe %}{% endblock %}
+
+{% macro guardar_filtro() %}{% for nome, valor in filtro.items() if valor %}<input type="hidden" name="{{ nome }}" value="{{ valor }}">{% endfor %}{% endmacro %}
+
+{# "Paguei" abre a conta e o dia; "Desfazer" vai direto, porque dá para pagar de novo. #}
+{% macro acao(i) %}
+{% if i.falta and not i.pagar_antes %}
+<details class="suspenso">
+  <summary class="botao secundario botao-curto">Paguei</summary>
+  <form class="suspenso-lista painel" method="post" action="/apagar/pagar">
+    <p class="painel-titulo">{{ i.descricao }}<b>{{ i.falta|dinheiro }}</b></p>
+    <input type="hidden" name="item_id" value="{{ i.id }}">{{ guardar_filtro() }}
+    {% set da_conta = contas|selectattr('id', 'equalto', i.conta_id)|list %}
+    {% set usa_a_dela = da_conta and i.origem != 'fatura' and (i.origem == 'fixa' or da_conta[0].tipo != 'cartao') %}
+    {{ f.conta('conta_id', 'Saiu da conta', contas, i.conta_id if usa_a_dela else conta_padrao, cartoes=i.origem == 'fixa') }}
+    <label class="campo"><span>Dia do pagamento</span><input type="date" name="data" value="{{ hoje }}" required></label>
+    <button class="botao">Salvar pagamento</button>
+    {% if i.origem == 'fixa' %}<a class="painel-link" href="/apagar/fixas/{{ i.ref_id }}?mes={{ i.mes }}#valor">O valor deste mês é outro</a>{% endif %}
+  </form>
+</details>
+{% endif %}
+{% if i.pago and (i.pagamento_id or i.lancamento_id) %}
+<form method="post" action="/apagar/desfazer"><input type="hidden" name="item_id" value="{{ i.id }}">{{ guardar_filtro() }}
+  <button class="botao-texto" aria-label="Desfazer o pagamento de {{ i.descricao }}">Desfazer</button></form>
+{% endif %}
+{% endmacro %}
+
+{% macro linha(i) %}
+{% set link = {'parcela': '/apagar/dividas/', 'fixa': '/apagar/fixas/', 'fatura': '/gastos/contas/'}[i.origem] ~ i.ref_id %}
+{% set nota %}{% if i.pagar_antes %}{{ i.pagar_antes }}{% elif i.origem == 'fatura' and i.pago and not i.pagamento_id %}
+  {%- if i.pago_por %}{{ 'Paga' if not i.falta else 'Paga em parte' }} pela transferência de {% for t in i.pago_por %}<a href="/gastos/lancamentos/{{ t.id }}">{{ t.data[8:10] }}/{{ t.data[5:7] }}</a>{{ ' e de ' if loop.revindex == 2 else ', ' if not loop.last }}{% endfor %}{% if not i.falta %}. Para desfazer, apague a transferência{% endif %}
+  {%- else %}Coberta por crédito do cartão{% endif %}{% endif %}{% endset %}
+{% call p.item_pagar(i, link, nota) %}{{ acao(i) }}{% endcall %}
+{% if i.partes %}
+<li class="conta-dentro"><details class="dobra"><summary>Ver o que está na fatura</summary>
+  <ul class="partes">{% for x in i.partes %}
+    <li><span>{% if x.data %}{{ x.data[8:10] }}/{{ x.data[5:7] }}{% endif %}</span>
+      <span>{% if x.lancamento_id %}<a href="/gastos/lancamentos/{{ x.lancamento_id }}">{{ x.descricao or 'Sem descrição' }}</a>{% elif x.divida_id %}<a href="/apagar/dividas/{{ x.divida_id }}">{{ x.descricao }}</a>{% else %}{{ x.descricao }}{% endif %}{% if x.tipo in ('estorno', 'transferencia', 'parcela') %}<small>{{ {'estorno': 'Devolução, diminui a fatura', 'transferencia': 'Dinheiro que saiu do cartão', 'parcela': 'Parcela de dívida'}[x.tipo] }}</small>{% elif x.tipo == 'saldo anterior' %}<small>O que o cartão já devia antes da primeira fatura acompanhada</small>{% endif %}</span>
+      <b>{{ x.valor|dinheiro }}</b></li>{% endfor %}
+  </ul></details></li>
+{% endif %}
+{% endmacro %}
+
+{% block topo %}
+<section class="topo" id="topo" aria-label="Resumo do mês" data-troca>
+  <div class="largura">
+    <div class="topo-principal">
+      <nav class="topo-mes" aria-label="Escolher o mês">
+        <a class="botao-icone" data-filtro data-passo="-1" href="/apagar?mes={{ mes_antes }}" aria-label="Mês anterior, {{ mes_antes|mes }}">{{ icone('antes') }}</a>
+        <h1 class="topo-rotulo">{{ 'Falta pagar em' if do_mes.falta or mes >= mes_atual else 'Pagou em' }} {{ mes|mes }}</h1>
+        <a class="botao-icone" data-filtro data-passo="1" href="/apagar?mes={{ mes_depois }}" aria-label="Mês seguinte, {{ mes_depois|mes }}">{{ icone('depois') }}</a>
+        {% if mes != mes_atual %}<a class="topo-voltar" data-filtro href="/apagar?mes={{ mes_atual }}">Voltar para {{ mes_atual|mes }}</a>{% endif %}
+      </nav>
+      <p class="topo-numero">{{ (do_mes.falta if do_mes.falta or mes >= mes_atual else do_mes.pago)|dinheiro }}</p>
+      {% if do_mes.total %}
+      <div class="andamento" role="img" aria-label="{{ (100 * do_mes.pago / do_mes.total)|round|int }}% do mês já pago"><i style="width:{{ '%.1f'|format(100 * do_mes.pago / do_mes.total) }}%"></i></div>
+      <p class="topo-nota">Já pagou {{ do_mes.pago|dinheiro }} de {{ do_mes.total|dinheiro }}</p>
+      {% else %}<p class="topo-nota">Nenhuma conta neste mês.</p>{% endif %}
+    </div>
+    <div class="topo-outros">
+      {% if atraso and atraso.falta %}{% set n = atraso.atrasadas|length + atraso.itens|length %}
+      {% call p.numero('Atrasado', atraso.falta) %}{{ n }} {{ 'conta, já somada' if n == 1 else 'contas, já somadas' }} no que falta{% endcall %}{% endif %}
+      {% call p.numero('Dívida total', divida.total) %}
+        {%- if divida.total %}{{ divida.parcelas|dinheiro }} em parcelas e {{ divida.cartoes|dinheiro }} nos cartões{% else %}Nenhuma dívida em aberto{% endif -%}
+      {% endcall %}
+      {% call p.numero('Próximos 12 meses', proximos_total) %}De {{ mes_atual|mes }} a {{ ultimo_mes|mes }}{% endcall %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block conteudo %}
+{% for c in cartoes_sem_dias %}
+<p class="lembrete lembrete-solto">{{ icone('alerta') }}<span>O cartão {{ c.nome }} ainda não tem os dias da fatura. Sem eles, as compras feitas nele não aparecem aqui. <a href="/gastos/contas/{{ c.id }}">Configurar a fatura</a></span></p>
+{% endfor %}
+<div class="grade">
+  {% set n = atrasadas|length + abertas|length %}
+  {% set sub %}{% if n %}{{ n }} {{ 'conta, faltam' if n == 1 else 'contas, faltam' }} {{ lista.falta|dinheiro }}{% elif pagas %}Total de {{ lista.total|dinheiro }}{% endif %}{% endset %}
+  <div class="larga-7 coluna">
+  <section class="bloco" data-bloco>
+    <div class="bloco-topo"><h2>Contas do mês</h2></div>
+    <form class="filtros filtros-linha" data-filtros="#topo, #contas, #proximos" action="/apagar">
+      <input type="hidden" name="mes" value="{{ mes }}">
+      {{ p.lista('situacao', opcoes_situacao, filtro.situacao, 'Situação') }}
+      {{ p.lista('origem', opcoes_origem, filtro.origem, 'Tipo de conta') }}
+      {{ p.lista('conta', opcoes_conta, filtro.conta, 'Conta') }}
+    </form>
+    <div id="contas" data-troca>
+      {% if sub %}<p class="sub">{{ sub }}</p>{% endif %}
+      {% if n or pagas %}
+        {% if atrasadas %}
+        {% if mes == mes_atual %}<h3 class="grupo">Atrasadas de meses anteriores<span>{{ atrasadas|sum(attribute='falta')|dinheiro }}</span></h3>{% endif %}
+        <ul class="contas com-acao">{% for i in atrasadas %}{{ linha(i) }}{% endfor %}</ul>
+        {% endif %}
+        {% if abertas %}
+        {% if atrasadas %}<h3 class="grupo">De {{ mes|mes }}<span>{{ abertas|sum(attribute='falta')|dinheiro }}</span></h3>{% endif %}
+        <ul class="contas com-acao">{% for i in abertas %}{{ linha(i) }}{% endfor %}</ul>
+        {% elif not atrasadas and not filtrado %}<p class="tudo-pago">Tudo pago em {{ mes|mes }}.</p>{% endif %}
+        {% if pagas %}
+        <details class="dobra dobra-pagas"{% if not n %} open{% endif %}><summary>{{ 'Conta já paga' if pagas|length == 1 else pagas|length ~ ' contas já pagas' }}</summary>
+          <ul class="contas com-acao">{% for i in pagas %}{{ linha(i) }}{% endfor %}</ul></details>
+        {% endif %}
+      {% elif filtrado %}
+        {{ p.vazio('Nenhuma conta com esses filtros em ' ~ mes|mes ~ '.', '/apagar?mes=' ~ mes, 'Limpar filtros') }}
+      {% else %}
+        {{ p.vazio('Nenhuma conta em ' ~ mes|mes ~ '. Cadastre suas dívidas, as contas que chegam todo mês e os cartões para ver aqui o que falta pagar.') }}
+      {% endif %}
+    </div>
+  </section>
+
+  {% call p.bloco('Dívidas', 'Quanto falta em cada uma, na ordem em que terminam' if dividas else '', '', 'dividas') %}
+  <p class="bloco-acoes"><a class="botao secundario" href="/apagar/dividas/nova">Nova dívida</a><a class="botao secundario" href="/apagar/dividas/planilha">Trazer da planilha</a></p>
+  {% if dividas %}
+  <ul class="dividas">{% for d in dividas %}
+    <li>
+      <div class="divida-nome"><a href="/apagar/dividas/{{ d.id }}">{{ d.descricao }}</a></div>
+      <b class="divida-falta">{{ d.total_restante|dinheiro }}</b>
+      <p class="divida-detalhe">Termina em {{ d.mes_final|mes }}. São {{ d.valor_parcela|dinheiro }} por mês{% if d.conta %}, {{ d.conta }}{% endif %}.</p>
+      <div class="divida-andamento"><i class="medidor" aria-hidden="true"><i style="width:{{ '%.1f'|format(100 * d.pagas / d.qtd_parcelas) }}%"></i></i><span>{{ d.pagas }} de {{ d.qtd_parcelas }} pagas</span></div>
+    </li>{% endfor %}
+  </ul>
+  {% else %}{{ p.vazio('Nenhuma dívida parcelada em aberto.') }}{% endif %}
+  {% if quitadas %}<details class="dobra"><summary>{{ 'Uma dívida quitada' if quitadas|length == 1 else quitadas|length ~ ' dívidas quitadas' }}</summary>
+    <ul class="lista-simples">{% for d in quitadas %}<li><a href="/apagar/dividas/{{ d.id }}">{{ d.descricao }}</a><span>{{ d.qtd_parcelas }} parcelas</span></li>{% endfor %}</ul></details>{% endif %}
+  {% endcall %}
+  </div>
+
+  <div class="larga-5 coluna">
+  {% call p.bloco('Próximos meses', '', '', 'proximos') %}
+  {{ p.grafico('barras', '/dados/proximos', 'grafico-proximos', 'Quanto falta pagar em cada um dos próximos 12 meses', 396, deitado=true, clique='mes') }}
+  {% endcall %}
+
+  {% call p.bloco('Contas fixas', 'Chegam todo mês' if fixas else '', '', 'fixas') %}
+  <p class="bloco-acoes"><a class="botao secundario" href="/apagar/fixas/nova">Nova conta fixa</a></p>
+  {% if fixas %}
+  <ul class="lista-simples">{% for x in fixas %}<li><span class="lista-nome"><a href="/apagar/fixas/{{ x.id }}">{{ x.descricao }}</a><small>Todo dia {{ x.dia }}{% if x.conta %}, {{ x.conta }}{% endif %}{% if x.mes_inicio > mes_atual %}, a partir de {{ x.mes_inicio|mes }}{% endif %}{% if x.mes_fim %}, até {{ x.mes_fim|mes }}{% endif %}</small></span><b>{{ x.valor|dinheiro }}</b></li>{% endfor %}</ul>
+  {% else %}{{ p.vazio('Luz, internet, aluguel: cadastre uma vez e elas aparecem todo mês.') }}{% endif %}
+  {% if encerradas %}<details class="dobra"><summary>{{ 'Uma conta encerrada' if encerradas|length == 1 else encerradas|length ~ ' contas encerradas' }}</summary>
+    <ul class="lista-simples">{% for x in encerradas %}<li><a href="/apagar/fixas/{{ x.id }}">{{ x.descricao }}</a><span>até {{ x.mes_fim|mes }}</span></li>{% endfor %}</ul></details>{% endif %}
+  {% endcall %}
+  </div>
+</div>
+{% endblock %}
