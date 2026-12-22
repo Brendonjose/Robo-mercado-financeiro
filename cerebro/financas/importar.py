@@ -19,6 +19,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from cerebro.financas import banco
+from comum.dinheiro import limitar
 
 
 class ErroImportacao(ValueError):
@@ -42,9 +43,10 @@ def _valor(texto: str) -> int:
     if "," in t:
         t = t.replace(".", "").replace(",", ".")
     try:
-        return int((Decimal(t) * 100).quantize(Decimal("1")))
+        centavos = int((Decimal(t) * 100).quantize(Decimal("1")))
     except InvalidOperation:
         raise ErroImportacao(f"valor ilegível: {texto!r}") from None
+    return limitar(centavos)
 
 
 def _data(texto: str) -> str:

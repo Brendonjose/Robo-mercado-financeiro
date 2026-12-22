@@ -17,6 +17,7 @@ transação só, e cada lançamento criado fica anotado para o desfazer tirar s�
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 from cerebro.financas import banco, dividas, fixas
@@ -41,6 +42,7 @@ def vencimento(conta: dict, mes: str) -> str:
 
 def mes_da_fatura(conta: dict, data: str) -> str:
     """Mês de vencimento da fatura em que cai uma compra feita em `data`."""
+    data = banco.no_limite(data)
     mes = data[:7]
     while _fechamento(conta, mes) <= data:
         mes = banco.somar_meses(mes, 1)
@@ -216,6 +218,16 @@ def _carregar(con) -> dict:
         if p["origem"] == "fatura" and p["do_paguei"] and (p["ref_id"], p["mes"]) in faturas:
             faturas[p["ref_id"], p["mes"]]["pagamento_id"] = p["id"]
 
+    transferencia = {p["id"]: p["lancamento_id"] for p in pagamentos}
+    for (conta_id, mes), fat in faturas.items():
+        if "pagamento_id" in fat:
+            # o dinheiro paga da mais antiga para a mais nova: tirar este com outro depois dele reabriria a errada
+            meu = transferencia[fat["pagamento_id"]]
+            depois = [m for (c, m), f in faturas.items() if c == conta_id and m > mes
+                      and any(t["id"] != meu for t in f["pago_por"])]
+            if depois:
+                fat["desfazer_antes"] = f"Para desfazer, desfaça antes a fatura de {_mes_br(max(depois))} deste cartão."
+
     # o que tem de ser pago primeiro: parcela e fatura só se pagam em ordem
     primeira: dict[tuple[str, int], dict] = {}
     for p in soltas:
@@ -254,7 +266,8 @@ def _numero(parcela: dict) -> str:
 def _item(base: dict, hoje: str, origem: str, ref_id: int, mes: str, vence: str, descricao: str,
           detalhe: str, conta_id: int | None, valor: int, pago: int, pagamento_id: int | None, **extra) -> dict:
     """`pagamento_id`: último "Paguei" deste item, para o desfazer (None se não houve).
-    `pagar_antes`: o que precisa ser pago primeiro, em texto (None se este já pode ser pago)."""
+    `pagar_antes`: o que precisa ser pago primeiro, em texto (None se este já pode ser pago).
+    `desfazer_antes`: o que precisa ser desfeito primeiro (None se dá para desfazer); só existe em fatura."""
     falta = max(valor - pago, 0)
     situacao = "paga" if falta == 0 else "atrasada" if vence < hoje else "a pagar"
     conta = base["contas"].get(conta_id)
@@ -262,7 +275,7 @@ def _item(base: dict, hoje: str, origem: str, ref_id: int, mes: str, vence: str,
             "vencimento": vence, "descricao": descricao, "detalhe": detalhe, "conta_id": conta_id,
             "conta": conta["nome"] if conta else None, "valor": valor, "pago": pago, "falta": falta,
             "situacao": situacao, "pagamento_id": pagamento_id,
-            "pagar_antes": _pagar_antes(base, origem, ref_id, mes) if falta else None, **extra}
+            "pagar_antes": _pagar_antes(base, origem, ref_id, mes) if falta else None, "desfazer_antes": None, **extra}
 
 
 def _itens(base: dict, mes: str, hoje: str) -> list[dict]:
@@ -301,7 +314,8 @@ def _itens(base: dict, mes: str, hoje: str) -> list[dict]:
         itens.append(_item(base, hoje, "fatura", conta_id, mes, vencimento(fat["conta"], mes),
                            f"Fatura {fat['conta']['nome']}", detalhe, conta_id, fat["valor"], fat["pago"],
                            fat.get("pagamento_id"),
-                           partes=fat["partes"], pago_por=fat["pago_por"]))
+                           partes=fat["partes"], pago_por=fat["pago_por"],
+                           desfazer_antes=fat.get("desfazer_antes")))
     return sorted(itens, key=lambda i: (i["vencimento"], i["origem"], i["ref_id"]))
 
 
@@ -320,7 +334,7 @@ def _resumir(base: dict, mes: str, hoje: date, conta_id=None, origem=None, situa
     itens = [i for i in _itens(base, mes, dia) if passa(i)]
     atrasadas = []
     if mes == dia[:7]:
-        m = _primeiro_mes(base, mes)
+        m = banco.no_limite(_primeiro_mes(base, mes))
         while m < mes:
             atrasadas += [i for i in _itens(base, m, dia) if i["falta"] > 0 and passa(i)]
             m = banco.somar_meses(m, 1)
@@ -394,7 +408,7 @@ def _mes_br(mes: str) -> str:
 
 def _separar_id(item_id: str) -> tuple[str, int, str]:
     partes = str(item_id or "").split(":")
-    if len(partes) != 3 or partes[0] not in ("parcela", "fixa", "fatura") or not partes[1].isdigit():
+    if len(partes) != 3 or partes[0] not in ("parcela", "fixa", "fatura") or not re.fullmatch(r"[0-9]{1,18}", partes[1]):
         raise ValueError("Conta a pagar inválida.")
     return partes[0], int(partes[1]), banco.validar_mes(partes[2])
 
@@ -407,8 +421,8 @@ def _achar_item(base: dict, item_id: str) -> dict:
     if not item:
         for (_, m), fat in base["faturas"].items():
             if origem == "parcela" and m == mes and any(x["divida_id"] == ref_id for x in fat["partes"]):
-                raise ValueError(f"Essa parcela está na fatura do cartão {fat['conta']['nome']} de "
-                                 f"{_mes_br(mes)}. Pague a fatura.")
+                raise ValueError(f"Essa parcela está na fatura do {banco.cartao_por_extenso(fat['conta']['nome'])} "
+                                 f"de {_mes_br(mes)}. Pague a fatura.")
         if origem == "fixa" and any(f["id"] == ref_id and f["lancs"].get(mes) for f in base["fixas"]):
             raise ValueError("Essa conta já foi lançada no cartão e está na fatura dele.")
         raise ValueError("Conta a pagar não encontrada.")
@@ -520,6 +534,8 @@ def desfazer_item(con, item_id: str) -> dict:
         item = next((i for i in _itens(_carregar(con), mes, banco.hoje().isoformat()) if i["id"] == chave), None)
         if not item or not item["pago"]:
             raise ValueError("Esta conta não está paga. Atualize a página para ver como ela está agora.")
+        if item["desfazer_antes"]:
+            raise ValueError(item["desfazer_antes"])
         if item["pagamento_id"]:
             remover(con, item["pagamento_id"])
         elif item.get("lancamento_id"):

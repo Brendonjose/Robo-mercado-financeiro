@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
+from datetime import timedelta
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -17,7 +19,7 @@ from cerebro.financas import apagar, banco, conciliar, gastos, importar, resumo
 from cerebro.web import envios, filtros, formularios as form
 from cerebro.web.base import templates
 from cerebro.web.formularios import Campos, recusar, voltar
-from comum.dinheiro import brl
+from comum.dinheiro import ValorAlto, brl
 
 router = APIRouter()
 
@@ -36,6 +38,13 @@ def _por_mes(lancamentos: list[dict]) -> list[tuple[str, list[dict]]]:
     return list(meses.items())
 
 
+def _futuro_do_mes(con) -> dict:
+    """Receitas e despesas deste mês com data depois de hoje, que os números do alto já somam."""
+    amanha, mes = banco.hoje() + timedelta(days=1), banco.mes_atual()
+    r = gastos.resumo(con, amanha.isoformat(), banco.dia_no_mes(mes, 31))
+    return {"receitas": r["receitas"], "despesas": r["despesas"]}
+
+
 def _contas(con) -> dict:
     """Contas com o saldo; cartões com o que falta pagar neles (a soma é a parte "cartões" da dívida total)."""
     todas, devido = banco.contas(con), apagar.divida_dos_cartoes(con)
@@ -48,22 +57,29 @@ def _contas(con) -> dict:
 def pagina(request: Request, p: str = "", de: str = "", ate: str = "", categoria: str = "", conta: str = "", q: str = "",
            n: str = ""):
     p = filtros.escolha(p, dict(filtros.PERIODOS), PERIODO_PADRAO)
-    inicio, fim = filtros.periodo(p, de, ate)
+    inicio, fim, ate_hoje = filtros.periodo_gastos(p, de, ate)
     conta_id, limite = filtros.inteiro(conta), filtros.inteiro(n, 1, 100_000) or POR_VEZ
     with banco.sessao() as con:
-        lista = gastos.lancamentos(con, inicio, fim, categoria.strip() or None, conta_id, q, limite)
+        filtro = (categoria.strip() or None, conta_id, q, limite)
+        lista = gastos.lancamentos(con, inicio, fim, *filtro)
+        amanha = (banco.hoje() + timedelta(days=1)).isoformat()
+        futuros = gastos.lancamentos(con, amanha, "9999-12-31", *filtro, mais_novos=False)
         ctx = {
-            **_contas(con), "totais": banco.totais_mes(con, banco.mes_atual()),
+            **_contas(con), "totais": banco.totais_mes(con, banco.mes_atual()), "futuro_do_mes": _futuro_do_mes(con),
+            "futuros": futuros["lancamentos"] if ate_hoje else [], "total_futuros": futuros["total"],
+            "total_futuro_geral": gastos.lancamentos(con, amanha, "9999-12-31", limite=0)["total"], "ate_hoje": ate_hoje,
             "meses": _por_mes(lista["lancamentos"]), "total": lista["total"], "a_vista": len(lista["lancamentos"]),
             "tem_lancamento": bool(con.execute("SELECT 1 FROM fin_lancamentos LIMIT 1").fetchone()),
-            "opcoes_conta": [("", "Todas as contas")] + [(c["id"], c["nome"]) for c in banco.contas(con, so_ativas=False)],
-            "opcoes_categoria": [("", "Todas as categorias")] + [(r[0], r[0]) for r in con.execute(
+            "opcoes_conta": [("", "Conta")] + [(c["id"], c["nome"]) for c in banco.contas(con, so_ativas=False)],
+            "opcoes_categoria": [("", "Categoria")] + [(r[0], r[0]) for r in con.execute(
                 "SELECT nome FROM fin_categorias UNION SELECT DISTINCT categoria FROM fin_lancamentos ORDER BY 1")],
         }
     return templates.TemplateResponse(request, "gastos/index.html", {
         **ctx, **form.aviso(request), "mes_atual": banco.mes_atual(), "periodos": filtros.PERIODOS, "p_atual": p,
         "periodo_padrao": PERIODO_PADRAO, "de": de, "ate": ate, "categoria": categoria.strip(), "conta": conta_id or "",
-        "q": q, "limite": limite, "mais": limite + POR_VEZ})
+        "q": q, "limite": limite, "ver_mais": "/gastos?" + urlencode({k: v for k, v in {
+            "p": p, "de": de, "ate": ate, "categoria": categoria.strip(), "conta": conta_id or "", "q": q,
+            "n": limite + POR_VEZ}.items() if v})})
 
 
 # ---------------------------------------------------------------- lançamentos
@@ -113,7 +129,7 @@ def criar_lancamento(campos: Campos):
     return voltar("/gastos", f"{nome} de {brl(d['valor'])} {'gravado' if d['tipo'] == 'despesa' else 'gravada'}.")
 
 
-@router.get("/gastos/lancamentos/{lid}")
+@router.get("/gastos/lancamentos/{lid:numero}")
 def ver_lancamento(request: Request, lid: int):
     with banco.sessao() as con:
         lanc = banco.lancamento(con, lid)
@@ -131,7 +147,7 @@ def _editavel(con, lid: int) -> dict:
     return lanc
 
 
-@router.post("/gastos/lancamentos/{lid}")
+@router.post("/gastos/lancamentos/{lid:numero}")
 def editar_lancamento(lid: int, campos: Campos):
     try:
         with banco.sessao() as con:
@@ -142,7 +158,7 @@ def editar_lancamento(lid: int, campos: Campos):
     return voltar("/gastos", "Lançamento salvo.")
 
 
-@router.post("/gastos/lancamentos/{lid}/excluir")
+@router.post("/gastos/lancamentos/{lid:numero}/excluir")
 def excluir_lancamento(lid: int):
     try:
         with banco.sessao() as con:
@@ -168,7 +184,7 @@ def _dados_conta(campos: dict, atual: dict | None) -> dict:
         if form.texto(campos, "saldo_hoje"):
             dados["saldo_inicial"] += form.valor_ou_zero(campos, "saldo_hoje") - (atual["saldo"] if atual else 0)
         return dados
-    if form.texto(campos, "devia"):
+    if "devia" in campos:                    # o campo mostra o que está gravado: vazio quer dizer zero
         dados["saldo_inicial"] = -form.valor_ou_zero(campos, "devia")
     preenchidos = [c for c in ("dia_fechamento", "dia_vencimento", "fatura_desde") if form.texto(campos, c)]
     if form.texto(campos, "limpar") == "sim" or not preenchidos:
@@ -234,14 +250,14 @@ def criar_conta(campos: Campos):
     return voltar("/gastos/contas", f"Conta {nome} criada.")
 
 
-@router.get("/gastos/contas/{conta_id}")
+@router.get("/gastos/contas/{conta_id:numero}")
 def ver_conta(request: Request, conta_id: int):
     with banco.sessao() as con:
         c = _conta(con, conta_id)
     return _pagina_conta(request, c) if c else voltar("/gastos/contas", "Essa conta não existe mais.", erro=True)
 
 
-@router.post("/gastos/contas/{conta_id}")
+@router.post("/gastos/contas/{conta_id:numero}")
 def editar_conta(conta_id: int, campos: Campos):
     try:
         nome = _salvar_conta(campos, conta_id)
@@ -260,6 +276,13 @@ def _vistos(pares: list[dict]) -> str:
     return hashlib.sha256(json.dumps([[p["i"], _codigo(p), p["incerto"]] for p in pares]).encode()).hexdigest()[:20]
 
 
+def _certos(pares: list[dict]) -> dict:
+    """Os que já vêm marcados: o que já está lançado e o que salvar vai marcar como pago."""
+    certos = [x for x in pares if not x["incerto"]]
+    paga = [x for x in certos if x["acao"] != "lancamento" or x.get("vira_pagamento")]
+    return {"ja_estao": [x for x in certos if x not in paga], "vao_pagar": paga}
+
+
 @router.get("/gastos/importar")
 def pagina_importar(request: Request):
     with banco.sessao() as con:
@@ -273,11 +296,13 @@ def enviar_extrato(campos: Campos):
     try:
         with banco.sessao() as con:
             conta_id = form.conta(con, campos)
-        nome, conteudo = envios.receber(campos.get("arquivo"))
+        nome, conteudo = envios.receber(campos.get("arquivo"), "Baixe do banco um período menor.")
         try:
             transacoes = importar.ler_arquivo(nome, conteudo)
         except importar.ErroImportacao as e:
             raise ValueError(f"Não consegui ler o arquivo: {e}") from None
+        except (banco.ForaDoLimite, ValorAlto) as e:
+            raise ValueError(f"Há uma linha estranha no arquivo. {e}") from None
         except (ValueError, KeyError, TypeError):
             raise ValueError("Não consegui ler o arquivo: há uma data ou um valor que não reconheço. Baixe o extrato de "
                              "novo no banco, em OFX se houver.") from None
@@ -303,11 +328,12 @@ def conferir_extrato(request: Request, envio: str = ""):
         # só vale a resposta dada a este mesmo par: se a sugestão mudou, começa do zero
         codigo, antes = _codigo(par), respostas.get(str(par["i"]))
         resposta = antes["resposta"] if antes and antes["par"] == codigo else None if par["incerto"] else codigo
-        par.update(codigo=codigo, resposta=resposta)
+        # pagamento no extrato do cartão: recusar não cria lançamento nenhum
+        par.update(codigo=codigo, resposta=resposta, credito=conciliar.credito_de_pagamento(conta, par["transacao"]))
     contagem = {s: sum(1 for x in linhas if x["situacao"] == s) for s in ("repetida", "zero", "pagamento")}
     return templates.TemplateResponse(request, "gastos/conferir.html", {
         **form.aviso(request), "envio": envio, "arquivo": guardado["arquivo"], "conta": conta, "vistos": _vistos(pares),
-        "incertos": [x for x in pares if x["incerto"]], "certos": [x for x in pares if not x["incerto"]],
+        "incertos": [x for x in pares if x["incerto"]], **_certos(pares),
         "novas": [x for x in linhas if x["situacao"] == "nova"], "contagem": contagem})
 
 
@@ -330,15 +356,19 @@ def gravar_extrato(campos: Campos):
                                  f"Falta responder {sem_resposta} lançamentos.")
             confirmados = {p["i"]: (p["acao"], p["alvo"]) for p in pares if form.texto(campos, f"par_{p['i']}") == _codigo(p)}
             r = importar.importar(con, conta_id, transacoes, confirmados)
+            conta = banco.conta(con, conta_id)
     except ValueError as e:
         respostas = {k.removeprefix("mostrado_"): {"par": v, "resposta": form.texto(campos, k.replace("mostrado_", "par_"))}
                      for k, v in campos.items() if k.startswith("mostrado_") and isinstance(v, str)}
         envios.guardar({**guardado, "respostas": respostas}, envio)
         return voltar("/gastos/importar/conferir", f"Nada foi gravado. {e}", erro=True, envio=envio)
     envios.apagar(envio)
+    recusados = [p for p in pares if p["i"] not in confirmados]
+    creditos = [p for p in recusados if conciliar.credito_de_pagamento(conta, p["transacao"])]
     datas = [t["data"] for t in transacoes]
     return voltar("/gastos/importar/resultado", novos=r["novos"], ligados=r["ligados"], repetidos=r["duplicados"],
-                  pagamentos=r["pagamentos_ignorados"], recusados=len(pares) - len(confirmados), de=min(datas), ate=max(datas),
+                  pagamentos=r["pagamentos_ignorados"], recusados=len(recusados) - len(creditos),
+                  gastos=",".join(p["alvo"] for p in creditos if p.get("vira_pagamento")), de=min(datas), ate=max(datas),
                   conta=conta_id)
 
 
@@ -346,8 +376,11 @@ def gravar_extrato(campos: Campos):
 def resultado(request: Request, de: str = "", ate: str = "", conta: str = ""):
     q = request.query_params
     n = {k: filtros.inteiro(q.get(k), 0) or 0 for k in ("novos", "ligados", "repetidos", "pagamentos", "recusados")}
+    with banco.sessao() as con:
+        achados = [banco.lancamento(con, int(x)) for x in re.findall(r"\b[0-9]{1,18}\b", q.get("gastos", ""))[:50]]
+        conta_ = banco.conta(con, filtros.inteiro(conta) or 0)
     return templates.TemplateResponse(request, "gastos/resultado.html", {
-        "n": n, "lista": "/gastos?" + urlencode({"p": "datas", "de": de, "ate": ate, "conta": filtros.inteiro(conta) or ""})})
+        "n": n, "conta": conta_, "gastos": [x for x in achados if x and x["tipo"] == "despesa"], "lista": "/gastos?" + urlencode({"p": "datas", "de": de, "ate": ate, "conta": filtros.inteiro(conta) or ""})})
 
 
 @router.post("/gastos/importar/cancelar")
@@ -380,7 +413,7 @@ def criar_regra(campos: Campos):
     return voltar("/gastos/regras", f'Regra salva: "{banco.normalizar(palavra)}" vai para {categoria}.')
 
 
-@router.post("/gastos/regras/{regra_id}/excluir")
+@router.post("/gastos/regras/{regra_id:numero}/excluir")
 def excluir_regra(regra_id: int):
     with banco.sessao() as con:
         banco.excluir_regra(con, regra_id)
@@ -402,7 +435,7 @@ def financas_dentro(resto: str):
     partes = resto.strip("/").split("/")
     if partes[0] in ("contas", "importar"):
         destino = f"/gastos/{partes[0]}"
-    elif len(partes) == 2 and partes[0] in ("lancamentos", "dividas") and partes[1].isdecimal():
+    elif len(partes) == 2 and partes[0] in ("lancamentos", "dividas") and re.fullmatch(r"[0-9]{1,18}", partes[1]):
         destino = f"/{'gastos' if partes[0] == 'lancamentos' else 'apagar'}/{partes[0]}/{int(partes[1])}"
     else:
         destino = "/gastos"

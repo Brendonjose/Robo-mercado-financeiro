@@ -72,6 +72,35 @@ const { chromium } = require('playwright');
       && (await texto('#resumo [data-valor=despesas]')).includes('45,90'), await texto('#resumo'));
   });
 
+  await etapa('ver mais guarda o filtro', async () => {
+    await p.fill('input[name=q]', 'café');
+    await p.press('input[name=q]', 'Enter');
+    await parado();
+    await p.evaluate(() => { window.mesmaPagina = true; });
+    confere('30 à vista', await p.locator('#lancamentos li.lancamento').count() === 30, await p.locator('#lancamentos li.lancamento').count());
+    await p.getByRole('link', { name: 'Ver mais lançamentos' }).click();
+    await parado();
+    confere('os 40, com a busca', await p.locator('#lancamentos li.lancamento').count() === 40 && p.url().includes('n=60')
+      && new URL(p.url()).searchParams.get('q') === 'café' && await p.evaluate(() => window.mesmaPagina === true), p.url());
+  });
+
+  await etapa('olho', async () => {
+    const cor = (c) => c.evaluate((x) => getComputedStyle(x).webkitTextFillColor);
+    await abre('/gastos/lancamentos/novo');
+    await p.fill('input[name=valor]', '12,34');
+    await p.fill('input[name=descricao]', 'Lanche');
+    await p.evaluate(() => document.documentElement.classList.add('esconder'));
+    const valor = p.locator('input[name=valor]'), escondido = 'rgba(0, 0, 0, 0)';
+    confere('campo coberto', await cor(valor) === escondido, await cor(valor));
+    await valor.focus();
+    confere('campo à vista ao digitar', await cor(valor) !== escondido, await cor(valor));
+    await p.locator('[data-esconder]').first().evaluate((b) => { document.documentElement.classList.remove('esconder'); b.click(); });
+    await p.getByRole('button', { name: 'Salvar lançamento' }).click();
+    await parado();
+    confere('aviso sem o valor', (await texto('.aviso')).includes('Gasto de') && !(await texto('.aviso')).includes('12'), await texto('.aviso'));
+    await p.evaluate(() => { localStorage.clear(); });
+  });
+
   await etapa('importar extrato', async () => {
     await abre('/gastos/importar');
     await p.selectOption('select[name=conta_id]', { index: 1 });
@@ -85,6 +114,16 @@ const { chromium } = require('playwright');
   });
 
   await etapa('cabe no celular', async () => {
+    await p.setViewportSize({ width: 360, height: 780 });
+    for (const c of ['/apagar', '/gastos']) {
+      await abre(c);
+      const cortados = await p.evaluate(() => [...document.querySelectorAll('.filtro-lista select')].filter((s) => {
+        const e = getComputedStyle(s), tela = document.createElement('canvas').getContext('2d');
+        tela.font = e.fontWeight + ' ' + e.fontSize + ' ' + e.fontFamily;
+        return tela.measureText(s.selectedOptions[0].text).width > s.clientWidth - parseFloat(e.paddingLeft) - parseFloat(e.paddingRight);
+      }).map((s) => s.selectedOptions[0].text));
+      confere('filtro cortado em ' + c, cortados.length === 0, cortados);
+    }
     await p.setViewportSize({ width: 390, height: 844 });
     for (const c of ['/apagar', '/gastos', '/gastos/contas', '/gastos/lancamentos/novo', '/apagar/dividas/nova', '/apagar/fixas/nova', '/gastos/importar', '/gastos/regras']) {
       await abre(c);

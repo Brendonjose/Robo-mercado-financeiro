@@ -53,7 +53,7 @@ def pagina(request: Request, mes: str = "", conta: str = "", origem: str = "", s
             "divida": apagar.divida_total(con), "proximos_total": sum(p["falta"] for p in proximos),
             "atraso": apagar.do_mes(con, atual, situacao="atrasada") if m == atual else None,
             "contas": ativas, "conta_padrao": banco.conta_padrao(con)["id"] if ativas else None,
-            "opcoes_conta": [("", "Todas as contas")] + [(c["id"], c["nome"]) for c in contas],
+            "opcoes_conta": [("", "Conta")] + [(c["id"], c["nome"]) for c in contas],
             "cartoes_sem_dias": [c for c in ativas if c["tipo"] == "cartao" and not c["fatura_desde"]],
         }
     return templates.TemplateResponse(request, "apagar/index.html", {
@@ -63,8 +63,8 @@ def pagina(request: Request, mes: str = "", conta: str = "", origem: str = "", s
         "filtro": {"mes": m, "conta": escolhidos["conta_id"] or "", "origem": escolhidos["origem"] or "",
                    "situacao": escolhidos["situacao"] or ""},
         "filtrado": any(escolhidos.values()),
-        "opcoes_origem": [("", "Todos os tipos"), *ORIGENS.items()],
-        "opcoes_situacao": [("", "Qualquer situação"), *SITUACOES.items()]})
+        "opcoes_origem": [("", "Tipo"), *ORIGENS.items()],
+        "opcoes_situacao": [("", "Situação"), *SITUACOES.items()]})
 
 
 # ---------------------------------------------------------------- pagar e desfazer
@@ -145,7 +145,7 @@ def criar_fixa(campos: Campos):
     return voltar("/apagar#fixas", f"Conta fixa {form.texto(campos, 'descricao')} criada.")
 
 
-@router.get("/fixas/{fixa_id}")
+@router.get("/fixas/{fixa_id:numero}")
 def ver_fixa(request: Request, fixa_id: int):
     with banco.sessao() as con:
         fixa = _fixa(con, fixa_id)
@@ -154,7 +154,7 @@ def ver_fixa(request: Request, fixa_id: int):
         return _pagina_fixa(request, con, fixa)
 
 
-@router.post("/fixas/{fixa_id}")
+@router.post("/fixas/{fixa_id:numero}")
 def editar_fixa(fixa_id: int, campos: Campos):
     try:
         with banco.sessao() as con:
@@ -164,7 +164,7 @@ def editar_fixa(fixa_id: int, campos: Campos):
     return voltar("/apagar#fixas", f"Conta fixa {form.texto(campos, 'descricao')} salva.")
 
 
-@router.post("/fixas/{fixa_id}/valor")
+@router.post("/fixas/{fixa_id:numero}/valor")
 def valor_do_mes(fixa_id: int, campos: Campos):
     try:
         mes, valor = form.mes(campos, "mes", "o mês"), form.valor(campos)
@@ -176,7 +176,7 @@ def valor_do_mes(fixa_id: int, campos: Campos):
     return voltar("/apagar", f"{nome} em {mes_por_extenso(mes)}: {brl(valor)}. Nos outros meses não muda.", mes=mes)
 
 
-@router.post("/fixas/{fixa_id}/encerrar")
+@router.post("/fixas/{fixa_id:numero}/encerrar")
 def encerrar_fixa(fixa_id: int, campos: Campos):
     try:
         mes = form.mes(campos, "mes_fim", "o último mês cobrado")
@@ -245,7 +245,7 @@ def planilha(request: Request):
 @router.post("/dividas/planilha")
 def enviar_planilha(campos: Campos):
     try:
-        nome, conteudo = envios.receber(campos.get("arquivo"))
+        nome, conteudo = envios.receber(campos.get("arquivo"), "Envie uma cópia só com a aba das dívidas.")
         linhas = dividas_planilha.ler(io.BytesIO(conteudo))
         if not linhas:
             raise ValueError(f'A aba "{dividas_planilha.ABA}" não tem nenhuma dívida.')
@@ -326,7 +326,7 @@ def cancelar_planilha(campos: Campos):
     return voltar("/apagar", "Conferência cancelada. Nenhuma dívida foi gravada.")
 
 
-@router.get("/dividas/{divida_id}")
+@router.get("/dividas/{divida_id:numero}")
 def ver_divida(request: Request, divida_id: int):
     with banco.sessao() as con:
         d = dividas.obter(con, divida_id)
@@ -335,7 +335,7 @@ def ver_divida(request: Request, divida_id: int):
         return _pagina_divida(request, con, d)
 
 
-@router.post("/dividas/{divida_id}")
+@router.post("/dividas/{divida_id:numero}")
 def editar_divida(divida_id: int, campos: Campos):
     try:
         with banco.sessao() as con:
@@ -347,7 +347,7 @@ def editar_divida(divida_id: int, campos: Campos):
     return voltar("/apagar#dividas", f"Dívida {form.texto(campos, 'descricao')} salva.")
 
 
-@router.post("/dividas/{divida_id}/excluir")
+@router.post("/dividas/{divida_id:numero}/excluir")
 def excluir_divida(divida_id: int, campos: Campos):
     if form.texto(campos, "confirmo") != "sim":
         return voltar(f"/apagar/dividas/{divida_id}", "Marque a caixa de confirmação para apagar a dívida.",

@@ -435,6 +435,10 @@ select {
 .com-prefixo { display: block; position: relative; }
 .com-prefixo i { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--apoio); }
 .campo .com-prefixo input { padding-left: 44px; font-weight: 600; }
+/* olho fechado: o campo só mostra o valor enquanto a pessoa digita nele */
+.esconder .com-prefixo input:not(:focus):not(:placeholder-shown) { color: transparent; -webkit-text-fill-color: transparent; }
+.esconder .com-prefixo:not(:focus-within):has(input:not(:placeholder-shown))::after { content: "••••"; position: absolute; left: 44px; top: 50%; transform: translateY(-50%); color: var(--apoio); letter-spacing: .04em; pointer-events: none; }
+.esconder .campo-valor .com-prefixo:not(:focus-within)::after { left: 54px; font-size: 26px; }
 .campo-valor .com-prefixo i { font-size: 20px; }
 .campo-valor .com-prefixo input { min-height: 68px; font-size: 34px; font-weight: 700; letter-spacing: -.025em; padding-left: 54px; border-radius: 16px; }
 .campo input[type="file"] { padding: 10px; }

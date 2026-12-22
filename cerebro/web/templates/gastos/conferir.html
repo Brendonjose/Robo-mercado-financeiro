@@ -12,11 +12,16 @@
 <ul class="partes">{% for x in itens %}<li><span>{{ x.transacao.data[8:10] }}/{{ x.transacao.data[5:7] }}</span><span>{{ x.transacao.descricao or 'Sem descrição' }}<small>{{ x.categoria }}</small></span><b>{{ x.transacao.valor|dinheiro(x.transacao.valor > 0) }}</b></li>{% endfor %}</ul>
 {% endmacro %}
 
+{% macro marcado(x) %}
+  <label class="par marcar"><input type="checkbox" name="par_{{ x.i }}" value="{{ x.codigo }}"{% if x.resposta == x.codigo %} checked{% endif %}>
+    <span class="par-corpo"><span class="par-linha">{{ linha(x.transacao) }}</span><span class="par-sistema">{{ x.texto|com_valores }}</span></span></label>
+{% endmacro %}
+
 {% block conteudo %}
 {{ f.titulo('Confira o extrato', '/gastos/importar', 'Enviar outro arquivo', arquivo ~ ', conta ' ~ conta.nome ~ '. Nada foi gravado ainda.') }}
 <form method="post" action="/gastos/importar/gravar" class="conferencia">
   <input type="hidden" name="envio" value="{{ envio }}"><input type="hidden" name="vistos" value="{{ vistos }}">
-  {% for x in incertos + certos %}<input type="hidden" name="mostrado_{{ x.i }}" value="{{ x.codigo }}">{% endfor %}
+  {% for x in incertos + ja_estao + vao_pagar %}<input type="hidden" name="mostrado_{{ x.i }}" value="{{ x.codigo }}">{% endfor %}
 
   {% if incertos %}
   {% call p.bloco('Responda ' ~ ('este' if incertos|length == 1 else 'estes ' ~ incertos|length), 'O valor bate com algo que já está no site, mas não dá para ter certeza. Só você sabe.', 'bloco-pergunta') %}
@@ -24,22 +29,25 @@
   <fieldset class="par">
     <legend class="so-leitor">{{ x.transacao.descricao }}</legend>
     <p class="par-linha">{{ linha(x.transacao) }}</p>
-    <p class="par-sistema">{{ x.texto }}</p>
+    <p class="par-sistema">{{ x.texto|com_valores }}</p>
     <div class="respostas">
-      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="{{ x.codigo }}" required{% if x.resposta == x.codigo %} checked{% endif %}><span>É o mesmo pagamento<small>Não conta de novo</small></span></label>
-      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="outro" required{% if x.resposta == 'outro' %} checked{% endif %}><span>É outro gasto<small>Entra separado</small></span></label>
+      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="{{ x.codigo }}" required{% if x.resposta == x.codigo %} checked{% endif %}><span>É o mesmo pagamento<small>{{ 'O gasto vira pagamento do cartão' if x.vira_pagamento else 'Não conta de novo' }}</small></span></label>
+      <label class="marcar"><input type="radio" name="par_{{ x.i }}" value="outro" required{% if x.resposta == 'outro' %} checked{% endif %}><span>{% if x.credito %}Não é este pagamento<small>Nada muda no que já está lançado</small>{% else %}{{ 'É outro gasto' if x.transacao.valor < 0 else 'É outra entrada' }}<small>Entra separado</small>{% endif %}</span></label>
     </div>
   </fieldset>
   {% endfor %}
   {% endcall %}
   {% endif %}
 
-  {% if certos %}
-  {% call p.bloco('Já ' ~ ('está' if certos|length == 1 else 'estão') ~ ' no site', 'Deixe marcado para não contar duas vezes. Se for outro gasto, desmarque e ele entra separado.') %}
-  {% for x in certos %}
-  <label class="par marcar"><input type="checkbox" name="par_{{ x.i }}" value="{{ x.codigo }}"{% if x.resposta == x.codigo %} checked{% endif %}>
-    <span class="par-corpo"><span class="par-linha">{{ linha(x.transacao) }}</span><span class="par-sistema">{{ x.texto }}</span></span></label>
-  {% endfor %}
+  {% if ja_estao %}
+  {% call p.bloco('Já ' ~ ('está' if ja_estao|length == 1 else 'estão') ~ ' no site', 'Deixe marcado para não contar duas vezes. Se for outro lançamento, desmarque e ele entra separado.') %}
+  {% for x in ja_estao %}{{ marcado(x) }}{% endfor %}
+  {% endcall %}
+  {% endif %}
+
+  {% if vao_pagar %}
+  {% call p.bloco('Paga uma conta em aberto' if vao_pagar|length == 1 else 'Pagam contas em aberto', 'Ao salvar, o site marca como pago. Se não for isso, desmarque.') %}
+  {% for x in vao_pagar %}{{ marcado(x) }}{% endfor %}
   {% endcall %}
   {% endif %}
 

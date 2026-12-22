@@ -8,6 +8,21 @@ from __future__ import annotations
 import re
 
 
+MAXIMO = 10_000_000_000             # R$ 100 milhões: bem acima de qualquer conta de uma pessoa
+
+
+class ValorAlto(ValueError):
+    def __init__(self):
+        super().__init__(f"O valor é alto demais: o máximo é {brl(MAXIMO)}. Confira se não colou o código do boleto.")
+
+
+def limitar(valor: int) -> int:
+    """O próprio valor (centavos); ValorAlto se passa do máximo, para mais ou para menos."""
+    if abs(valor) > MAXIMO:
+        raise ValorAlto()
+    return valor
+
+
 def brl(centavos: int | None, sinal: bool = False) -> str:
     """123456 -> 'R$ 1.234,56'. Com sinal=True: '+R$ 1.234,56' / '−R$ 1.234,56'."""
     if centavos is None:
@@ -35,4 +50,7 @@ def centavos(valor: str | float | int) -> int:
         t = t.replace(".", "")
     elif re.fullmatch(r"-?\d{1,3}\.\d{3}", t):   # 1.234 = mil duzentos e trinta e quatro
         t = t.replace(".", "")
-    return round(float(t) * 100)
+    numero = float(t)
+    if numero in (float("inf"), float("-inf")):   # centenas de algarismos
+        raise ValorAlto()
+    return round(numero * 100)

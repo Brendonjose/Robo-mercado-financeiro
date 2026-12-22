@@ -193,7 +193,7 @@ def _itens_do_mes(con, mes: str, hoje: date, filtro: dict) -> list[dict]:
 # ---------------------------------------------------------------- gastos
 @router.get("/gastos")
 def gastos(p: str = "", de: str = "", ate: str = "", categoria: str = "", conta: str = "", q: str = ""):
-    inicio, fim = filtros.periodo(p, de, ate)
+    inicio, fim, _ = filtros.periodo_gastos(p, de, ate)
     with abrir() as con:
         r = consulta.resumo(con, inicio, fim, categoria.strip() or None, filtros.inteiro(conta), q)
     return _resposta({k: r[k] for k in ("receitas", "despesas", "sobra")},
