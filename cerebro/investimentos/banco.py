@@ -10,6 +10,10 @@ Regras de guarda:
 
 Desdobramento/grupamento ainda NÃO é tratado: se uma ação desdobrar, lance uma operação de
 ajuste (ou corrija a quantidade) até esse recurso existir.
+
+Saldo da corretora: operação ou provento gravado com `conta_id` também cria um lançamento nessa
+conta (origem 'investimento', que não conta como receita nem despesa). Apagar a operação apaga o
+lançamento junto, e o dinheiro volta. Importação nunca informa a conta.
 """
 
 from __future__ import annotations
@@ -100,7 +104,7 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         contas    INTEGER NOT NULL,
         parcelas  INTEGER NOT NULL,
         cartoes   INTEGER NOT NULL,
-        investido INTEGER NOT NULL,
+        investido INTEGER NOT NULL,   -- valor de MERCADO (em carteira.totais, 'investido' é o custo)
         criado_em TEXT NOT NULL
     );
     """)
@@ -160,11 +164,65 @@ def garantir_ativo(con, ticker: str, nome: str = "", tipo: str = "") -> None:
                 (ticker, nome or None, tipo))
 
 
+# ---------------------------------------------------------------- saldo da corretora
+# O vínculo fica no lançamento porque os números de operação e provento nunca se repetem
+# (AUTOINCREMENT), e os de lançamento podem ser reaproveitados depois de apagados.
+COLUNAS_VINCULO = ("inv_operacao_id", "inv_provento_id")
+
+
+def _colunas_lancamentos(con) -> set[str]:
+    return {r[1] for r in con.execute("PRAGMA table_info(fin_lancamentos)")}
+
+
+def _preparar_conta(con, conta_id: int) -> None:
+    """Garante as tabelas e colunas do vínculo e confere a conta (antes de gravar qualquer coisa)."""
+    from cerebro.financas import banco as fin
+    fin.criar_tabelas(con)
+    for coluna in COLUNAS_VINCULO:
+        if coluna in _colunas_lancamentos(con):
+            continue
+        try:
+            con.execute(f"ALTER TABLE fin_lancamentos ADD COLUMN {coluna} INTEGER")
+        except sqlite3.OperationalError as e:
+            # o site e o Telegram podem abrir o banco juntos: o outro criou primeiro
+            if "duplicate column" not in str(e):
+                raise
+    con.commit()
+    conta = fin.conta(con, conta_id)
+    if conta is None:
+        raise ValueError("conta não encontrada")
+    if conta["tipo"] == "cartao":
+        raise ValueError("escolha uma conta corrente ou corretora, não um cartão")
+
+
+def _movimentar_conta(con, conta_id: int, data: str, descricao: str, valor: int, coluna: str,
+                      id_: int) -> None:
+    """Põe (valor positivo) ou tira (negativo) dinheiro da conta, sem commit."""
+    from cerebro.financas import banco as fin
+    if valor == 0:          # bonificação: não há dinheiro envolvido
+        return
+    lid = fin.lancar(con, data, descricao, abs(valor), "receita" if valor > 0 else "despesa", conta_id,
+                     categoria="Investimentos", origem="investimento", commit=False)
+    con.execute(f"UPDATE fin_lancamentos SET {coluna} = ? WHERE id = ?", (id_, lid))
+
+
+def _apagar(con, tabela: str, coluna: str, id_: int) -> bool:
+    criar_tabelas(con)
+    with con:
+        if coluna in _colunas_lancamentos(con):
+            con.execute(f"DELETE FROM fin_lancamentos WHERE {coluna} = ?", (id_,))
+        cur = con.execute(f"DELETE FROM {tabela} WHERE id = ?", (id_,))
+    return cur.rowcount > 0
+
+
 # ---------------------------------------------------------------- gravação
 def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: float, preco: int,
                        taxas: int = 0, corretora: str | None = None, tipo: str = "", nome: str = "",
-                       origem: str = "manual", chave: str | None = None, valor: int | None = None) -> int | None:
-    """Grava compra/venda. Devolve o id, ou None se a chave já existia (importação repetida)."""
+                       origem: str = "manual", chave: str | None = None, valor: int | None = None,
+                       conta_id: int | None = None) -> int | None:
+    """Grava compra/venda. Devolve o id, ou None se a chave já existia (importação repetida).
+
+    Com `conta_id`, a compra tira valor + taxas da conta e a venda põe valor - taxas."""
     criar_tabelas(con)
     ticker = limpar_codigo(ticker, tipo)
     operacao = operacao.lower()
@@ -177,31 +235,47 @@ def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: f
     # compra com preço 0 = bonificação/desdobramento: aumenta as cotas sem mudar o custo
     if valor is None:
         valor = round(quantidade * preco)
-    garantir_ativo(con, ticker, nome, tipo)
-    cur = con.execute(
-        "INSERT OR IGNORE INTO inv_operacoes (data, ticker, operacao, quantidade, preco, valor, taxas,"
-        " corretora, origem, chave, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (data, ticker, operacao, quantidade, preco, valor, taxas, corretora or None, origem, chave, agora()))
-    con.commit()
-    return cur.lastrowid if cur.rowcount else None
+    if conta_id is not None:
+        _preparar_conta(con, conta_id)
+    with con:       # operação e saldo da conta: grava os dois ou nenhum
+        garantir_ativo(con, ticker, nome, tipo)
+        cur = con.execute(
+            "INSERT OR IGNORE INTO inv_operacoes (data, ticker, operacao, quantidade, preco, valor, taxas,"
+            " corretora, origem, chave, criado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (data, ticker, operacao, quantidade, preco, valor, taxas, corretora or None, origem, chave,
+             agora()))
+        id_ = cur.lastrowid if cur.rowcount else None
+        if id_ and conta_id is not None:
+            _movimentar_conta(con, conta_id, data, f"{operacao.capitalize()} de {ticker}",
+                              -(valor + taxas) if operacao == "compra" else valor - taxas,
+                              "inv_operacao_id", id_)
+    return id_
 
 
 def registrar_provento(con, data: str, ticker: str | None, tipo: str, valor: int,
                        quantidade: float | None = None, corretora: str | None = None,
-                       origem: str = "manual", chave: str | None = None) -> int | None:
+                       origem: str = "manual", chave: str | None = None,
+                       conta_id: int | None = None) -> int | None:
+    """Grava um provento recebido. Com `conta_id`, o dinheiro entra nessa conta."""
     criar_tabelas(con)
     if valor <= 0:
         raise ValueError("o valor do provento precisa ser maior que zero")
     tipo = normalizar_tipo_provento(tipo)
-    if ticker:
-        ticker = normalizar_ticker(ticker)
-        garantir_ativo(con, ticker)
-    cur = con.execute(
-        "INSERT OR IGNORE INTO inv_proventos (data, ticker, tipo, valor, quantidade, corretora, origem,"
-        " chave, criado_em) VALUES (?,?,?,?,?,?,?,?,?)",
-        (data, ticker or None, tipo, valor, quantidade, corretora or None, origem, chave, agora()))
-    con.commit()
-    return cur.lastrowid if cur.rowcount else None
+    if conta_id is not None:
+        _preparar_conta(con, conta_id)
+    with con:
+        if ticker:
+            ticker = normalizar_ticker(ticker)
+            garantir_ativo(con, ticker)
+        cur = con.execute(
+            "INSERT OR IGNORE INTO inv_proventos (data, ticker, tipo, valor, quantidade, corretora, origem,"
+            " chave, criado_em) VALUES (?,?,?,?,?,?,?,?,?)",
+            (data, ticker or None, tipo, valor, quantidade, corretora or None, origem, chave, agora()))
+        id_ = cur.lastrowid if cur.rowcount else None
+        if id_ and conta_id is not None:
+            _movimentar_conta(con, conta_id, data, f"{tipo} de {ticker or 'ativo não informado'}", valor,
+                              "inv_provento_id", id_)
+    return id_
 
 
 def normalizar_tipo_provento(texto) -> str:
@@ -227,17 +301,12 @@ def normalizar_corretora(texto) -> str | None:
 
 
 def apagar_operacao(con, id_: int) -> bool:
-    criar_tabelas(con)
-    cur = con.execute("DELETE FROM inv_operacoes WHERE id = ?", (id_,))
-    con.commit()
-    return cur.rowcount > 0
+    """Apaga a operação e devolve o dinheiro à conta, se ela tinha mexido no saldo."""
+    return _apagar(con, "inv_operacoes", "inv_operacao_id", id_)
 
 
 def apagar_provento(con, id_: int) -> bool:
-    criar_tabelas(con)
-    cur = con.execute("DELETE FROM inv_proventos WHERE id = ?", (id_,))
-    con.commit()
-    return cur.rowcount > 0
+    return _apagar(con, "inv_proventos", "inv_provento_id", id_)
 
 
 # ---------------------------------------------------------------- leitura

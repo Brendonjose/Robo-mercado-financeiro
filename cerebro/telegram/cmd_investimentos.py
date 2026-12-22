@@ -1,21 +1,25 @@
 """Comandos do Telegram da carteira de longo prazo.
 
 /compra BBAS3 10 25,50 [xp]      /venda BBAS3 5 30 [xp]
-/provento BBAS3 12,34 [dividendo|jcp|rendimento]
+/provento BBAS3 12,34 [dividendo|jcp|rendimento] [xp]
 /carteira    /proventos    /desfazerinv <nº>
 
 Cada função recebe a lista de palavras depois do comando e devolve o texto da resposta.
 O banco é aberto na hora (lê pessoal_db.CAMINHO_PADRAO na chamada).
+
+Se a corretora informada for uma conta do tipo carteira (Rico, XP), o dinheiro sai ou entra nela.
 """
 from __future__ import annotations
 
 from contextlib import closing
 
+from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira
 from comum import pessoal_db
 from comum.dinheiro import brl, centavos
 
 AJUDA_OPERACAO = "Use: /{cmd} BBAS3 10 25,50 [corretora]"
+AJUDA_PROVENTO = "Use: /provento BBAS3 12,34 [dividendo|jcp|rendimento] [corretora]"
 
 
 def _con():
@@ -35,6 +39,23 @@ def _fmt_qtd(q: float) -> str:
     return f"{q:g}".replace(".", ",")
 
 
+def _conta_corretora(con, corretora: str | None) -> int | None:
+    """Conta do tipo carteira com o nome da corretora ('Rico' acha 'Rico' ou 'Rico Investimentos').
+    Na dúvida (nenhuma ou mais de uma), None: não mexe em saldo."""
+    alvo = fin.normalizar(corretora or "")
+    if not alvo:
+        return None
+    fin.criar_tabelas(con)
+    contas = [(fin.normalizar(c["nome"]), c["id"]) for c in fin.contas(con) if c["tipo"] == "carteira"]
+    iguais = [i for nome, i in contas if nome == alvo] or [i for nome, i in contas if nome.startswith(alvo + " ")]
+    return iguais[0] if len(iguais) == 1 else None
+
+
+def _linha_saldo(con, conta_id: int | None) -> str:
+    c = next((c for c in fin.contas(con) if c["id"] == conta_id), None) if conta_id else None
+    return f"\nSaldo em {c['nome']}: {brl(c['saldo'])}" if c else ""
+
+
 def _operacao(args: list[str], operacao: str) -> str:
     cmd = operacao
     if len(args) < 3:
@@ -45,11 +66,13 @@ def _operacao(args: list[str], operacao: str) -> str:
         return f"Não entendi a quantidade ou o preço. {AJUDA_OPERACAO.format(cmd=cmd)}"
     corretora = banco.normalizar_corretora(" ".join(args[3:])) if len(args) > 3 else None
     with _con() as con:
+        conta_id = _conta_corretora(con, corretora)
         try:
             id_ = banco.registrar_operacao(con, banco.agora()[:10], ticker, operacao, q, preco,
-                                           corretora=corretora, origem="telegram")
+                                           corretora=corretora, origem="telegram", conta_id=conta_id)
         except ValueError as e:
             return f"Não gravei: {e}."
+        saldo = _linha_saldo(con, conta_id)
         pos = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
     t = banco.normalizar_ticker(ticker)
     p = pos.get(t)
@@ -60,7 +83,7 @@ def _operacao(args: list[str], operacao: str) -> str:
         if operacao == "venda":
             linha_pos += f"\nLucro realizado no ativo: {brl(p.lucro_realizado, sinal=True)}"
     return (f"✅ {operacao.capitalize()} nº {id_}: {_fmt_qtd(q)} {t} a {brl(preco)} = {brl(round(q * preco))}"
-            f"{' (' + corretora + ')' if corretora else ''}{linha_pos}\nPara apagar: /desfazerinv {id_}")
+            f"{' (' + corretora + ')' if corretora else ''}{linha_pos}{saldo}\nPara apagar: /desfazerinv {id_}")
 
 
 def texto_compra(args: list[str]) -> str:
@@ -73,23 +96,32 @@ def texto_venda(args: list[str]) -> str:
 
 def texto_provento(args: list[str]) -> str:
     if len(args) < 2:
-        return "Use: /provento BBAS3 12,34 [dividendo|jcp|rendimento]"
+        return AJUDA_PROVENTO
     try:
         valor = centavos(args[1])
     except ValueError:
-        return "Não entendi o valor. Use: /provento BBAS3 12,34 [dividendo|jcp|rendimento]"
+        return f"Não entendi o valor. {AJUDA_PROVENTO}"
     ticker = banco.normalizar_ticker(args[0])
-    if len(args) > 2:
-        tipo = banco.normalizar_tipo_provento(args[2])
-    else:
-        tipo = "Rendimento" if ticker.endswith("11") else "Dividendo"
+    tipo = "Rendimento" if ticker.endswith("11") else "Dividendo"
+    resto = args[2:]
     with _con() as con:
+        def corretora_conhecida(palavras: list[str]) -> str | None:
+            c = banco.normalizar_corretora(" ".join(palavras))
+            return c if c in banco.CORRETORAS or _conta_corretora(con, c) else None
+
+        corretora = corretora_conhecida(resto)
+        if resto and not corretora:         # a primeira palavra é o tipo; o resto, a corretora
+            tipo = banco.normalizar_tipo_provento(resto[0])
+            corretora = corretora_conhecida(resto[1:])
+        conta_id = _conta_corretora(con, corretora)
         try:
-            id_ = banco.registrar_provento(con, banco.agora()[:10], ticker, tipo, valor, origem="telegram")
+            id_ = banco.registrar_provento(con, banco.agora()[:10], ticker, tipo, valor,
+                                           corretora=corretora, origem="telegram", conta_id=conta_id)
         except ValueError as e:
             return f"Não gravei: {e}."
+        saldo = _linha_saldo(con, conta_id)
         mes = carteira.proventos_do_mes(con)
-    return (f"✅ Provento nº {id_}: {tipo} de {ticker}, {brl(valor)}.\nNo mês: {brl(mes)}"
+    return (f"✅ Provento nº {id_}: {tipo} de {ticker}, {brl(valor)}.\nNo mês: {brl(mes)}{saldo}"
             f"\nPara apagar: /desfazerinv p{id_}")
 
 

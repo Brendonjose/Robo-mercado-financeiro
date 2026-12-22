@@ -10,8 +10,10 @@ No mesmo dia, as compras entram antes das vendas.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Iterator
 
 from cerebro.investimentos import banco
 
@@ -76,12 +78,11 @@ def _aplicar(p: Posicao, op) -> None:
     p.historico.append((op["data"], p.quantidade))
 
 
-def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
-    """Todas as posições (ordenadas da maior para a menor em valor atual)."""
+def percorrer(con, pos: dict[str, Posicao]) -> Iterator[tuple[sqlite3.Row, Posicao]]:
+    """Aplica as operações, na ordem, sobre `pos` e entrega (operação, posição logo depois dela).
+    É a única conta de cotas e custo: a carteira e a evolução passam por aqui."""
     banco.criar_tabelas(con)
     ativos = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_ativos")}
-    cot = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_cotacoes")}
-    pos: dict[str, Posicao] = {}
     for op in con.execute("SELECT * FROM inv_operacoes ORDER BY data, "
                           "CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id"):
         t = op["ticker"]
@@ -89,6 +90,15 @@ def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
             a = ativos.get(t)
             pos[t] = Posicao(t, a["nome"] if a else None, a["tipo"] if a else "Ações")
         _aplicar(pos[t], op)
+        yield op, pos[t]
+
+
+def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
+    """Todas as posições (ordenadas da maior para a menor em valor atual)."""
+    pos: dict[str, Posicao] = {}
+    for _ in percorrer(con, pos):
+        pass
+    cot = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_cotacoes")}
     for p in pos.values():
         c = cot.get(p.ticker)
         if c is not None and c["preco"]:

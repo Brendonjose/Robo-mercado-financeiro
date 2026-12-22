@@ -341,7 +341,8 @@ def lancamentos_mes(con, mes: str) -> list[dict]:
 def totais_mes(con, mes: str) -> dict:
     r = con.execute("""SELECT COALESCE(SUM(CASE WHEN tipo='receita' THEN valor END), 0) AS receitas,
                               COALESCE(SUM(CASE WHEN tipo='despesa' THEN valor END), 0) AS despesas
-                       FROM fin_lancamentos WHERE substr(data, 1, 7) = ?""", (mes,)).fetchone()
+                       FROM fin_lancamentos WHERE substr(data, 1, 7) = ?
+                         AND origem <> 'investimento'""", (mes,)).fetchone()
     return {"receitas": r["receitas"], "despesas": r["despesas"], "sobra": r["receitas"] - r["despesas"]}
 
 
@@ -349,7 +350,8 @@ def por_categoria(con, mes: str) -> list[dict]:
     """Despesas do mês somadas por categoria, da maior para a menor, com % do total."""
     linhas = [dict(r) for r in con.execute(
         """SELECT categoria, SUM(valor) AS total, COUNT(*) AS qtd FROM fin_lancamentos
-           WHERE tipo = 'despesa' AND substr(data, 1, 7) = ? GROUP BY categoria ORDER BY total DESC""",
+           WHERE tipo = 'despesa' AND origem <> 'investimento' AND substr(data, 1, 7) = ?
+           GROUP BY categoria ORDER BY total DESC""",
         (mes,))]
     soma = sum(x["total"] for x in linhas) or 1
     for x in linhas:
