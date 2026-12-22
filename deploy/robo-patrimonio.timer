@@ -1,0 +1,11 @@
+# Todo dia às 20:00 (horário do servidor = Brasília), depois do fechamento da bolsa.
+# Persistent=true: se o servidor estava desligado no horário, roda assim que ligar.
+[Unit]
+Description=Agenda da foto diaria do patrimonio
+
+[Timer]
+OnCalendar=*-*-* 20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -79,6 +79,30 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         tentativa_em  TEXT,
         erro          TEXT
     );
+    -- preço de fechamento da época (reais), sem a correção por desdobramento do Yahoo
+    CREATE TABLE IF NOT EXISTS inv_precos_dia (
+        ticker     TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        fechamento REAL NOT NULL,
+        PRIMARY KEY (ticker, data)
+    );
+    -- dividendo: reais por cota (na cota de hoje); desdobramento: fator (2 = 1 cota virou 2)
+    CREATE TABLE IF NOT EXISTS inv_eventos_cota (
+        ticker TEXT NOT NULL,
+        data   TEXT NOT NULL,
+        tipo   TEXT NOT NULL CHECK (tipo IN ('dividendo', 'desdobramento')),
+        valor  REAL NOT NULL,
+        PRIMARY KEY (ticker, data, tipo)
+    );
+    -- foto diária do patrimônio, em centavos (cerebro/rotina_pessoal.py)
+    CREATE TABLE IF NOT EXISTS pat_diario (
+        data      TEXT PRIMARY KEY,
+        contas    INTEGER NOT NULL,
+        parcelas  INTEGER NOT NULL,
+        cartoes   INTEGER NOT NULL,
+        investido INTEGER NOT NULL,
+        criado_em TEXT NOT NULL
+    );
     """)
 
 
