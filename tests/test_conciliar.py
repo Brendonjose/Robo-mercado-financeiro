@@ -419,6 +419,85 @@ def test_par_valido_mas_nao_proposto_e_recusado(con, corrente):
         importar.importar(con, corrente, [_t("2026-12-10", -50_00, "a")], {0: ("lancamento", str(lid))})
 
 
+@pytest.mark.parametrize("dias", [3, 5, 6, 7, 8, 10, 14])
+@pytest.mark.parametrize("lancado", ["primeiro", "segundo"])
+def test_dois_pagamentos_iguais_e_um_ja_lancado(con, corrente, cartao, dias, lancado):
+    """A transferência lançada responde pelo crédito da data dela, e não pelo mais perto da linha conferida."""
+    datas = ["2026-12-08", f"2026-12-{8 + dias:02d}"]
+    importar.importar(con, cartao, [_t("2026-12-01", -200_00, "Loja"),
+                                    *(_t(d, 100_00, "Pagamento recebido") for d in datas)])
+    ja = 0 if lancado == "primeiro" else 1
+    lid = banco.lancar(con, datas[ja], "", 100_00, "transferencia", corrente, conta_destino_id=cartao)
+    linhas = [_t(d, -100_00, "PIX ENVIADO") for d in datas]
+    esperado = [(0, "fatura", str(cartao)), (1, "fatura", str(cartao))]
+    esperado[ja] = (ja, "lancamento", str(lid))
+    assert _pares(con, corrente, linhas) == esperado
+    assert _pares(con, corrente, [linhas[1 - ja]]) == [(0, "fatura", str(cartao))]    # sozinha no arquivo também
+    _confirmar(con, corrente, linhas)
+    assert banco.totais_mes(con, "2026-12")["despesas"] == 200_00
+    assert (_saldo(con, corrente), _saldo(con, cartao)) == (-200_00, 0)
+    assert con.execute("SELECT COUNT(*) FROM fin_extrato_visto WHERE lancamento_id IS NULL").fetchone()[0] == 0
+
+
+def test_paguei_atrasado_com_outro_pagamento_igual(con, corrente, cartao):
+    """Pagou dias 8 e 16 e lançou só um, no dia 22: as duas saídas viram pagamento, sem criar uma terceira."""
+    importar.importar(con, cartao, [_t("2026-12-01", -200_00, "Loja"), _t("2026-12-08", 100_00, "Pagamento recebido"),
+                                    _t("2026-12-16", 100_00, "Pagamento recebido")])
+    banco.lancar(con, "2026-12-22", "", 100_00, "transferencia", corrente, conta_destino_id=cartao)
+    _confirmar(con, corrente, [_t("2026-12-08", -100_00, "PIX ENVIADO"), _t("2026-12-16", -100_00, "PIX ENVIADO")])
+    assert (_saldo(con, corrente), _saldo(con, cartao)) == (-200_00, 0)
+    assert banco.totais_mes(con, "2026-12")["despesas"] == 200_00
+
+
+def test_transferencia_antiga_nao_responde_por_credito_de_outra_fatura(con, corrente, cartao):
+    banco.lancar(con, "2026-10-20", "", 300_00, "transferencia", corrente, conta_destino_id=cartao)
+    importar.importar(con, cartao, COMPRA + CREDITO)
+    assert _pares(con, corrente, [_t("2026-12-20", -300_00, "PIX ENVIADO")]) == [(0, "fatura", str(cartao))]
+
+
+# ---------------------------------------------------------------- par incerto: a tela começa desmarcado
+def _incertos(con, conta_id, transacoes):
+    return [(p["acao"], p["incerto"]) for p in conciliar.propor(con, conta_id, transacoes)]
+
+
+def test_incerto_quando_so_o_valor_diz_que_e_pagamento_do_cartao(con, corrente, cartao):
+    pix, fatura = _t("2026-12-20", -300_00, "PIX ENVIADO"), PAGA[0]
+    assert _incertos(con, corrente, [fatura]) == [("fatura", False)]            # a descrição diz
+    importar.importar(con, cartao, COMPRA + CREDITO)
+    assert _incertos(con, corrente, [pix]) == [("fatura", True)]
+    assert _incertos(con, corrente, [fatura]) == [("fatura", False)]
+
+
+def test_incerto_na_fatura_aberta_do_mesmo_valor(con, corrente, cartao):
+    importar.importar(con, cartao, COMPRA)
+    assert _incertos(con, corrente, [_t("2027-01-04", -300_00, "BOLETO 123")]) == [("fatura", True)]
+    assert _incertos(con, corrente, [_t("2027-01-04", -300_00, "Pagamento de fatura")]) == [("fatura", False)]
+
+
+@pytest.mark.parametrize("descricao, incerto", [("PIX ENVIADO", True), ("Pagamento de fatura", False)])
+def test_incerto_na_despesa_que_vira_pagamento(con, corrente, cartao, descricao, incerto):
+    importar.importar(con, corrente, [_t("2026-12-20", -300_00, descricao)])
+    assert _incertos(con, cartao, CREDITO) == [("lancamento", incerto)]
+
+
+def test_incerto_quando_passa_de_5_dias(con, corrente, cartao):
+    banco.lancar(con, "2026-12-20", "", 300_00, "transferencia", corrente, conta_destino_id=cartao)
+    assert _incertos(con, corrente, [_t("2026-12-15", -300_00, "Pagamento de fatura")]) == [("lancamento", False)]
+    assert _incertos(con, corrente, [_t("2026-12-14", -300_00, "Pagamento de fatura")]) == [("lancamento", True)]
+
+
+def test_conta_a_pagar_e_parcela_do_cartao_nao_sao_incertas(con, corrente, cartao):
+    fixas.salvar(con, "Luz", 150_00, 10, corrente, "Contas da casa", "2026-12")
+    assert _incertos(con, corrente, [_t("2026-12-14", -150_00, "ENEL")]) == [("item", False)]
+    did = dividas.salvar(con, "Celular Loja Sul", "2027-01-01", 120_00, 10, 5, cartao)
+    linha = [_t("2026-12-03", -120_00, "LOJA SUL 1/10")]
+    assert _incertos(con, cartao, linha) == [("parcela", False)]
+    # despesa criada pelo "Paguei": a data é a do clique, quem diz que é ela são a fatura e a descrição
+    apagar.pagar(con, f"fatura:{cartao}:2027-01", corrente, "2026-12-20")
+    assert dividas.obter(con, did)["pagas"] == 1
+    assert _incertos(con, cartao, linha) == [("lancamento", False)]
+
+
 # ---------------------------------------------------------------- parcela no cartão
 def test_parcela_no_extrato_do_cartao(con, cartao):
     did = dividas.salvar(con, "Celular Loja Sul", "2027-01-01", 120_00, 10, 5, cartao)
