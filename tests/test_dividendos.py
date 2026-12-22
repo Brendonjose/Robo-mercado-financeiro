@@ -71,6 +71,31 @@ def test_previsao_sem_yahoo_usa_lancados(con):
         {"mes": "2026-10", "ticker": "ITSA4", "tipo_ativo": "Ações", "valor": 250, "fonte": "lancados"}]
 
 
+def test_previsao_usa_a_maior_posicao_dos_60_dias(con):
+    banco.registrar_operacao(con, "2025-01-02", "ITSA4", "compra", 100, 1000)
+    banco.registrar_operacao(con, "2025-08-20", "ITSA4", "venda", 99, 1000)
+    banco.registrar_provento(con, "2025-09-01", "ITSA4", "Dividendo", 5000)      # pago sobre as 100
+    banco.registrar_operacao(con, "2025-10-01", "ITSA4", "compra", 99, 1000)
+    assert _mapa(dividendos.previstos(con, HOJE)) == {("2026-09", "ITSA4"): 5000}
+
+
+def test_previsao_vendeu_tudo_antes_de_receber(con):
+    banco.registrar_operacao(con, "2025-01-02", "ITSA4", "compra", 100, 1000)
+    banco.registrar_operacao(con, "2025-08-20", "ITSA4", "venda", 100, 1000)
+    banco.registrar_provento(con, "2025-09-01", "ITSA4", "Dividendo", 5000)
+    banco.registrar_provento(con, "2025-11-20", "ITSA4", "Dividendo", 7000)      # 92 dias depois: sem base
+    banco.registrar_operacao(con, "2025-12-01", "ITSA4", "compra", 10, 1000)
+    assert _mapa(dividendos.previstos(con, HOJE)) == {("2026-09", "ITSA4"): 500}
+
+
+def test_previsao_desdobramento_dentro_dos_60_dias(con):
+    banco.registrar_operacao(con, "2025-01-02", "ITSA4", "compra", 100, 1000)
+    banco.registrar_operacao(con, "2025-08-20", "ITSA4", "compra", 100, 0)       # 1 virou 2
+    banco.registrar_operacao(con, "2025-08-25", "ITSA4", "venda", 150, 500)
+    banco.registrar_provento(con, "2025-09-01", "ITSA4", "Dividendo", 5000)      # 200 cotas: 0,25
+    assert _mapa(dividendos.previstos(con, HOJE)) == {("2026-09", "ITSA4"): 1250}
+
+
 def test_sem_ativo_fecha_a_soma(con):
     banco.registrar_operacao(con, "2025-01-02", "BBAS3", "compra", 10, 2000)
     banco.registrar_operacao(con, "2025-01-02", "HGLG11", "compra", 1, 15000, tipo="FII")

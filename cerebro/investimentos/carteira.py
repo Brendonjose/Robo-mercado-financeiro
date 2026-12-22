@@ -99,10 +99,16 @@ def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
     for _ in percorrer(con, pos):
         pass
     cot = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_cotacoes")}
+    # com MAX(), o SQLite traz o fechamento da própria linha da data mais nova
+    fechamentos = {r["ticker"]: r for r in con.execute(
+        "SELECT ticker, MAX(data) AS data, fechamento FROM inv_precos_dia GROUP BY ticker")}
     for p in pos.values():
-        c = cot.get(p.ticker)
+        c, f = cot.get(p.ticker), fechamentos.get(p.ticker)
         if c is not None and c["preco"]:
             p.cotacao, p.data_cotacao, p.erro_cotacao = c["preco"], c["data"], c["erro"]
+        # o histórico pode estar mais em dia que a cotação guardada (renda fixa só tem valor manual)
+        if f is not None and p.tipo != "Renda fixa" and f["data"] > (p.data_cotacao or ""):
+            p.cotacao, p.data_cotacao, p.erro_cotacao = round(f["fechamento"] * 100), f["data"], None
     lista = [p for p in pos.values() if incluir_zeradas or p.quantidade > 0]
     return sorted(lista, key=lambda p: (-p.valor_atual, p.ticker))
 

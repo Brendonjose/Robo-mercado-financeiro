@@ -12,10 +12,12 @@ Valores em centavos. Filtro vazio ou None = sem filtro.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from cerebro.financas.banco import somar_meses
 from cerebro.investimentos import banco, carteira
+
+DIAS_ATE_PAGAR = 60     # entre a data-com e o pagamento a pessoa pode ter vendido as cotas
 
 
 def _mes_de(hoje: date | str | None) -> str:
@@ -44,21 +46,37 @@ def ultimo_lancado(con) -> str | None:
 
 
 def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]:
-    """{ticker: {mês: centavos por cota de hoje}} a partir dos proventos lançados."""
+    """{ticker: {mês: centavos por cota de hoje}} a partir dos proventos lançados.
+
+    Sem a quantidade no provento, divide pela maior posição dos 60 dias até o pagamento: quem
+    vendeu depois da data-com recebe por mais cotas do que tem no dia em que o dinheiro cai."""
     pos: dict[str, carteira.Posicao] = {}
     bonus = defaultdict(list)       # compra a preço zero = desdobramento/bonificação: (data, fator)
     for op, p in carteira.percorrer(con, pos):
         antes = p.historico[-2][1] if len(p.historico) > 1 else 0.0
         if op["operacao"] == "compra" and op["valor"] == 0 and antes > 0:
             bonus[p.ticker].append((op["data"], p.quantidade / antes))
+
+    def na_cota_de_hoje(ticker: str, cotas: float, dia: str) -> float:
+        for quando, fator in bonus[ticker]:
+            if quando > dia:
+                cotas *= fator
+        return cotas
+
+    def maior_posicao(ticker: str, dia: str) -> float:
+        if ticker not in pos:
+            return 0.0
+        inicio = (date.fromisoformat(dia) - timedelta(days=DIAS_ATE_PAGAR)).isoformat()
+        p = pos[ticker]
+        pontos = [(inicio, p.quantidade_em(inicio))] + [(d, q) for d, q in p.historico if inicio < d <= dia]
+        return max(na_cota_de_hoje(ticker, q, d) for d, q in pontos)
+
     saida: dict = defaultdict(lambda: defaultdict(float))
     for r in con.execute("SELECT * FROM inv_proventos WHERE ticker IS NOT NULL "
                          "AND substr(data, 1, 7) BETWEEN ? AND ?", (desde, ate)):
         t = r["ticker"]
-        cotas = r["quantidade"] or (pos[t].quantidade_em(r["data"]) if t in pos else 0)
-        for quando, fator in bonus[t]:
-            if quando > r["data"]:
-                cotas *= fator
+        cotas = (na_cota_de_hoje(t, r["quantidade"], r["data"]) if r["quantidade"]
+                 else maior_posicao(t, r["data"]))
         if cotas > 0:               # sem saber quantas cotas pagaram, não dá para prever
             saida[t][r["data"][:7]] += r["valor"] / cotas
     return saida

@@ -116,6 +116,23 @@ def test_atualizar_cotacoes_com_falha_mantem_ultima(con):
     assert pos["VALE3"].erro_cotacao
 
 
+def test_fechamento_mais_novo_que_a_cotacao(con):
+    rf = "TESOURO IPCA+ 2035"
+    for t in ("BBAS3", "ITSA4", "VALE3"):
+        _op(con, "2026-01-10", t, "compra", 10, 2000)
+    banco.registrar_operacao(con, "2026-01-10", rf, "compra", 1, 100000, tipo="Renda fixa")
+    con.executemany("INSERT INTO inv_precos_dia VALUES (?, ?, ?)", [
+        ("BBAS3", "2026-03-02", 25.0), ("BBAS3", "2026-03-03", 26.555), ("ITSA4", "2026-03-03", 9.0),
+        ("VALE3", "2026-03-03", 60.0), (rf, "2026-03-03", 1.0)])
+    cotacoes.definir_manual(con, "BBAS3", 2100, "2026-03-02")
+    cotacoes.definir_manual(con, "VALE3", 6100, "2026-03-03")       # mesmo dia: vale a cotação
+    cotacoes.definir_manual(con, rf, 110000, "2026-02-01")          # valor manual manda
+    cotacoes.atualizar_cotacoes(con, buscar=lambda ts: {})          # busca falhou para todos
+    pos = {p.ticker: (p.cotacao, p.data_cotacao, bool(p.erro_cotacao)) for p in carteira.calcular(con)}
+    assert pos == {"BBAS3": (2656, "2026-03-03", False), "ITSA4": (900, "2026-03-03", False),
+                   "VALE3": (6100, "2026-03-03", True), rf: (110000, "2026-02-01", False)}
+
+
 def test_normalizacoes():
     assert banco.normalizar_ticker("bbas3f") == "BBAS3"
     assert banco.normalizar_ticker("BBAS3 - BANCO DO BRASIL S/A") == "BBAS3"

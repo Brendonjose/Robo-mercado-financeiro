@@ -25,7 +25,7 @@ done
 sudo systemctl daemon-reload
 sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer robo-semanal.timer robo-ir.timer robo-patrimonio.timer >/dev/null
 echo "==> Atualizando preços e a foto do patrimônio"
-.venv/bin/python -m cerebro.rotina_pessoal \
+timeout 600 .venv/bin/python -m cerebro.rotina_pessoal \
     || echo "Aviso: a rotina do patrimônio falhou; ela roda de novo às 20:00."
 echo "==> Reiniciando o bot"
 sudo systemctl restart robo-telegram

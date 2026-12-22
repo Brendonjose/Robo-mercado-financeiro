@@ -6,9 +6,10 @@
 - colocado: custo do que ainda está na carteira (o "investido" de `carteira.totais`).
 - cdi: o mesmo dinheiro, nas mesmas datas, rendendo CDI. Compra entra (com taxas); venda (sem as
   taxas) e provento saem. O saldo de ontem rende a taxa do dia e só depois entra o movimento.
-  Conta sempre desde a primeira compra, mesmo que a tela comece depois. Dia sem taxa publicada não
-  rende. Pode ficar negativo quando a carteira devolveu mais dinheiro do que o CDI teria rendido:
-  é o que mantém `valor - cdi` como a vantagem (ou desvantagem) da carteira.
+  Conta sempre desde a primeira compra, mesmo que a tela comece depois. Feriado e fim de semana não
+  rendem; dia útil depois da última taxa publicada repete essa taxa. Pode ficar negativo quando a
+  carteira devolveu mais dinheiro do que o CDI teria rendido: é o que mantém `valor - cdi` como a
+  vantagem (ou desvantagem) da carteira.
 
 As cotas são as lançadas: um desdobramento só entra no dia em que a pessoa lança as cotas novas,
 igual na carteira. Operação com data futura conta como de hoje, porque a carteira já a inclui.
@@ -119,7 +120,11 @@ def _cdi(cdi: pd.Series, dias: pd.Index, mov: pd.DataFrame, proventos: list[dict
     sai = pd.Series([p["valor"] for p in proventos], index=[p["data"] for p in proventos], dtype=float)
     fluxo = entra["compra"] - entra["venda"] - sai.groupby(level=0).sum().reindex(dias, fill_value=0)
     taxa = pd.Series(cdi.to_numpy(dtype=float), index=pd.to_datetime(cdi.index).strftime("%Y-%m-%d"))
-    fator = (1 + taxa.reindex(dias).fillna(0)).cumprod()
+    taxas = taxa.reindex(dias).fillna(0)
+    if len(taxa):       # o arquivo pode estar atrasado: dia útil depois do fim dele repete a última
+        ultimo = taxa.index.max()
+        taxas[(dias > ultimo) & (pd.to_datetime(dias).dayofweek < 5)] = taxa[ultimo]
+    fator = (1 + taxas).cumprod()
     return fator * (fluxo / fator).cumsum()
 
 
