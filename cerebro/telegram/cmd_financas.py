@@ -101,8 +101,7 @@ def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
     """Os mesmos números da tela "A pagar" do site. Os totais vêm primeiro: resposta longa é cortada."""
     mes = banco.mes_atual()
     with banco.sessao(caminho) as con:
-        r = apagar.do_mes(con, mes)
-        total = apagar.divida_total(con)
+        r, total = apagar.mes_e_divida(con, mes)
         abertas = dividas.listar(con, incluir_quitadas=False)
         contas = {c["id"]: c for c in banco.contas(con, so_ativas=False)}
     if not (r["itens"] or r["atrasadas"] or abertas or total["total"]):

@@ -104,17 +104,32 @@ def _sem_despesa(parte: dict) -> bool:
     return parte["tipo"] == "parcela" and parte["lancamento_id"] is None
 
 
-def _quitar(contas: dict, faturas: dict, lancs: list[dict], ligadas: set[int]) -> None:
+def _quitar(contas: dict, fatura, faturas: dict, lancs: list[dict], na_fatura: dict,
+            mes_do_paguei: dict[int, str]) -> None:
     """Preenche `valor` e `pago` de cada fatura pela conta corrida do cartão.
 
-    Entram: transferências para o cartão, saldo inicial positivo e o que os estornos passam das compras.
+    Crédito: transferências para o cartão e o que os estornos passam das compras. A do "Paguei" vale se
+    a fatura que ela pagou ainda é controlada; as outras, pela data. O que ficou de fora (compras e
+    pagamentos de antes da primeira fatura) só serve para saber quanto do saldo inicial ainda existe.
     """
-    credito = {c["id"]: max(c["saldo_inicial"], 0) for c in contas.values() if _configurado(c)}
+    cartoes = {c["id"]: c for c in contas.values() if _configurado(c)}
+    credito = dict.fromkeys(cartoes, 0)
+    antes = {i: c["saldo_inicial"] for i, c in cartoes.items()}
     for lanc in lancs:
-        destino = lanc["conta_destino_id"]
-        if lanc["tipo"] == "transferencia" and destino in credito and (
-                lanc["id"] in ligadas or _conta_como_pagamento(contas[destino], lanc)):
-            credito[destino] += lanc["valor"]
+        origem, destino = lanc["conta_id"], lanc["conta_destino_id"]
+        if origem in cartoes and lanc["id"] not in na_fatura:
+            antes[origem] += lanc["valor"] if lanc["tipo"] == "receita" else -lanc["valor"]
+        if destino in cartoes:
+            mes = mes_do_paguei.get(lanc["id"])
+            conta = tem_fatura(cartoes[destino], mes) if mes else _conta_como_pagamento(cartoes[destino], lanc)
+            (credito if conta else antes)[destino] += lanc["valor"]
+    for i, c in cartoes.items():
+        if c["saldo_inicial"] >= 0:
+            credito[i] += min(max(antes[i], 0), c["saldo_inicial"])
+        elif antes[i] < 0:
+            fatura(i, c["fatura_desde"])["partes"].insert(0, {
+                "tipo": "saldo anterior", "descricao": "Saldo anterior", "data": None,
+                "valor": min(-antes[i], -c["saldo_inicial"]), "lancamento_id": None, "divida_id": None})
     for (conta_id, _), fat in faturas.items():
         soma = sum(x["valor"] for x in fat["partes"])
         fat["valor"] = max(soma, 0)
@@ -146,21 +161,19 @@ def _carregar(con) -> dict:
     parcelas = [p for d in dividas.listar(con) for p in _parcelas(d, da_divida.get(d["id"], []))]
     mes_da_parcela = {p["lanc"]["id"]: p["mes"] for p in parcelas if p["lanc"]}
 
-    for c in contas.values():
-        if _configurado(c) and c["saldo_inicial"] < 0:
-            fatura(c["id"], c["fatura_desde"])["partes"].append({
-                "tipo": "saldo anterior", "descricao": "Saldo anterior", "data": None,
-                "valor": -c["saldo_inicial"], "lancamento_id": None, "divida_id": None})
-
     na_fatura = {}                                      # id do lançamento -> parte da fatura
     for lanc in lancs:
         conta = contas[lanc["conta_id"]]
-        if lanc["tipo"] == "transferencia" or not _configurado(conta):
+        if not _configurado(conta):
             continue
         mes = _mes_do_lancamento(conta, lanc, mes_da_parcela)
         if tem_fatura(conta, mes):
-            estorno = lanc["tipo"] == "receita"
-            parte = {"tipo": "estorno" if estorno else "compra", "descricao": lanc["descricao"],
+            # transferência que sai do cartão (Pix no crédito) é dívida como uma compra, mas não é gasto
+            estorno, saida = lanc["tipo"] == "receita", lanc["tipo"] == "transferencia"
+            descricao = lanc["descricao"] or (
+                f"Transferência para {contas[lanc['conta_destino_id']]['nome']}" if saida else "")
+            parte = {"tipo": "estorno" if estorno else "transferencia" if saida else "compra",
+                     "descricao": descricao,
                      "data": lanc["data"], "valor": -lanc["valor"] if estorno else lanc["valor"],
                      "lancamento_id": lanc["id"], "divida_id": lanc["divida_id"]}
             fatura(conta["id"], mes)["partes"].append(parte)
@@ -182,7 +195,8 @@ def _carregar(con) -> dict:
     pagamentos = [dict(r) for r in con.execute(
         "SELECT p.*, EXISTS (SELECT 1 FROM fin_pagamento_criados c WHERE c.pagamento_id = p.id "
         "AND c.lancamento_id = p.lancamento_id) AS do_paguei FROM fin_pagamentos p ORDER BY p.id")]
-    _quitar(contas, faturas, lancs, {p["lancamento_id"] for p in pagamentos if p["origem"] == "fatura"})
+    _quitar(contas, fatura, faturas, lancs, na_fatura,
+            {p["lancamento_id"]: p["mes"] for p in pagamentos if p["origem"] == "fatura" and p["do_paguei"]})
     for p in pagamentos:
         # o de transferência digitada fica de fora: desfazer não reabre a fatura, só apagar a transferência
         if p["origem"] == "fatura" and p["do_paguei"] and (p["ref_id"], p["mes"]) in faturas:
@@ -302,7 +316,16 @@ def divida_total(con) -> dict:
     Cartão não configurado não tem fatura: vale o saldo negativo da conta, que já traz as compras
     e as parcelas lançadas; as que ainda não foram lançadas estão em `parcelas`.
     """
+    return _divida_total(_carregar(con))
+
+
+def mes_e_divida(con, mes: str) -> tuple[dict, dict]:
+    """(`do_mes`, `divida_total`) lendo o banco uma vez só."""
     base = _carregar(con)
+    return _resumir(base, banco.validar_mes(mes), banco.hoje()), _divida_total(base)
+
+
+def _divida_total(base: dict) -> dict:
     parcelas = sum(p["divida"]["valor_parcela"] for p in base["parcelas"] if not p["lanc"])
     cartoes = sum(max(-c["saldo"], 0) for c in base["contas"].values()
                   if c["tipo"] == "cartao" and not _configurado(c))
@@ -463,6 +486,7 @@ def registrar_transferencia(con, lancamento_id: int) -> None:
 
     O pagamento em si não precisa de registro: `_quitar` já conta a transferência. Aqui só se cria a
     despesa das parcelas que ainda não têm, presas a ela: apagar a transferência apaga as parcelas.
+    Fatura cujo período ainda não começou na data dela fica de fora: a sobra não lança parcela futura.
     Chamar depois de gravar a transferência e na mesma transação.
     """
     lanc = banco.lancamento(con, lancamento_id)
@@ -471,7 +495,8 @@ def registrar_transferencia(con, lancamento_id: int) -> None:
         return
     base = _carregar(con)
     for (conta_id, mes), fat in sorted(base["faturas"].items(), key=lambda x: x[0]):
-        if conta_id == cartao["id"] and fat["pago"] == fat["valor"] and any(map(_sem_despesa, fat["partes"])):
+        if (conta_id == cartao["id"] and fat["pago"] == fat["valor"] and ciclo(cartao, mes)[0] <= lanc["data"]
+                and any(map(_sem_despesa, fat["partes"]))):
             pagamento_id = _anotar(con, "fatura", conta_id, mes, lancamento_id)
             _lancar_parcelas_da_fatura(con, cartao, mes, fat["partes"], pagamento_id, lanc["data"])
 

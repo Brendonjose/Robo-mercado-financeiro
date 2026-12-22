@@ -309,7 +309,8 @@ def test_uma_transferencia_paga_varias_faturas_e_lanca_as_parcelas(con, corrente
     lid = _transferir(con, corrente, cartao, 450_00)
     assert [_item(con, f"fatura:{cartao}:{m}")["falta"] for m in ("2026-12", "2027-01", "2027-02", "2027-03")] == \
         [0, 0, 0, 200_00]
-    assert dividas.obter(con, 1)["pagas"] == 2
+    # a sobra já paga fevereiro, mas o período dele só começa em 28/12: a parcela ainda não é lançada
+    assert dividas.obter(con, 1)["pagas"] == 1
     linhas = apagar.proximos(con, "2026-12", 4)
     assert [x["falta"] for x in linhas] == [0, 0, 0, 200_00]
     banco.excluir(con, lid)
@@ -346,6 +347,71 @@ def test_saldo_inicial_do_cartao(con, corrente):
     c = banco.salvar_conta(con, "Tem crédito", "cartao", 30_00, fatura_desde="2026-12", **CARTAO)
     banco.lancar(con, "2026-12-10", "Loja", 100_00, "despesa", c)
     assert _item(con, f"fatura:{c}:2027-01")["falta"] == 70_00
+
+
+def _mudar_inicio(con, cartao, mes):
+    c = banco.conta(con, cartao)
+    banco.salvar_conta(con, c["nome"], "cartao", c["saldo_inicial"], cartao, fatura_desde=mes)
+
+
+@pytest.mark.parametrize("data", ["2026-12-22", "2027-01-20"])
+def test_pagamento_de_fatura_que_deixou_de_ser_controlada_nao_conta(con, corrente, cartao, data):
+    banco.lancar(con, "2026-11-10", "Loja", 500_00, "despesa", cartao)
+    apagar.pagar(con, f"fatura:{cartao}:2026-12", data=data)
+    banco.lancar(con, "2026-12-29", "Outra", 500_00, "despesa", cartao)
+    _mudar_inicio(con, cartao, "2027-02")
+    assert _item(con, f"fatura:{cartao}:2027-02")["falta"] == 500_00
+    assert apagar.divida_total(con)["total"] == 500_00
+
+
+@pytest.mark.parametrize("inicial,compra,estorno,pago,esperado", [
+    (-300_00, 50_00, 0, 350_00, 0), (-300_00, 50_00, 0, 100_00, 250_00), (-300_00, 50_00, 0, 0, 300_00),
+    (-300_00, 0, 80_00, 0, 220_00), (-300_00, 0, 0, 400_00, 0)])
+def test_saldo_anterior_e_so_o_que_ainda_devia(con, corrente, inicial, compra, estorno, pago, esperado):
+    c = banco.salvar_conta(con, "C", "cartao", inicial, fatura_desde="2026-12", **CARTAO)
+    for valor, tipo in ((compra, "despesa"), (estorno, "receita")):
+        if valor:
+            banco.lancar(con, "2026-10-10", "x", valor, tipo, c)
+    if pago:
+        _transferir(con, corrente, c, pago, data="2026-11-05")
+    assert apagar.divida_total(con)["total"] == esperado
+    assert apagar.do_mes(con, "2026-12")["falta"] == esperado
+
+
+@pytest.mark.parametrize("compra,pago,falta", [(80_00, 0, 80_00), (130_00, 0, 100_00), (80_00, 80_00, 0), (0, 50_00, 0)])
+def test_saldo_inicial_positivo_ja_gasto_nao_vira_credito(con, corrente, compra, pago, falta):
+    c = banco.salvar_conta(con, "C", "cartao", 100_00, fatura_desde="2026-12", **CARTAO)
+    if compra:
+        banco.lancar(con, "2026-10-10", "x", compra, "despesa", c)
+    if pago:
+        _transferir(con, corrente, c, pago, data="2026-11-05")
+    banco.lancar(con, "2026-12-10", "Loja", 100_00, "despesa", c)
+    assert _item(con, f"fatura:{c}:2027-01")["falta"] == falta
+
+
+def test_dinheiro_que_sai_do_cartao_entra_na_fatura(con, corrente, cartao):
+    outro = banco.salvar_conta(con, "Outro", "cartao", 0, fatura_desde="2026-12", **CARTAO)
+    banco.lancar(con, "2026-12-10", "Loja", 70_00, "despesa", outro)
+    lid = _transferir(con, cartao, corrente, 200_00, data="2026-12-10")
+    _transferir(con, cartao, outro, 70_00, data="2026-12-29")
+    item = _item(con, f"fatura:{cartao}:2027-01")
+    assert [(p["tipo"], p["descricao"], p["valor"], p["lancamento_id"]) for p in item["partes"]] == \
+        [("transferencia", "Transferência para Bradesco", 200_00, lid)]
+    assert _item(con, f"fatura:{cartao}:2027-02")["falta"] == 70_00
+    assert _item(con, f"fatura:{outro}:2027-01")["falta"] == 0
+    assert apagar.divida_total(con)["cartoes"] == 270_00
+    assert banco.totais_mes(con, "2026-12")["despesas"] == 70_00
+    apagar.pagar(con, item["id"])
+    assert _item(con, item["id"])["falta"] == 0
+
+
+def test_sobra_nao_lanca_parcela_de_periodo_futuro(con, corrente, cartao):
+    dividas.salvar(con, "Sofá", "2027-01-01", 100_00, 4, 5, cartao)
+    _transferir(con, corrente, cartao, 1000_00, data="2026-12-27")
+    assert dividas.obter(con, 1)["pagas"] == 1
+    _transferir(con, corrente, cartao, 1_00, data="2026-12-28")        # começou o período de fevereiro
+    assert dividas.obter(con, 1)["pagas"] == 2
+    assert apagar.divida_total(con)["total"] == 0
 
 
 def test_transferencia_importada_tambem_paga(con, corrente, cartao):
@@ -425,15 +491,54 @@ def test_parcela_criada_nao_fica_antes_do_periodo(con, corrente, cartao):
 
 
 # ---------------------------------------------------------------- muitas ações em ordem qualquer
+def _deve_por_fora(con, cartao):
+    """A mesma conta feita de outro jeito, só para o cartão que fecha dia 28 e vence dia 5."""
+    c = banco.conta(con, cartao)
+    desde = c["fatura_desde"]
+    pago_ate = banco.somar_meses(desde, -1) + "-05"
+    do_paguei = {x["lancamento_id"]: x["mes"] for x in con.execute(
+        "SELECT p.* FROM fin_pagamentos p JOIN fin_pagamento_criados k "
+        "ON k.pagamento_id = p.id AND k.lancamento_id = p.lancamento_id")}
+    antes, depois, lancadas = c["saldo_inicial"], 0, set()
+    for x in con.execute("SELECT * FROM fin_lancamentos"):
+        if x["divida_id"]:
+            lancadas.add((x["divida_id"], x["ref_mes"]))
+        if x["conta_destino_id"] == cartao:
+            conta = do_paguei[x["id"]] >= desde if x["id"] in do_paguei else x["data"] > pago_ate
+            sinal = 1
+        elif x["conta_id"] == cartao:
+            mes = x["ref_mes"] or banco.somar_meses(x["data"][:7], 2 if int(x["data"][8:]) >= 28 else 1)
+            conta, sinal = mes >= desde, 1 if x["tipo"] == "receita" else -1
+        else:
+            continue
+        if conta:
+            depois += sinal * x["valor"]
+        else:
+            antes += sinal * x["valor"]
+    inicial = c["saldo_inicial"]
+    depois += max(inicial, min(antes, 0)) if inicial < 0 else min(inicial, max(antes, 0))
+    soltas = 0
+    for d in con.execute("SELECT * FROM fin_dividas"):
+        for n in range(d["qtd_parcelas"]):
+            mes = banco.somar_meses(d["data_inicio"][:7], n)
+            if (d["id"], mes) in lancadas:
+                continue
+            if mes >= desde:
+                depois -= d["valor_parcela"]
+            else:
+                soltas += d["valor_parcela"]
+    return max(0, -depois) + soltas
+
+
 @pytest.mark.parametrize("semente", range(12))
 def test_ordem_qualquer_a_conta_sempre_fecha(con, corrente, semente):
-    """O que falta do cartão = o que saiu dele - o que entrou + parcelas sem despesa, nunca negativo."""
+    """O que falta é sempre igual à conta feita por fora, e desfazer sempre volta ao ponto de partida."""
     r = random.Random(semente)
     cartao = banco.salvar_conta(con, "Cartão", "cartao", r.choice([0, 0, 90_00, -90_00]),
                                 fatura_desde="2026-12", **CARTAO)
     dividas.salvar(con, "Sofá", "2026-12-01", 60_00, 4, 5, cartao)
     dividas.salvar(con, "TV", "2027-02-01", 45_00, 3, 5, cartao)
-    dia = lambda: date.fromordinal(date(2026, 11, 6).toordinal() + r.randrange(110)).isoformat()
+    dia = lambda: date.fromordinal(date(2026, 10, 10).toordinal() + r.randrange(137)).isoformat()
     feitos = set()
 
     def aberta():
@@ -444,7 +549,7 @@ def test_ordem_qualquer_a_conta_sempre_fecha(con, corrente, semente):
 
     for _ in range(45):
         acao = r.choice(["compra", "compra", "estorno", "transferir", "transferir", "paguei", "paguei",
-                         "desfazer", "excluir", "editar"])
+                         "desfazer", "excluir", "editar", "saque", "mudar inicio"])
         lids = [x[0] for x in con.execute("SELECT id FROM fin_lancamentos")]
         pids = [x[0] for x in con.execute("SELECT id FROM fin_pagamentos")]
         if acao in ("compra", "estorno"):
@@ -461,6 +566,10 @@ def test_ordem_qualquer_a_conta_sempre_fecha(con, corrente, semente):
             assert _foto(con) == antes
             pid = apagar.pagar(con, item_id)
             assert (_item(con, item_id)["falta"], _item(con, item_id)["pagamento_id"]) == (0, pid)
+        elif acao == "saque":
+            _transferir(con, cartao, corrente, r.randrange(1, 100_00), data=dia())
+        elif acao == "mudar inicio":
+            _mudar_inicio(con, cartao, r.choice(["2026-12", "2027-01", "2027-02"]))
         elif acao == "desfazer" and pids:
             apagar.desfazer(con, r.choice(pids))
         elif acao == "excluir" and lids:
@@ -471,8 +580,7 @@ def test_ordem_qualquer_a_conta_sempre_fecha(con, corrente, semente):
             except ValueError:
                 pass
         feitos.add(acao)
-        # conta feita por fora: saldo do cartão e quantidade de parcelas que faltam em cada dívida
-        deve = max(0, -_saldo(con, cartao) + dividas.total_restante(con))
+        deve = _deve_por_fora(con, cartao)
         total = apagar.divida_total(con)
         assert total["total"] == total["cartoes"] + total["parcelas"] == deve
         # do_mes e proximos dizem o mesmo que a dívida total
@@ -577,6 +685,15 @@ def test_cartao_fora_do_saldo(con, caminho, corrente, cartao, fatura):
                                       "receitas_mes": 1000_00, "despesas_mes": 100_00}
     texto = tg.texto_saldo([], caminho)
     assert "Total: R$ 1.000,00" in texto and "Cartão: -R$ 100,00" in texto.replace("−", "-")
+
+
+def test_resumo_le_o_banco_uma_vez(con, caminho, fatura, monkeypatch):
+    leituras, original = [], apagar._carregar
+    monkeypatch.setattr(apagar, "_carregar", lambda c: leituras.append(1) or original(c))
+    resumo.patrimonio(con)
+    assert len(leituras) == 1
+    tg.texto_dividas([], caminho)
+    assert len(leituras) == 2
 
 
 def test_telegram_dividas_igual_ao_site(con, caminho, corrente, cartao):

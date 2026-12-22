@@ -19,6 +19,6 @@ def patrimonio(con) -> dict:
     banco.criar_tabelas(con)
     mes = banco.mes_atual()
     t = banco.totais_mes(con, mes)
-    return {"contas": saldo_contas(con), "dividas": apagar.divida_total(con)["total"],
-            "falta_mes": apagar.do_mes(con, mes)["falta"],
+    a_pagar, divida = apagar.mes_e_divida(con, mes)
+    return {"contas": saldo_contas(con), "dividas": divida["total"], "falta_mes": a_pagar["falta"],
             "receitas_mes": t["receitas"], "despesas_mes": t["despesas"]}
