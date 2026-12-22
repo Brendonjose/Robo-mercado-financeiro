@@ -159,7 +159,8 @@ def test_mesmo_alvo_confirmado_duas_vezes_e_recusado(con, corrente):
 
 @pytest.mark.parametrize("confirmado", [
     {0: ("lancamento", "999")}, {0: ("lancamento", "x")}, {0: ("item", "fatura:1:2026-12")}, {0: ("item", "")},
-    {0: ("parcela", "parcela:1:2026-12")}, {0: ("fatura", "1")}, {0: ("nada", "1")}, {7: ("lancamento", "1")}])
+    {0: ("parcela", "parcela:1:2026-12")}, {0: ("fatura", "1")}, {0: ("nada", "1")}, {7: ("lancamento", "1")},
+    {0: None}, {0: ()}, {0: "item"}, {0: ("item", "fixa:²:2026-12")}, {0: ("item", None)}])
 def test_confirmacao_invalida_nao_grava_nada(con, corrente, confirmado):
     with pytest.raises(importar.ErroImportacao):
         importar.importar(con, corrente, [_t("2026-12-10", -50_00, "a")], confirmado)
@@ -205,9 +206,12 @@ def _conferir_fatura_paga(con, corrente, cartao):
     assert _item(con, f"fatura:{cartao}:2027-01")["situacao"] == "paga"
 
 
+@pytest.mark.parametrize("descricao", ["Pagamento de fatura", "PIX ENVIADO", "BOLETO PAGO", "INT PAG TIT 123",
+                                       "PAGTO ELETRON COBRANCA NU PAGAMENTOS"])
 @pytest.mark.parametrize("ordem", ["conta primeiro", "cartao primeiro"])
-def test_pagamento_de_fatura_vira_transferencia_nas_duas_pontas(con, corrente, cartao, ordem):
-    arquivos = [(corrente, PAGA), (cartao, COMPRA + CREDITO)]
+def test_pagamento_de_fatura_vira_transferencia_nas_duas_pontas(con, corrente, cartao, ordem, descricao):
+    paga = [_t("2026-12-20", -300_00, descricao)]
+    arquivos = [(corrente, paga), (cartao, COMPRA + CREDITO)]
     if ordem == "cartao primeiro":
         arquivos.reverse()
     for conta_id, linhas in arquivos:
@@ -325,6 +329,94 @@ def test_pagamento_com_palavra_de_desconto_depois_nao_vira_receita(con, cartao):
               _t("2026-12-06", 1_00, "Desconto por pagamento antecipado")]
     r = importar.importar(con, cartao, linhas)
     assert (r["novos"], r["pagamentos_ignorados"]) == (1, 1)
+
+
+@pytest.mark.parametrize("descricao", [
+    "PAG*PADARIASUL", "PAG*Loja - estorno", "PAGTO ESTORNADO LOJA", "PAGAMENTO LOJA X ESTORNO",
+    "PAGAMENTO CANCELADO LOJA X", "Cancelamento pagamento loja", "Pagamento devolução Loja",
+    "Pagamento reembolsado", "Desconto por pagamento antecipado"])
+def test_devolucao_no_cartao_continua_receita(con, cartao, descricao):
+    r = importar.importar(con, cartao, [_t("2026-12-05", 40_00, descricao)])
+    assert (r["novos"], r["pagamentos_ignorados"]) == (1, 0)
+    assert _lancs(con)[0]["tipo"] == "receita"
+
+
+def test_credito_so_troca_despesa_comum_com_confirmacao(con, corrente, cartao):
+    importar.importar(con, corrente, [_t("2026-12-20", -300_00, "PIX ENVIADO")])
+    did = dividas.salvar(con, "Sofá", "2026-12-01", 300_00, 2, 20, corrente)
+    apagar.pagar(con, f"parcela:{did}:2026-12", corrente, "2026-12-21")     # parcela paga não é candidata
+    par = conciliar.propor(con, cartao, CREDITO)[0]
+    assert par["alvo"] == str(_lancs(con)[0]["id"]) and "PIX ENVIADO" in par["texto"]
+    assert importar.importar(con, cartao, CREDITO)["pagamentos_ignorados"] == 1
+    assert {x["tipo"] for x in _lancs(con)} == {"despesa"}
+
+
+@pytest.mark.parametrize("descricao", ["Pagamento de fatura", "BOLETO PAGO"])
+@pytest.mark.parametrize("com_credito", [False, True])
+def test_paguei_dias_depois_do_pagamento_de_verdade(con, corrente, cartao, descricao, com_credito):
+    """Pagou dia 12, clicou em "Paguei" dia 22: é a mesma transferência."""
+    credito = [_t("2026-12-12", 300_00, "Pagamento recebido")] if com_credito else []
+    importar.importar(con, cartao, COMPRA + credito)
+    apagar.pagar(con, f"fatura:{cartao}:2027-01", corrente, "2026-12-22")
+    lid = _lancs(con)[-1]["id"]
+    linhas = [_t("2026-12-12", -300_00, descricao)]
+    par = conciliar.propor(con, corrente, linhas)[0]
+    assert (par["acao"], par["alvo"]) == ("lancamento", str(lid))
+    assert "10 dias" in par["texto"]
+    _confirmar(con, corrente, linhas)
+    _conferir_fatura_paga(con, corrente, cartao)
+    # o crédito do cartão também ficou resolvido: outra saída igual não vira segundo pagamento
+    assert _pares(con, corrente, [_t("2026-12-13", -300_00, "Pix")]) == []
+
+
+def test_transferencia_de_outra_fatura_nao_serve(con, corrente, cartao):
+    """A de janeiro (paga em 22/12) não é o pagamento feito até o vencimento de dezembro, nem um de fevereiro."""
+    importar.importar(con, cartao, COMPRA)
+    apagar.pagar(con, f"fatura:{cartao}:2027-01", corrente, "2026-12-22")
+    for data in ("2026-12-04", "2027-01-20"):
+        assert _pares(con, corrente, [_t(data, -300_00, "Pagamento de fatura")]) == [(0, "fatura", str(cartao))]
+        assert _pares(con, corrente, [_t(data, -300_00, "Pix")]) == []
+
+
+def test_credito_longe_da_transferencia_e_proposto_mas_nao_ligado_sozinho(con, corrente, cartao):
+    importar.importar(con, cartao, COMPRA)
+    apagar.pagar(con, f"fatura:{cartao}:2027-01", corrente, "2026-12-22")
+    lid = str(_lancs(con)[-1]["id"])
+    importar.importar(con, corrente, [_t("2026-12-12", -300_00, "BOLETO PAGO")])
+    credito = [_t("2026-12-12", 300_00, "Pagamento recebido")]
+    assert _pares(con, cartao, credito) == [(0, "lancamento", lid)]         # e não a despesa do mesmo dia
+    assert importar.importar(con, cartao, credito)["pagamentos_ignorados"] == 1
+
+
+def test_dois_pagamentos_iguais_no_mesmo_dia(con, corrente, cartao):
+    importar.importar(con, cartao, COMPRA + COMPRA + CREDITO + CREDITO)
+    linhas = [_t("2026-12-20", -300_00, "PIX ENVIADO")] * 2
+    assert _pares(con, corrente, linhas) == [(0, "fatura", str(cartao)), (1, "fatura", str(cartao))]
+    _confirmar(con, corrente, linhas)
+    assert (_saldo(con, corrente), _saldo(con, cartao)) == (-600_00, 0)
+    assert _pares(con, corrente, [_t("2026-12-21", -300_00, "Outro Pix")]) == []
+
+
+def test_uma_transferencia_e_dois_creditos_iguais(con, corrente, cartao):
+    """Um dos créditos é a outra ponta da transferência; o outro ainda pede a saída dele."""
+    importar.importar(con, cartao, COMPRA + COMPRA + CREDITO + CREDITO)
+    lid = banco.lancar(con, "2026-12-20", "", 300_00, "transferencia", corrente, conta_destino_id=cartao)
+    linhas = [_t("2026-12-20", -300_00, "PIX ENVIADO")] * 2
+    assert sorted(p[1:] for p in _pares(con, corrente, linhas)) == [("fatura", str(cartao)), ("lancamento", str(lid))]
+    _confirmar(con, corrente, linhas)
+    assert (_saldo(con, corrente), _saldo(con, cartao)) == (-600_00, 0)
+
+
+def test_cartao_debito_nao_e_fatura(con, corrente, cartao):
+    for texto in ("PAGTO CARTAO DEBITO POSTO", "Pagamento cartão de débito posto"):
+        assert _pares(con, corrente, [_t("2026-12-20", -70_00, texto)]) == []
+
+
+def test_par_valido_mas_nao_proposto_e_recusado(con, corrente):
+    """O alvo existe e tem o mesmo valor, mas está longe demais: a tela não ofereceu esse par."""
+    lid = banco.lancar(con, "2026-10-10", "Feira", 50_00, "despesa", corrente)
+    with pytest.raises(importar.ErroImportacao, match="Envie o extrato de novo"):
+        importar.importar(con, corrente, [_t("2026-12-10", -50_00, "a")], {0: ("lancamento", str(lid))})
 
 
 # ---------------------------------------------------------------- parcela no cartão

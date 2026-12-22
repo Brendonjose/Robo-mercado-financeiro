@@ -159,6 +159,8 @@ def importar(con, conta_id: int, transacoes: list[dict],
         raise ErroImportacao("A conferência não corresponde a este arquivo. Envie o extrato de novo.")
     r = {"novos": 0, "duplicados": 0, "ignorados": 0, "ligados": 0, "pagamentos_ignorados": 0}
     with banco.transacao(con):
+        # propõe de novo, já com o banco travado: só vale o par que ainda seria sugerido agora
+        propostos = {p["i"]: p for p in conciliar.propor(con, conta_id, transacoes)} if confirmados else {}
         confirmadas, normais, creditos, transferencias, vistas = [], [], [], [], set()
         for i, (t, chave) in enumerate(zip(transacoes, chaves(conta_id, transacoes))):
             if t["valor"] == 0:
@@ -173,7 +175,7 @@ def importar(con, conta_id: int, transacoes: list[dict],
         # em ordem de data: a parcela mais antiga precisa ser paga antes da mais nova
         for i, t, chave in sorted(confirmadas, key=lambda x: x[1]["data"]):
             try:
-                lid = conciliar.aplicar(con, conta, t, chave, *confirmados[i])
+                lid = conciliar.aplicar(con, conta, conciliar.conferir(propostos, i, confirmados[i]), chave)
             except ValueError as e:
                 raise ErroImportacao(f"{_descrever(t)}: {e}") from None
             transferencias += [lid] if lid else []

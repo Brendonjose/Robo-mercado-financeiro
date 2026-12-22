@@ -7,7 +7,9 @@
 - "fatura": saída da conta que paga um cartão e vira transferência para ele (alvo: número do cartão).
 
 Vale mesma conta, mesmo valor e até 5 dias de diferença. Parcela de cartão não tem dia certo: vale a
-descrição parecida e a mesma fatura. Cada linha e cada alvo entram num par só; ganha a data mais próxima.
+descrição parecida e a mesma fatura. Transferência para cartão também vale fora dos 5 dias, se é da mesma
+fatura: ele pagou num dia e clicou em "Paguei" em outro. Cada linha e cada alvo entram num par só; ganha a
+data mais próxima.
 
 A chave da linha fica no lançamento. Uma transferência aparece em dois extratos: a segunda chave vai para
 `fin_extrato_visto`. O começo da chave é o número da conta, e diz qual das pontas já foi vista.
@@ -22,13 +24,17 @@ from cerebro.financas import apagar, banco, dividas, importar
 from comum.dinheiro import brl
 
 DIAS = 5
-SEM_DATA = DIAS + 1                       # par só pela descrição: perde para qualquer um com data
+# ordem dos pares que não têm a data próxima: perdem para qualquer um dentro dos 5 dias
+OUTRO_DIA = DIAS + 1                      # transferência da mesma fatura, em outro dia
+SEM_DATA = 1000                           # só pela descrição, ou despesa que talvez seja o pagamento
 PARECIDA = 0.5
 
-_PAGAMENTO = re.compile(r"\b(pagamentos?|pagto|pgto|pag)\b")
-# "Estorno de pagamento", "Desconto por pagamento antecipado": dinheiro devolvido, e não a fatura paga
-_DEVOLUCAO = re.compile(r"\b(estorn\w*|reembolso|devolucao|desconto|cashback)\b.*\b(pagamentos?|pagto|pgto|pag)\b")
-_CARTAO = re.compile(r"\bcartao\b(?! de debito)")
+# "PAG*LOJA" é nome de loja na maquininha, e não pagamento
+_PAGAMENTO = re.compile(r"\b(pagamentos?|pagto|pgto|pag)\b(?!\s*\*)")
+_DEVOLUCAO = re.compile(r"\b(estorn|devol|reembols|cancel)")
+# "Desconto por pagamento antecipado" é dinheiro devolvido; "Pagamento com desconto" é a fatura paga
+_DESCONTO = re.compile(r"\b(desconto|cashback)\b.*\b(pagamentos?|pagto|pgto|pag)\b")
+_CARTAO = re.compile(r"\bcartao\b(?! (de )?debito)")
 # palavras que não dizem de quem é a compra
 _COMUNS = {"parcela", "compra", "cartao", "credito", "pagamento", "das", "dos", "para", "com"}
 
@@ -38,7 +44,7 @@ def credito_de_pagamento(conta: dict, t: dict) -> bool:
     """Entrada no extrato do cartão que é o pagamento da fatura, e não um estorno."""
     texto = banco.normalizar(t["descricao"])
     return (conta["tipo"] == "cartao" and t["valor"] > 0 and bool(_PAGAMENTO.search(texto))
-            and not _DEVOLUCAO.search(texto))
+            and not _DEVOLUCAO.search(texto) and not _DESCONTO.search(texto))
 
 
 def _fala_de_fatura(descricao: str) -> bool:
@@ -94,22 +100,23 @@ def _ligar(con, lanc: dict, conta_id: int, t: dict, chave: str) -> None:
         con.execute("UPDATE fin_lancamentos SET chave_importacao = ? WHERE id = ?", (chave, lanc["id"]))
 
 
-def _creditos_sem_saida(con, valor: int, data: str) -> dict[int, dict]:
-    """Créditos de pagamento já vistos em cartões e ainda sem transferência: o mais próximo de cada cartão."""
-    achados: dict[int, dict] = {}
+def _creditos_sem_saida(con, valor: int, data: str) -> dict[int, list[dict]]:
+    """{cartão: créditos de pagamento já vistos e ainda sem transferência}, do mais próximo ao mais distante."""
+    achados: dict[int, list[dict]] = {}
     for r in con.execute("SELECT * FROM fin_extrato_visto WHERE lancamento_id IS NULL AND valor = ?", (valor,)):
         dias = _distancia(r["data"], data)
-        if dias <= DIAS and dias < achados.get(r["conta_id"], {"dias": DIAS + 1})["dias"]:
-            achados[r["conta_id"]] = {**dict(r), "dias": dias}
-    return achados
+        if dias <= DIAS:
+            achados.setdefault(r["conta_id"], []).append({**dict(r), "dias": dias})
+    return {cartao: sorted(cs, key=lambda c: c["dias"]) for cartao, cs in achados.items()}
 
 
-def _ligar_credito(con, lanc: dict) -> None:
-    """A transferência apareceu depois do crédito no cartão: ele deixa de estar sem saída."""
+def _ligar_credito(con, lanc: dict, data: str) -> None:
+    """A saída (na `data` do extrato) apareceu depois do crédito no cartão: ele deixa de estar sem saída."""
     cartao = lanc["conta_destino_id"]
-    credito = _creditos_sem_saida(con, lanc["valor"], lanc["data"]).get(cartao)
-    if credito and (lanc["id"], cartao) not in _pontas_vistas(con):
-        con.execute("UPDATE fin_extrato_visto SET lancamento_id = ? WHERE chave = ?", (lanc["id"], credito["chave"]))
+    creditos = _creditos_sem_saida(con, lanc["valor"], data).get(cartao)
+    if creditos and (lanc["id"], cartao) not in _pontas_vistas(con):
+        con.execute("UPDATE fin_extrato_visto SET lancamento_id = ? WHERE chave = ?",
+                    (lanc["id"], creditos[0]["chave"]))
 
 
 # ---------------------------------------------------------------- o que serve para cada linha
@@ -154,10 +161,13 @@ def _mes_da_fatura(conta: dict, data: str) -> str | None:
 
 
 def _vira_pagamento(contas: dict, conta: dict, lanc: dict, t: dict) -> bool:
-    """Pagamento de fatura que entrou como despesa num extrato importado sem conferir."""
+    """Despesa comum de uma conta que pode ser o pagamento do cartão, importado antes sem dar para saber.
+
+    A descrição não ajuda ("PIX ENVIADO", "BOLETO PAGO"): por isso só vale com confirmação.
+    """
     return (credito_de_pagamento(conta, t) and lanc["tipo"] == "despesa"
             and contas[lanc["conta_id"]]["tipo"] != "cartao" and not lanc["divida_id"] and not lanc["fixa_id"]
-            and lanc["origem"] != "investimento" and _fala_de_fatura(lanc["descricao"]))
+            and lanc["origem"] != "investimento")
 
 
 def _mesma_ponta(contas: dict, conta: dict, lanc: dict, t: dict) -> bool:
@@ -185,6 +195,26 @@ def _dias_do_lancamento(conta: dict, lanc: dict, t: dict, parecida: float) -> in
     return dias if dias <= DIAS else None
 
 
+def _da_mesma_fatura(contas: dict, lanc: dict, data: str) -> bool:
+    """A transferência para o cartão e a linha do extrato, em dias distantes, são do pagamento da mesma fatura?
+
+    A linha tem de cair depois do vencimento da fatura anterior e até 5 dias depois do vencimento desta
+    (ou da própria transferência, se foi paga com atraso). Cartão sem os dias da fatura: mesmo mês.
+    """
+    cartao = contas.get(lanc["conta_destino_id"])
+    if lanc["tipo"] != "transferencia" or cartao["tipo"] != "cartao":
+        return False
+    if not (cartao["dia_fechamento"] and cartao["dia_vencimento"]):
+        return lanc["data"][:7] == data[:7]
+    mes = lanc["ref_mes"]
+    if not mes:                                         # digitada à mão: a próxima a vencer
+        mes = lanc["data"][:7]
+        if apagar.vencimento(cartao, mes) < lanc["data"]:
+            mes = banco.somar_meses(mes, 1)
+    limite = date.fromisoformat(max(apagar.vencimento(cartao, mes), lanc["data"])) + timedelta(days=DIAS)
+    return apagar.vencimento(cartao, banco.somar_meses(mes, -1)) < data <= limite.isoformat()
+
+
 def _cartao_da_descricao(contas: dict, descricao: str) -> dict | None:
     """Cartão citado na descrição; sem citação, o único que existe."""
     if not _fala_de_fatura(descricao):
@@ -208,23 +238,28 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
 
     for i, t in linhas:
         valor = abs(t["valor"])
-        ja_pagos = set()                                # cartões com transferência já lançada para esta linha
+        ja_pagos: dict[int, int] = {}                   # cartão -> transferências que servem e ainda sem crédito
         for r in con.execute("SELECT * FROM fin_lancamentos WHERE valor = ? ORDER BY id", (valor,)):
             lanc = dict(r)
             if (lanc["id"], conta["id"]) in vistas or not _mesma_ponta(contas, conta, lanc, t):
                 continue
             parecida = _semelhanca(lanc["descricao"], t["descricao"])
             dias = _dias_do_lancamento(conta, lanc, t, parecida)
-            if dias is None:
-                continue
+            distancia = _distancia(lanc["data"], t["data"])
             nome = lanc["descricao"] or banco.TIPOS_LANC[lanc["tipo"]]
             texto = f"Já lançado: {nome}, {_dia(lanc['data'])}, {brl(valor)}."
+            if dias is None:
+                if not _da_mesma_fatura(contas, lanc, t["data"]):
+                    continue
+                dias = OUTRO_DIA + distancia
+                texto += f" No extrato está em {_dia(t['data'])}: {distancia} dias de diferença."
             if lanc["tipo"] == "despesa" and t["valor"] > 0:
                 texto = (f"{nome}, {_dia(lanc['data'])}, {brl(valor)}, está como despesa em "
                          f"{contas[lanc['conta_id']]['nome']}. Vira pagamento do cartão {conta['nome']}.")
                 dias += SEM_DATA                        # só se não houver uma transferência de verdade
-            elif lanc["tipo"] == "transferencia" and t["valor"] < 0:
-                ja_pagos.add(lanc["conta_destino_id"])
+                parecida = float(_fala_de_fatura(lanc["descricao"]))
+            elif lanc["tipo"] == "transferencia" and (lanc["id"], lanc["conta_destino_id"]) not in vistas:
+                ja_pagos[lanc["conta_destino_id"]] = ja_pagos.get(lanc["conta_destino_id"], 0) + 1
             candidato(i, t, dias, parecida, "lancamento", str(lanc["id"]), texto)
         if t["valor"] > 0:
             continue
@@ -248,15 +283,15 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
             candidato(i, t, dias, parecida, "fatura", str(cartao["id"]),
                       f"Pagamento do cartão {cartao['nome']}, {brl(valor)}: {porque}.", unico)
 
-        creditos = _creditos_sem_saida(con, valor, t["data"])
-        for cartao_id, c in creditos.items():
-            if cartao_id in ja_pagos:                   # o crédito é a outra ponta dela
-                continue
-            fatura(contas[cartao_id], c["dias"], 1, ("credito", c["chave"]),
-                   f"o extrato do cartão mostra a entrada em {_dia(c['data'])}")
+        # cada transferência que já existe é a saída de um dos créditos: só os outros pedem uma nova
+        creditos = {c: cs[ja_pagos.get(c, 0):] for c, cs in _creditos_sem_saida(con, valor, t["data"]).items()}
+        for cartao_id, cs in creditos.items():
+            for c in cs:
+                fatura(contas[cartao_id], c["dias"], 1, ("credito", c["chave"]),
+                       f"o extrato do cartão mostra a entrada em {_dia(c['data'])}")
         for x in perto:
             # com o crédito à vista, é ele que diz qual linha pagou a fatura
-            if x["origem"] == "fatura" and x["conta_id"] not in creditos:
+            if x["origem"] == "fatura" and not creditos.get(x["conta_id"]):
                 fatura(contas[x["conta_id"]], _distancia(x["vencimento"], t["data"]),
                        float(_fala_de_fatura(t["descricao"])), ("fatura", x["id"]),
                        f"é o que falta da fatura que vence em {_dia(x['vencimento'])}")
@@ -295,72 +330,51 @@ def propor(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- gravar um par confirmado
-def _numero(alvo: str) -> int:
-    if not re.fullmatch(r"\d{1,15}", str(alvo), flags=re.ASCII):
-        raise ValueError("par inválido.")
-    return int(alvo)
-
-
 def _lancamento(con, lid: int) -> dict:
     return dict(con.execute("SELECT * FROM fin_lancamentos WHERE id = ?", (lid,)).fetchone())
 
 
-def aplicar(con, conta: dict, t: dict, chave: str, acao: str, alvo: str) -> int | None:
-    """Liga a linha ao alvo, sem fechar a transação. ValueError se o alvo mudou desde a proposta.
+def conferir(propostos: dict[int, dict], i: int, confirmado) -> dict:
+    """O par proposto agora para a linha `i`, se é o mesmo que a pessoa confirmou; senão ValueError."""
+    par = propostos.get(i)
+    if not par or not isinstance(confirmado, (tuple, list)) or tuple(confirmado) != (par["acao"], par["alvo"]):
+        raise ValueError("este par não vale mais ou não foi sugerido. Envie o extrato de novo e confira.")
+    return par
+
+
+def aplicar(con, conta: dict, par: dict, chave: str) -> int | None:
+    """Grava um par que passou por `conferir` nesta mesma transação (não fecha a transação).
 
     Devolve o número da transferência nova para um cartão: quem chama passa para
     `apagar.registrar_transferencia` depois de gravar as compras do arquivo.
     """
+    t, acao, alvo = par["transacao"], par["acao"], par["alvo"]
     valor = abs(t["valor"])
     if acao == "lancamento":
-        return _aplicar_lancamento(con, conta, t, chave, _numero(alvo))
-    if t["valor"] > 0:
-        raise ValueError("entrada de dinheiro não paga uma conta.")
+        return _aplicar_lancamento(con, conta, t, chave, int(alvo))
     if acao == "item":
-        partes = str(alvo).split(":")
-        if len(partes) != 3 or partes[0] not in ("parcela", "fixa"):
-            raise ValueError("par inválido.")
-        item = next((i for i in apagar.do_mes(con, partes[2])["itens"] if i["id"] == alvo), None)
-        if item and item["falta"] and item["falta"] != valor:
-            raise ValueError(f"{item['descricao']} agora é de {brl(item['falta'])}. Envie o extrato de novo.")
         pagamento_id = apagar.pagar_sem_fechar(con, alvo, conta["id"], t["data"])
         con.execute("UPDATE fin_lancamentos SET chave_importacao = ? WHERE id = "
                     "(SELECT lancamento_id FROM fin_pagamentos WHERE id = ?)", (chave, pagamento_id))
         return None
     if acao == "parcela":
-        parcelas = _APagar(con).parcelas_do_cartao(conta, t["data"]) if conta["tipo"] == "cartao" else []
-        p = next((p for p in parcelas if p["id"] == alvo and p["valor"] == valor), None)
-        if not p:
-            raise ValueError("a parcela já foi lançada ou mudou. Envie o extrato de novo.")
-        banco.lancar(con, t["data"], t["descricao"] or p["descricao"], valor, "despesa", conta["id"],
-                     categoria=dividas.CATEGORIA, divida_id=p["divida_id"], origem="importacao",
-                     chave_importacao=chave, ref_mes=p["mes"], commit=False)
+        _, divida_id, mes = alvo.split(":")
+        banco.lancar(con, t["data"], t["descricao"], valor, "despesa", conta["id"], categoria=dividas.CATEGORIA,
+                     divida_id=int(divida_id), origem="importacao", chave_importacao=chave, ref_mes=mes,
+                     commit=False)
         return None
-    if acao == "fatura":
-        cartao = banco.conta(con, _numero(alvo))
-        if not cartao or cartao["tipo"] != "cartao" or conta["tipo"] == "cartao":
-            raise ValueError("escolha um cartão para este pagamento.")
-        lid = banco.lancar(con, t["data"], t["descricao"], valor, "transferencia", conta["id"],
-                           conta_destino_id=cartao["id"], origem="importacao", chave_importacao=chave, commit=False)
-        _ligar_credito(con, _lancamento(con, lid))
-        return lid
-    raise ValueError("par inválido.")
+    lid = banco.lancar(con, t["data"], t["descricao"], valor, "transferencia", conta["id"],
+                       conta_destino_id=int(alvo), origem="importacao", chave_importacao=chave, commit=False)
+    _ligar_credito(con, _lancamento(con, lid), t["data"])
+    return lid
 
 
 def _aplicar_lancamento(con, conta: dict, t: dict, chave: str, lid: int) -> int | None:
-    contas = {c["id"]: c for c in banco.contas(con, so_ativas=False)}
-    linha = con.execute("SELECT * FROM fin_lancamentos WHERE id = ?", (lid,)).fetchone()
-    if not linha or not _mesma_ponta(contas, conta, dict(linha), t):
-        raise ValueError("o lançamento mudou ou foi apagado. Envie o extrato de novo.")
-    if (lid, conta["id"]) in _pontas_vistas(con):
-        raise ValueError("este lançamento já está ligado a outra linha do extrato.")
-    lanc = dict(linha)
+    lanc = _lancamento(con, lid)
     _ligar(con, lanc, conta["id"], t, chave)
-    if lanc["tipo"] == "transferencia":
-        if lanc["conta_destino_id"] != conta["id"]:
-            _ligar_credito(con, _lancamento(con, lid))
-        return None
-    if t["valor"] > 0 and lanc["tipo"] == "despesa":
+    if lanc["tipo"] == "transferencia" and lanc["conta_destino_id"] != conta["id"]:
+        _ligar_credito(con, _lancamento(con, lid), t["data"])
+    elif lanc["tipo"] == "despesa" and t["valor"] > 0:
         con.execute("UPDATE fin_lancamentos SET tipo = 'transferencia', categoria = 'Transferência', "
                     "conta_destino_id = ? WHERE id = ?", (conta["id"], lid))
         return lid
@@ -370,13 +384,14 @@ def _aplicar_lancamento(con, conta: dict, t: dict, chave: str, lid: int) -> int 
 def guardar_creditos(con, conta: dict, creditos: list[tuple[int, dict, str]]) -> int:
     """Pagamentos do extrato do cartão que ninguém conferiu: nunca viram receita.
 
-    Liga à transferência que já existe (não mexe em dinheiro) ou guarda como já visto. Devolve quantos ligou.
+    Liga à transferência que já existe a até 5 dias (não mexe em dinheiro) ou guarda como já visto. Devolve
+    quantos ligou.
     """
     pares = {p["i"]: int(p["alvo"]) for p in _pares(con, conta, [(i, t) for i, t, _ in creditos])}
     ligados = 0
     for i, t, chave in creditos:
         lanc = _lancamento(con, pares[i]) if i in pares else None
-        if lanc and lanc["tipo"] == "transferencia":
+        if lanc and lanc["tipo"] == "transferencia" and _distancia(lanc["data"], t["data"]) <= DIAS:
             _ligar(con, lanc, conta["id"], t, chave)
             ligados += 1
         else:                                           # virar despesa em transferência só com confirmação
