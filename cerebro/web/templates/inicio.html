@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% block titulo %}Início{% endblock %}
+{% block classe %}{% endblock %}
+
+{% block topo %}
+<section class="topo" aria-label="Resumo">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Falta pagar em {{ mes_atual|mes }}</h1>
+      <p class="topo-numero">{{ do_mes.falta|dinheiro }}</p>
+      {% if do_mes.total %}
+      <div class="andamento" role="img" aria-label="{{ (100 * do_mes.pago / do_mes.total)|round|int }}% do mês já pago"><i style="width:{{ '%.1f'|format(100 * do_mes.pago / do_mes.total) }}%"></i></div>
+      <p class="topo-nota">Já pagou {{ do_mes.pago|dinheiro }} de {{ do_mes.total|dinheiro }}{% if atrasadas_hoje %}<span class="topo-alerta">{{ icone('alerta') }}{{ atrasadas_hoje }} {{ 'conta atrasada' if atrasadas_hoje == 1 else 'contas atrasadas' }}</span>{% endif %}</p>
+      {% else %}
+      <p class="topo-nota">Nenhuma conta para este mês.</p>
+      {% endif %}
+    </div>
+    <div class="topo-outros">
+      {% call p.numero('Patrimônio investido', investido.valor_atual) %}
+        {%- if tem_carteira %}Rendeu {{ rendimento_ano.valor|dinheiro(true) }} ({{ rendimento_ano.pct|pct }}) em {{ ano }}{% if provento_antigo %}, sem os proventos depois de {{ provento_antigo|data }}{% endif %}{% else %}Nada lançado ainda{% endif -%}
+      {% endcall %}
+      {% call p.numero('Saldo nas contas', saldo) %}
+        {%- if contas_com_saldo %}Em {{ contas_com_saldo }} {{ 'conta' if contas_com_saldo == 1 else 'contas' }}, sem os cartões{% else %}Nenhum saldo informado{% endif -%}
+      {% endcall %}
+      {% call p.numero('Dividendos de ' ~ mes_atual|mes, dividendos_mes.recebido) %}
+        {%- if dividendos_mes.previsto %}Previsto: mais {{ dividendos_mes.previsto|dinheiro }}{% elif dividendos_mes.recebido %}Já recebidos{% else %}Nada recebido até agora{% endif -%}
+      {% endcall %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block conteudo %}
+<div class="grade">
+
+  {% set nota_lista %}{% set n = lista.a_vista|length + lista.restante|length %}{% if n %}{{ n }} {{ 'conta, faltam' if n == 1 else 'contas, faltam' }} {{ lista_total.falta|dinheiro }}{% elif lista.pagas %}Total de {{ lista_total.total|dinheiro }}{% endif %}{% endset %}
+  {% call p.bloco('A pagar em ' ~ mes|mes, nota_lista, 'larga-7', 'a-pagar', true) %}
+  <nav class="passador" aria-label="Escolher o mês">
+    <a class="botao-icone" data-filtro href="/?mes={{ mes_antes }}" aria-label="Mês anterior, {{ mes_antes|mes }}" title="{{ mes_antes|mes|capitalize }}">{{ icone('antes') }}</a>
+    <a class="botao-icone" data-filtro href="/?mes={{ mes_depois }}" aria-label="Mês seguinte, {{ mes_depois|mes }}" title="{{ mes_depois|mes|capitalize }}">{{ icone('depois') }}</a>
+  </nav>
+  {% if mes != mes_atual %}<p class="passador-hoje"><a data-filtro href="/?mes={{ mes_atual }}">Voltar para {{ mes_atual|mes }}</a></p>{% endif %}
+  {% if lista.a_vista or lista.pagas %}
+    {% if lista.a_vista %}
+    <ul class="contas">{% for i in lista.a_vista %}{{ p.item_pagar(i) }}{% endfor %}</ul>
+    {% if lista.restante %}
+    <details class="dobra"><summary>Ver {{ 'a outra conta' if lista.restante|length == 1 else 'as outras ' ~ lista.restante|length ~ ' contas' }}</summary>
+      <ul class="contas">{% for i in lista.restante %}{{ p.item_pagar(i) }}{% endfor %}</ul></details>
+    {% endif %}
+    {% else %}<p class="tudo-pago">Tudo pago em {{ mes|mes }}.</p>{% endif %}
+    {% if lista.pagas %}
+    <details class="dobra"><summary>Ver {{ 'a conta já paga' if lista.pagas|length == 1 else 'as ' ~ lista.pagas|length ~ ' contas já pagas' }}</summary>
+      <ul class="contas">{% for i in lista.pagas %}{{ p.item_pagar(i) }}{% endfor %}</ul></details>
+    {% endif %}
+  {% else %}
+    {% for m in menu if m.chave == 'gastos' %}{{ p.vazio('Nenhuma conta para pagar em ' ~ mes|mes ~ '. Cadastre suas dívidas e contas para ver aqui o que falta.', '/apagar' if '/apagar' in rotas else m.href ~ '#dividas', 'Cadastrar uma dívida') }}{% endfor %}
+  {% endif %}
+  {% endcall %}
+
+  {% set sub_proximos %}{% if divida.total %}Sua dívida total é de {{ divida.total|dinheiro }}{% endif %}{% endset %}
+  {% call p.bloco('Próximos meses', sub_proximos, 'larga-5', 'proximos') %}
+  <form id="filtro-mes" data-filtros="#a-pagar, #proximos" action="/"><input type="hidden" name="mes" value="{{ mes }}"></form>
+  {{ p.grafico('barras', '/dados/proximos', 'grafico-proximos', 'Quanto falta pagar em cada um dos próximos 12 meses', 396, deitado=true, clique='mes', fixo=true) }}
+  {% endcall %}
+
+  {% call p.bloco('Evolução do patrimônio', '', 'larga-12', 'evolucao') %}
+  {% if tem_carteira or saldo %}
+  <form class="filtros" data-filtros="#evolucao" action="/">
+    {{ p.periodo(periodos, p_atual, de, ate) }}
+    <div class="filtros-listas">
+    {{ p.lista('serie', series.items(), serie, 'O que mostrar') }}
+    {{ p.lista('passo', passos.items(), passo, 'Um ponto por dia, mês ou ano') }}
+    </div>
+  </form>
+  <div class="numeros">
+    {{ p.numero('Valor no fim do período', none, chave='valor') }}
+    <div class="indicador" data-se="rendeu"><p class="indicador-rotulo">Rendeu no período</p>
+      <p class="indicador-valor">{{ none|dinheiro(true, 'rendeu') }} <span class="indicador-pct" data-pct="rendeu_pct"></span></p></div>
+  </div>
+  {{ p.aviso_provento(provento_antigo, 'O rendimento e a comparação com o CDI estão sem os proventos depois dessa data.') }}
+  {% if precos_parados %}<p class="lembrete">{{ icone('alerta') }}<span>Preços parados em {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. A tela usa o último preço conhecido. <a href="/investimentos">Atualizar cotações</a></span></p>{% endif %}
+  {{ p.grafico('linha', '/dados/evolucao', 'grafico-evolucao', 'Evolução do patrimônio no período escolhido', 320) }}
+  {% else %}
+  {{ p.vazio('Você ainda não lançou investimentos. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra.', '/investimentos/importar', 'Importar investimentos') }}
+  {% endif %}
+  {% endcall %}
+
+  {% set sub_dividendos %}{% if dividendos_12m or dividendos_proximo.previsto %}Recebeu {{ dividendos_12m|dinheiro }} em 12 meses. Previsto para {{ ano + 1 }}: {{ dividendos_proximo.previsto|dinheiro }}{% endif %}{% endset %}
+  {% call p.bloco('Dividendos', sub_dividendos, 'larga-7', 'dividendos') %}
+  {% if sub_dividendos %}
+  {{ p.aviso_provento(provento_antigo, 'O que entrou depois não aparece aqui.') }}
+  {{ p.grafico('barras', '/dados/dividendos', 'grafico-dividendos', 'Dividendos recebidos e previstos por mês', 260) }}
+  {% else %}
+  {{ p.vazio('Nenhum dividendo recebido ou previsto ainda.', '/investimentos#lancar-provento', 'Lançar um dividendo') }}
+  {% endif %}
+  {% endcall %}
+
+  {% set sub_alocacao %}{% if tem_carteira %}Total de {{ investido.valor_atual|dinheiro }}{% endif %}{% endset %}
+  {% call p.bloco('Onde está investido', sub_alocacao, 'larga-5 estica', 'alocacao') %}
+  {% if tem_carteira %}{{ p.grafico('alocacao', '/dados/alocacao', 'grafico-alocacao', 'Quanto há em cada tipo de investimento') }}
+  {% else %}{{ p.vazio('A divisão entre ações, fundos e renda fixa aparece depois da primeira compra.', '/investimentos#lancar', 'Lançar uma compra') }}{% endif %}
+  {% endcall %}
+
+</div>
+{% endblock %}

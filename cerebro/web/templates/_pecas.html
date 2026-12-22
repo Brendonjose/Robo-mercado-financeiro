@@ -1,0 +1,82 @@
+{# Peças das páginas novas. No alto do template:  {% import "_pecas.html" as p with context %}
+   Dinheiro é sempre em centavos. Exemplos de uso em inicio.html; os atributos dos gráficos estão no alto de graficos.js. #}
+
+{# Número com rótulo. chave: o gráfico troca o valor quando o filtro muda. #}
+{% macro numero(rotulo, centavos, classe='', chave='', sinal=false, de='') %}
+<div class="indicador {{ classe }}">
+  <p class="indicador-rotulo">{{ rotulo }}</p>
+  <p class="indicador-valor">{{ centavos|dinheiro(sinal, chave, de) }}</p>
+  {% if caller %}<p class="indicador-nota">{{ caller() }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{# Bloco branco com título. Uso: {% call p.bloco('Título', 'explicação') %} ... {% endcall %}
+   troca=true (precisa de id): o servidor refaz este bloco quando o filtro muda. #}
+{% macro bloco(titulo, sub='', classe='', id='', troca=false) %}
+<section class="bloco {{ classe }}" data-bloco{% if id %} id="{{ id }}"{% endif %}{% if troca %} data-troca{% endif %}>
+  <h2>{{ titulo }}</h2>
+  {% if sub %}<p class="sub">{{ sub }}</p>{% endif %}
+  {{ caller() }}
+</section>
+{% endmacro %}
+
+{# Escolha única em botões. opcoes: [(valor, rótulo)]. form: id do formulário, se estiver fora dele. #}
+{% macro chips(nome, opcoes, atual, rotulo='', form='') %}
+<fieldset class="chips">
+  {% if rotulo %}<legend class="so-leitor">{{ rotulo }}</legend>{% endif %}
+  {% for valor, texto in opcoes %}
+  <label><input type="radio" name="{{ nome }}" value="{{ valor }}"{% if form %} form="{{ form }}"{% endif %}{% if valor|string == atual|string %} checked{% endif %}><span>{{ texto }}</span></label>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{# Lista suspensa de filtro. opcoes: [(valor, rótulo)]. #}
+{% macro lista(nome, opcoes, atual, rotulo) %}
+<label class="filtro-lista"><span class="so-leitor">{{ rotulo }}</span>
+  <select name="{{ nome }}" aria-label="{{ rotulo }}">{% for valor, texto in opcoes %}<option value="{{ valor }}"{% if valor|string == atual|string %} selected{% endif %}>{{ texto }}</option>{% endfor %}</select>
+</label>
+{% endmacro %}
+
+{# Período: os botões e, em "Escolher datas", os dois campos de data. #}
+{% macro periodo(periodos, p, de='', ate='') %}
+{{ chips('p', periodos, p, 'Período') }}
+<div class="datas" data-so-se="p=datas"{% if p != 'datas' %} hidden{% endif %}>
+  <label>De <input type="date" name="de" value="{{ de }}"></label>
+  <label>Até <input type="date" name="ate" value="{{ ate }}"></label>
+</div>
+{% endmacro %}
+
+{# Uma conta a pagar (item de apagar.do_mes). Precisa de `hoje` (AAAA-MM-DD) no contexto.
+   Com {% call p.item_pagar(item) %}botão{% endcall %} dá para pôr uma ação à direita. #}
+{% macro item_pagar(item) %}
+{% set texto, tom = situacao(item, hoje) %}
+{% set nome %}<span class="conta-nome">{{ item.descricao }}</span>{% endset %}
+<li class="conta{{ ' conta-paga' if item.situacao == 'paga' }}">
+  <span class="conta-dia"><b>{{ item.vencimento[8:10] }}</b>{{ item.vencimento|mes_curto }}</span>
+  <span class="conta-texto">
+    {% if '/apagar' in rotas %}<a href="/apagar?mes={{ item.mes }}">{{ nome }}</a>{% else %}{{ nome }}{% endif %}
+    <span class="conta-detalhe">{{ item.detalhe[:1]|upper }}{{ item.detalhe[1:] }}{% if item.conta and item.origem != 'fatura' %}, {{ item.conta }}{% endif %}</span>
+  </span>
+  {% if texto %}<span class="etiqueta {{ tom }}">{{ texto }}</span>{% endif %}
+  <span class="conta-valor">{{ (item.falta or item.valor)|dinheiro }}{% if item.falta and item.pago %}<small class="conta-de">de {{ item.valor|dinheiro }}</small>{% endif %}</span>
+  {% if caller %}<span class="conta-acao">{{ caller() }}</span>{% endif %}
+</li>
+{% endmacro %}
+
+{# Tela ou bloco sem dado: diz o que fazer. #}
+{% macro vazio(texto, link='', rotulo='') %}
+<div class="vazio"><p>{{ texto }}</p>{% if link %}<p><a class="botao secundario" href="{{ link }}">{{ rotulo }}</a></p>{% endif %}</div>
+{% endmacro %}
+
+{# Gráfico. tipo: linha, barras, alocacao ou variacao. url: /dados/... descricao: para leitor de tela.
+   altura em px. clique: campo do filtro que recebe a barra tocada. fixo: não pede dado de novo no filtro. #}
+{% macro grafico(tipo, url, id, descricao='', altura=280, deitado=false, clique='', fixo=false) %}
+<div class="grafico" id="{{ id }}" data-grafico="{{ tipo }}" data-url="{{ url }}" data-altura="{{ altura }}"{% if deitado %} data-deitado{% endif %}{% if clique %} data-clique="{{ clique }}"{% endif %}{% if fixo %} data-fixo{% endif %}>
+  <div class="grafico-tela" role="img" aria-label="{{ descricao }}"{% if tipo in ('linha', 'barras') %} style="min-height:{{ altura }}px"{% endif %}></div>
+</div>
+{% endmacro %}
+
+{# Aviso de provento velho, ao lado de rendimento e dividendos. #}
+{% macro aviso_provento(ultimo, complemento) %}
+{% if ultimo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ ultimo|data }}. {{ complemento }} <a href="/investimentos/importar">Importar da B3</a></span></p>{% endif %}
+{% endmacro %}

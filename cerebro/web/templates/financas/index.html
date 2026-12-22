@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block titulo %}Finanças{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="/static/financas.css">{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="{{ estatico('financas.css') }}">{% endblock %}
 {% block conteudo %}
 <h1>Finanças</h1>
 <p class="sub">Contas, gastos do mês e dívidas parceladas. Também dá para lançar pelo Telegram: <code>/gasto 50 mercado nubank</code>.</p>
@@ -14,7 +14,7 @@
 </dl>
 <p class="discreto fin-nota">Receitas, despesas e sobra referem-se a {{ nome_mes }}. Transferências entre suas contas não contam.</p>
 
-<h2>Lançar</h2>
+<h2 id="lancar">Lançar</h2>
 <form method="post" action="/financas/lancamentos" class="formulario fin-lancar">
   <label class="campo"><span>Tipo</span>
     <select name="tipo">

@@ -1,0 +1,203 @@
+"""Dados dos gráficos em JSON (/dados/*). O navegador só desenha: toda conta vem dos módulos de cálculo.
+
+Dinheiro sempre em centavos. Formato comum das respostas:
+- `eixo` (AAAA-MM-DD ou AAAA-MM) e `series` [{nome, cor, estilo, valores}] para linha e barras;
+- `itens` para lista, alocação e variação;
+- `numeros`: totais que a página mostra ao lado do gráfico (data-valor);
+- `frase`: preenchida quando não há o que desenhar; a tela mostra a frase no lugar do gráfico;
+- `nota`: explicação curta para mostrar embaixo.
+Filtro inválido é ignorado. `/api/*` não pode ser usado aqui: o Caddy manda para a API do robô.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date
+
+from fastapi import APIRouter
+
+from cerebro.financas import apagar, banco as fin
+from cerebro.investimentos import banco as inv
+from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.web import consulta_gastos, filtros
+from cerebro.web.base import data_br, mes_por_extenso
+from comum import pessoal_db
+
+router = APIRouter(prefix="/dados")
+
+ORIGENS = {"parcela": "Parcelas", "fixa": "Contas fixas", "fatura": "Faturas de cartão"}
+SITUACOES = {"atrasada": "Atrasadas", "a pagar": "A pagar", "paga": "Pagas"}
+PASSOS = {"dia": "Por dia", "mes": "Por mês", "ano": "Por ano"}
+SERIES = {"investido": "Investimentos", "total": "Investimentos + saldo", "liquido": "Total menos dívidas"}
+NOMES_TIPO = {"FII": "Fundos imobiliários"}
+CORES_TIPO = {tipo: f"c{n}" for n, tipo in enumerate(inv.TIPOS_ATIVO, start=1)}
+NOTA_PREVISTO = "Estimativa, valor bruto. O mês é aproximado."
+
+
+@contextmanager
+def abrir():
+    """Banco pessoal com as tabelas de finanças e de investimentos."""
+    with fin.sessao() as con:
+        inv.criar_tabelas(con)
+        yield con
+
+
+def _resposta(numeros: dict, frase: str | None = None, **campos) -> dict:
+    return {"numeros": numeros, "frase": frase, "nota": campos.pop("nota", None), **campos}
+
+
+def _filtros_apagar(conta, origem, situacao) -> dict:
+    return {"conta_id": filtros.inteiro(conta), "origem": filtros.escolha(origem, ORIGENS),
+            "situacao": filtros.escolha(situacao, SITUACOES)}
+
+
+# ---------------------------------------------------------------- a pagar
+@router.get("/apagar")
+def a_pagar(mes: str = "", conta: str = "", origem: str = "", situacao: str = ""):
+    m = filtros.mes(mes)
+    with abrir() as con:
+        r = apagar.do_mes(con, m, **_filtros_apagar(conta, origem, situacao))
+    frase = None if r["itens"] or r["atrasadas"] else f"Nenhuma conta para pagar em {mes_por_extenso(m)}."
+    return _resposta({k: r[k] for k in ("falta", "pago", "total")}, frase, mes=m, itens=r["itens"],
+                     atrasadas=r["atrasadas"])
+
+
+@router.get("/proximos")
+def proximos(conta: str = "", origem: str = "", situacao: str = ""):
+    with abrir() as con:
+        meses = apagar.proximos(con, fin.mes_atual(), **_filtros_apagar(conta, origem, situacao))
+        divida = apagar.divida_total(con)
+    serie = lambda nome, chave, **extra: {"nome": nome, "valores": [m[chave] for m in meses], **extra}  # noqa: E731
+    return _resposta({"divida": divida["total"], "parcelas": divida["parcelas"], "cartoes": divida["cartoes"]},
+                     None if any(m["total"] for m in meses) else "Nada a pagar nos próximos 12 meses.",
+                     nota="Toque num mês para ver as contas dele. Soma parcelas, contas fixas e o que já está nas "
+                          "faturas; gasto futuro no cartão não entra.",
+                     eixo=[m["mes"] for m in meses],
+                     series=[serie("Falta pagar", "falta", cor="c1"), serie("Já pago", "pago", so_tabela=True),
+                             serie("Total do mês", "total", so_tabela=True)])
+
+
+# ---------------------------------------------------------------- investimentos
+def _evolucao_total(con, serie: str, de: str | None, ate: str, passo: str) -> dict:
+    pontos = evolucao.total(con, de, ate, passo)
+    primeira = next(iter(evolucao.total(con, None, None)), None)
+    nota = frase = None
+    if primeira:
+        nota = (f"Saldo e dívidas só têm dado desde {data_br(primeira['data'])}, quando o sistema começou a "
+                "guardar uma foto por dia.")
+    if len(pontos) < 2:
+        frase = ("O saldo e as dívidas passam a ser guardados uma vez por dia. " + (
+            f"Há dado desde {data_br(primeira['data'])}; escolha um período com pelo menos dois dias."
+            if primeira else "O gráfico aparece depois de dois dias."))
+    return _resposta({"valor": pontos[-1][serie] if pontos else None, "rendeu": None, "rendeu_pct": None}, frase,
+                     nota=nota, eixo=[x["data"] for x in pontos],
+                     series=[{"nome": SERIES[serie], "cor": "c1", "estilo": "area",
+                              "valores": [x[serie] for x in pontos]}])
+
+
+@router.get("/evolucao")
+def evolucao_(p: str = "", de: str = "", ate: str = "", passo: str = "", tipo: str = "", ativo: str = "",
+              serie: str = ""):
+    inicio, fim = filtros.periodo(p, de, ate)
+    passo = filtros.escolha(passo, PASSOS, "dia")
+    serie = filtros.escolha(serie, SERIES, "investido")
+    tipos = [tipo] if tipo in inv.TIPOS_ATIVO else None
+    tickers = [ativo.strip()] if ativo.strip() else None
+    with abrir() as con:
+        if serie != "investido":
+            return _evolucao_total(con, serie, inicio, fim, passo)
+        pontos = evolucao.serie(con, inicio, fim, passo, tipos, tickers)
+        r = evolucao.rendimento(con, inicio, fim, tipos, tickers)
+    series = [{"nome": "Valor da carteira", "cor": "c1", "estilo": "area", "valores": [x["valor"] for x in pontos]},
+              {"nome": "Quanto você colocou", "cor": "apoio", "estilo": "tracejada",
+               "valores": [x["colocado"] for x in pontos]}]
+    if pontos and pontos[0]["cdi"] is not None:
+        series.append({"nome": "Se estivesse no CDI", "cor": "c3", "estilo": "linha",
+                       "valores": [x["cdi"] for x in pontos]})
+    frase = None
+    if len(pontos) < 2:
+        frase = ("Só há um ponto neste período. Escolha um período maior ou veja por dia." if pontos
+                 else "Nenhum investimento neste período.")
+    return _resposta({"valor": pontos[-1]["valor"] if pontos else None, "rendeu": r["valor"], "rendeu_pct": r["pct"]},
+                     frase, eixo=[x["data"] for x in pontos], series=series)
+
+
+@router.get("/alocacao")
+def alocacao():
+    with abrir() as con:
+        posicoes = carteira.calcular(con)
+    itens = [{"nome": NOMES_TIPO.get(a["tipo"], a["tipo"]), "tipo": a["tipo"], "valor": a["valor"], "pct": a["pct"],
+              "cor": CORES_TIPO[a["tipo"]]} for a in carteira.alocacao(posicoes)]
+    return _resposta({"total": carteira.totais(posicoes)["valor_atual"]},
+                     None if itens else "Nenhum investimento na carteira.", itens=itens)
+
+
+@router.get("/variacao")
+def variacao(tipo: str = ""):
+    """Quanto cada ativo da carteira variou sobre o que custou, do maior ganho à maior perda."""
+    with abrir() as con:
+        posicoes = [x for x in carteira.calcular(con) if not (tipo in inv.TIPOS_ATIVO and x.tipo != tipo)]
+    itens = [{"nome": x.ticker, "tipo": x.tipo, "pct": x.resultado_pct, "valor": x.resultado}
+             for x in posicoes if x.resultado_pct is not None]
+    t = carteira.totais(posicoes)
+    return _resposta({"resultado": t["resultado"], "resultado_pct": t["resultado_pct"]},
+                     None if itens else "Nenhum investimento na carteira.",
+                     itens=sorted(itens, key=lambda i: (-i["pct"], i["nome"])))
+
+
+@router.get("/dividendos")
+def dividendos_(ano: str = "", mes: str = "", tipo: str = "", ativo: str = ""):
+    """Recebido e previsto por mês. Sem `ano`: 5 meses antes do atual e 6 depois. `ano=tudo`: do primeiro
+    provento até o fim da previsão. `mes` (1 a 12, com `ano`): só aquele mês, com a lista do que o compõe."""
+    hoje = fin.hoje()
+    n_ano, n_mes = filtros.inteiro(ano, 2000, 2100), filtros.inteiro(mes, 1, 12)
+    filtro = {"tipos_ativo": [tipo] if tipo in inv.TIPOS_ATIVO else None,
+              "tickers": [ativo.strip()] if ativo.strip() else None}
+    itens = None
+    with abrir() as con:
+        if n_ano:
+            meses = dividendos.por_mes(con, n_ano, hoje, **filtro)
+            numeros = dividendos.ano(con, n_ano, hoje, **filtro)
+        elif ano == "tudo":
+            meses, numeros = dividendos.por_mes(con, None, hoje, **filtro), None
+        else:
+            inicio, fim = fin.somar_meses(fin.mes_atual(), -5), fin.somar_meses(fin.mes_atual(), 6)
+            meses = [m for a in range(int(inicio[:4]), int(fim[:4]) + 1)
+                     for m in dividendos.por_mes(con, a, hoje, **filtro) if inicio <= m["mes"] <= fim]
+            numeros = None
+        if n_ano and n_mes:
+            alvo = f"{n_ano}-{n_mes:02d}"
+            meses, numeros = [m for m in meses if m["mes"] == alvo], None
+            itens = _itens_do_mes(con, alvo, hoje, filtro)
+    if numeros is None:
+        recebido, previsto = sum(m["recebido"] for m in meses), sum(m["previsto"] for m in meses)
+        numeros = {"recebido": recebido, "previsto": previsto, "total": recebido + previsto}
+    extra = {} if itens is None else {"itens": itens}
+    return _resposta(numeros, None if numeros["total"] else "Nenhum dividendo recebido ou previsto aqui.",
+                     nota=NOTA_PREVISTO if numeros["previsto"] else None, eixo=[m["mes"] for m in meses],
+                     series=[{"nome": nome, "cor": "c2", "estilo": estilo, "pilha": "dividendos",
+                              "valores": [m[chave] for m in meses]}
+                             for nome, chave, estilo in (("Recebido", "recebido", "cheia"),
+                                                         ("Previsto", "previsto", "previsto"))], **extra)
+
+
+def _itens_do_mes(con, mes: str, hoje: date, filtro: dict) -> list[dict]:
+    recebidos = [{**r, "situacao": "recebido"} for r in dividendos.recebidos(con, f"{mes}-01", f"{mes}-31", **filtro)]
+    faltam = 12 * (int(mes[:4]) - hoje.year) + int(mes[5:]) - hoje.month + 1
+    previstos = [{**r, "situacao": "previsto"} for r in dividendos.previstos(con, hoje, max(faltam, 0), **filtro)
+                 if r["mes"] == mes]
+    return recebidos + previstos
+
+
+# ---------------------------------------------------------------- gastos
+@router.get("/gastos")
+def gastos(p: str = "", de: str = "", ate: str = "", categoria: str = "", conta: str = ""):
+    inicio, fim = filtros.periodo(p, de, ate)
+    with abrir() as con:
+        r = consulta_gastos.resumo(con, inicio, fim, categoria.strip() or None, filtros.inteiro(conta))
+    return _resposta({k: r[k] for k in ("receitas", "despesas", "sobra")},
+                     None if r["meses"] else "Nenhuma receita ou despesa neste período.",
+                     eixo=[m["mes"] for m in r["meses"]],
+                     series=[{"nome": "Receitas", "cor": "c1", "estilo": "cheia", "valores": [m["receitas"] for m in r["meses"]]},
+                             {"nome": "Despesas", "cor": "c3", "estilo": "cheia", "valores": [m["despesas"] for m in r["meses"]]}],
+                     itens=[{"nome": c["categoria"], "valor": c["valor"], "pct": None} for c in r["categorias"]])
