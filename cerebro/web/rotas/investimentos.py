@@ -1,7 +1,8 @@
 """Páginas da carteira de longo prazo: evolução, alocação, variação, tabela de ativos, histórico e importação.
 
 Os gráficos vêm de /dados/*; tabelas e listas são refeitas aqui quando o filtro muda (blocos com
-data-troca). Formulários são POST com redirecionamento (303) e aviso no endereço.
+data-troca). Formulário gravado redireciona (303) com o aviso no endereço, mantendo os filtros; recusado,
+a página volta com o que foi digitado e a mensagem ao lado do campo (422).
 """
 from __future__ import annotations
 
@@ -9,13 +10,15 @@ import tempfile
 from contextlib import closing
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlencode
+from typing import Annotated
+from urllib.parse import parse_qsl, urlencode
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
 from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira, cotacoes, dividendos, evolucao
+from cerebro.investimentos.banco import ErroCampo
 from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
@@ -25,7 +28,7 @@ from cerebro.web.base import templates
 from cerebro.web.rotas import dados
 from cerebro.web.rotas.geral import precos_parados, provento_antigo
 from comum import pessoal_db
-from comum.dinheiro import centavos
+from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
 
 router = APIRouter()
 LIMITE_ARQUIVO = 15 * 1024 * 1024
@@ -41,13 +44,8 @@ ORDENS = [("valor-desc", "Maior valor"), ("valor-asc", "Menor valor"), ("pct-des
           ("resultado-desc", "Maior ganho em R$"), ("resultado-asc", "Maior perda em R$"), ("dividendos-desc", "Mais dividendos"),
           ("ativo-asc", "Nome, de A a Z")]
 ORDEM_PADRAO = "valor-desc"
-
-
-def cotas(q: float) -> str:
-    """10 -> '10'; 1234567 -> '1.234.567'; 0.5 -> '0,5'."""
-    texto = f"{q:,.8f}".rstrip("0").rstrip(".")
-    return texto.translate(str.maketrans(",.", ".,"))
-
+FILTROS = ("p", "de", "ate", "passo", "tipo", "ativo", "ordem", "medida")
+COTAS_NOVAS = ("registrar", "dia")      # vêm do aviso de desdobramento; depois de gravar não servem mais
 
 # opções de lista suspensa: (valor, texto)
 templates.env.filters.update(cotas=cotas, par=lambda x: (x, x), nome_tipo=lambda t, nomes: (t, nomes.get(t, t)))
@@ -71,17 +69,40 @@ def _base(request: Request) -> dict:
     return {"aviso": p.get("aviso", ""), "aviso_tipo": "erro" if p.get("erro") else ""}
 
 
-def _quantidade(texto: str) -> float:
-    q = centavos(texto) / 100
-    if q <= 0:
-        raise ValueError("quantidade precisa ser maior que zero")
-    return q
+async def _campos(request: Request) -> dict[str, str]:
+    return {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
 
 
-def _data(texto: str | None) -> str:
-    if not texto:
-        return banco.agora()[:10]
-    return date.fromisoformat(texto).isoformat()
+Campos = Annotated[dict, Depends(_campos)]
+
+
+def _ler(campos: dict, nome: str, ler=centavos):
+    try:
+        return ler(campos.get(nome, ""))
+    except ValueError as e:
+        raise ErroCampo(nome, str(e)) from None
+
+
+def _codigo(campos: dict) -> str:
+    if not campos.get("ticker", "").strip():
+        raise ErroCampo("ticker", "escreva o código do ativo")
+    return campos["ticker"]
+
+
+def _filtros(campos: dict, nomes=FILTROS) -> dict[str, str]:
+    """Filtros que estavam na tela quando o formulário foi enviado (campo escondido `volta`)."""
+    return {k: v for k, v in parse_qsl(campos.get("volta", "")) if k in nomes}
+
+
+def _gravado(campos: dict, aviso: str, erro: bool = False) -> RedirectResponse:
+    q = {**_filtros(campos), "aviso": aviso, **({"erro": "1"} if erro else {})}
+    return RedirectResponse(f"/investimentos?{urlencode(q)}", status_code=303)
+
+
+def _recusado(request: Request, form: str, campos: dict, e: ErroCampo):
+    texto = str(e)
+    return _tela(request, _filtros(campos, FILTROS + COTAS_NOVAS),
+                 {form: {"valores": campos, "campo": e.campo, "erro": f"{texto[:1].upper()}{texto[1:]}."}})
 
 
 def contas_do_dinheiro(con) -> list[dict]:
@@ -89,13 +110,14 @@ def contas_do_dinheiro(con) -> list[dict]:
     return [c for c in fin.contas(con) if c["tipo"] in ("corrente", "carteira")]
 
 
-def _conta(con, texto: str) -> dict | None:
+def _conta(con, campos: dict) -> dict | None:
     """Conta escolhida no formulário; vazio = não mexer no saldo."""
-    if not texto.strip():
+    texto = campos.get("conta_id", "").strip()
+    if not texto:
         return None
-    conta = next((c for c in contas_do_dinheiro(con) if str(c["id"]) == texto.strip()), None)
+    conta = next((c for c in contas_do_dinheiro(con) if str(c["id"]) == texto), None)
     if conta is None:
-        raise ValueError("escolha uma conta corrente ou corretora da lista")
+        raise ErroCampo("conta_id", "escolha uma conta corrente ou corretora da lista")
     return conta
 
 
@@ -130,11 +152,16 @@ def _ativo(con, p: carteira.Posicao, hoje: date) -> dict:
 
 
 @router.get("/investimentos")
-def pagina(request: Request, p: str = "", de: str = "", ate: str = "", passo: str = "", tipo: str = "", ativo: str = "",
-           ordem: str = "", medida: str = "", registrar: str = "", dia: str = ""):
+def pagina(request: Request):
+    return _tela(request, dict(request.query_params))
+
+
+def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
+    """A página com os filtros de `q`. `forms`: formulário recusado, {nome: {"valores", "campo", "erro"}}."""
+    p, de, ate, passo, ativo, medida = (q.get(k, "") for k in ("p", "de", "ate", "passo", "ativo", "medida"))
     hoje = fin.hoje()
-    tipo = filtros.escolha(tipo, banco.TIPOS_ATIVO, "")
-    ordem = filtros.escolha(ordem, [f"{c}-{s}" for c, _, _ in COLUNAS for s in ("asc", "desc")], ORDEM_PADRAO)
+    tipo = filtros.escolha(q.get("tipo", ""), banco.TIPOS_ATIVO, "")
+    ordem = filtros.escolha(q.get("ordem", ""), [f"{c}-{s}" for c, _, _ in COLUNAS for s in ("asc", "desc")], ORDEM_PADRAO)
     with dados.abrir() as con:
         todas = carteira.calcular(con, incluir_zeradas=True)
         posicoes = [x for x in todas if x.quantidade > 0]
@@ -143,14 +170,15 @@ def pagina(request: Request, p: str = "", de: str = "", ate: str = "", passo: st
         ctx = {
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
-            "detalhe": _ativo(con, escolhido, hoje) if escolhido else None, "contas": contas_do_dinheiro(con),
+            "detalhe": _ativo(con, escolhido, hoje) if escolhido else None, "contas_opcoes": [("", "Não mexer no saldo"), *((c["id"], c["nome"]) for c in contas_do_dinheiro(con))],
             "provento_antigo": provento_antigo(con, hoje),
         }
     datas = sorted({x.data_cotacao for x in posicoes if x.data_cotacao and x.tipo != "Renda fixa"})
     return templates.TemplateResponse(request, "investimentos/index.html", {
         **_base(request), **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "posicoes": posicoes,
         "tem_operacao": bool(todas), "desdobramentos": desdobramentos,
-        "registrar": next((d for d in desdobramentos if d["cotas_novas"] and (d["ticker"], d["data"]) == (registrar, dia)), None),
+        "registrar": next((d for d in desdobramentos if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
+        "forms": forms or {}, "volta": urlencode({k: v for k, v in q.items() if v and k in FILTROS + COTAS_NOVAS}),
         "ativos": sorted((x.ticker, x.ticker if x.quantidade > 0 else f"{x.ticker} (vendido)") for x in todas),
         "tipos": [t for t in banco.TIPOS_ATIVO if any(x.tipo == t for x in todas)], "nomes_tipo": dados.NOMES_TIPO,
         "cores_tipo": dados.CORES_TIPO, "periodos": filtros.PERIODOS, "p_atual": filtros.escolha(p, dict(filtros.PERIODOS), "1a"),
@@ -162,66 +190,89 @@ def pagina(request: Request, p: str = "", de: str = "", ate: str = "", passo: st
         "corretoras": banco.CORRETORAS, "preco_mais_velho": datas[0] if datas else None, "preco_mais_novo": datas[-1] if datas else None,
         "precos_parados": precos_parados(posicoes, hoje), "nota_previsto": dados.NOTA_PREVISTO,
         "sem_preco": [x.ticker for x in posicoes if x.cotacao is None and x.tipo != "Renda fixa"],
-        "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]})
+        "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]}, status_code=422 if forms else 200)
 
 
 def _sobre_o_saldo(conta: dict | None) -> str:
     return f" O saldo de {conta['nome']} também mudou." if conta else ""
 
 
+@router.get("/investimentos/operacao")
+@router.get("/investimentos/provento")
+@router.get("/investimentos/cotacao-manual")
+def so_formulario():
+    """Endereço de formulário recusado, aberto de novo sem os dados."""
+    return RedirectResponse("/investimentos", status_code=303)
+
+
 @router.post("/investimentos/operacao")
-def nova_operacao(operacao: str = Form(...), ticker: str = Form(...), quantidade: str = Form(...),
-                  preco: str = Form(...), taxas: str = Form(""), corretora: str = Form(""),
-                  tipo: str = Form(""), data: str = Form(""), conta_id: str = Form("")):
-    try:
-        tipo = tipo if tipo in banco.TIPOS_ATIVO else ""
+def nova_operacao(request: Request, campos: Campos):
+    try:                        # na ordem da tela: o primeiro campo errado é o apontado
+        operacao = campos.get("operacao", "")
+        if operacao not in ("compra", "venda"):
+            raise ErroCampo("operacao", "escolha compra ou venda")
+        data = banco.conferir_data(campos.get("data") or banco.agora()[:10])
+        ticker, qtd, preco = _codigo(campos), _ler(campos, "quantidade", quantidade), _ler(campos, "preco")
+        taxas = _ler(campos, "taxas") if campos.get("taxas", "").strip() else 0
         with _con() as con:
-            conta = _conta(con, conta_id)
-            id_ = banco.registrar_operacao(con, _data(data), ticker, operacao, _quantidade(quantidade),
-                                           centavos(preco), taxas=centavos(taxas) if taxas.strip() else 0,
-                                           corretora=corretora or None, tipo=tipo, origem="site",
+            conta = _conta(con, campos)
+            id_ = banco.registrar_operacao(con, data, ticker, operacao, qtd, preco, taxas=taxas,
+                                           corretora=campos.get("corretora"), origem="site",
+                                           tipo=filtros.escolha(campos.get("tipo"), banco.TIPOS_ATIVO, ""),
                                            conta_id=conta["id"] if conta else None)
-    except ValueError as e:
-        return _volta("/investimentos", f"Não gravei: {e}.", erro=True, ancora="#lancar")
-    return _volta("/investimentos", f"{operacao.capitalize()} de {ticker.upper()} gravada (nº {id_}).{_sobre_o_saldo(conta)}")
+    except ErroCampo as e:
+        return _recusado(request, "operacao", campos, e)
+    return _gravado(campos, f"{operacao.capitalize()} de {ticker.strip().upper()} gravada (nº {id_}).{_sobre_o_saldo(conta)}")
 
 
 @router.post("/investimentos/provento")
-def novo_provento(ticker: str = Form(...), valor: str = Form(...), tipo: str = Form("Dividendo"),
-                  corretora: str = Form(""), data: str = Form(""), conta_id: str = Form("")):
+def novo_provento(request: Request, campos: Campos):
     try:
+        ticker, valor = _codigo(campos), _ler(campos, "valor")
         with _con() as con:
-            conta = _conta(con, conta_id)
-            id_ = banco.registrar_provento(con, _data(data), ticker.strip() or None, tipo, centavos(valor),
-                                           corretora=corretora or None, origem="site", conta_id=conta["id"] if conta else None)
-    except ValueError as e:
-        return _volta("/investimentos", f"Não gravei: {e}.", erro=True, ancora="#lancar-provento")
-    return _volta("/investimentos", f"Dividendo gravado (nº {id_}).{_sobre_o_saldo(conta)}")
+            conta = _conta(con, campos)
+            id_ = banco.registrar_provento(con, campos.get("data") or banco.agora()[:10], ticker,
+                                           campos.get("tipo") or "Dividendo", valor, corretora=campos.get("corretora"),
+                                           origem="site", conta_id=conta["id"] if conta else None)
+    except ErroCampo as e:
+        return _recusado(request, "provento", campos, e)
+    return _gravado(campos, f"Dividendo gravado (nº {id_}).{_sobre_o_saldo(conta)}")
 
 
 @router.post("/investimentos/cotacoes")
-def atualizar():
+def atualizar(campos: Campos):
     with _con() as con:
         r = cotacoes.atualizar_cotacoes(con)
     if r["falhou"]:
-        return _volta("/investimentos", f"Preços atualizados: {len(r['ok'])}. Sem preço novo: "
-                      f"{', '.join(r['falhou'])} (ficou o último conhecido).", erro=not r["ok"])
-    return _volta("/investimentos", f"Preços atualizados: {len(r['ok'])}.")
+        return _gravado(campos, f"Preços atualizados: {len(r['ok'])}. Sem preço novo: "
+                        f"{', '.join(r['falhou'])} (ficou o último conhecido).", erro=not r["ok"])
+    return _gravado(campos, f"Preços atualizados: {len(r['ok'])}.")
 
 
 @router.post("/investimentos/cotacao-manual")
-def cotacao_manual(ticker: str = Form(...), valor: str = Form(...)):
-    try:
-        with _con() as con:
-            pos = {p.ticker: p for p in carteira.calcular(con)}
-            p = pos.get(ticker)
-            if p is None:
-                raise ValueError("ativo sem posição")
-            total = centavos(valor)
+def cotacao_manual(request: Request, campos: Campos):
+    ticker = campos.get("ticker", "")
+    with _con() as con:
+        p = next((p for p in carteira.calcular(con) if p.ticker == ticker), None)
+        if p is None:
+            return _gravado(campos, "Essa aplicação não está mais na carteira.", erro=True)
+        try:
+            total = _ler(campos, "valor")
+            banco.conferir_valor(total, "valor", "o valor")
             cotacoes.definir_manual(con, ticker, round(total / p.quantidade))
-    except ValueError as e:
-        return _volta("/investimentos", f"Não gravei: {e}.", erro=True)
-    return _volta("/investimentos", f"Valor de {ticker} atualizado.")
+        except ErroCampo as e:
+            return _recusado(request, "renda_fixa", campos, e)
+    return _gravado(campos, f"Valor de {ticker} atualizado.")
+
+
+@router.post("/investimentos/desdobramento/dispensar")
+def dispensar_desdobramento(campos: Campos):
+    ticker, dia = campos.get("ticker", ""), campos.get("data", "")
+    with _con() as con:
+        if not any((d["ticker"], d["data"]) == (ticker, dia) for d in carteira.desdobramentos_pendentes(con)):
+            return _gravado(campos, "Esse aviso já não estava mais aberto.")
+        banco.dispensar_desdobramento(con, ticker, dia)
+    return _gravado(campos, f"Aviso de {ticker} dispensado. A carteira não mudou.")
 
 
 # ---------------------------------------------------------------- lançamentos (histórico)

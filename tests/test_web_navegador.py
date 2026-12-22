@@ -89,5 +89,6 @@ def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
         for mes in range(1, 12):
             con.execute("INSERT INTO inv_eventos_cota VALUES (?, ?, 'dividendo', 0.2)", (ticker, f"2026-{mes:02d}-05"))
             inv.registrar_provento(con, f"2026-{mes:02d}-10", ticker, "Dividendo", 100 * (n + 1) + mes)
+    con.execute("INSERT INTO inv_eventos_cota VALUES ('CCCC3', '2026-04-06', 'desdobramento', 2)")
     con.commit()
     _rodar(ROTEIROS / "navegador_investimentos.js", endereco)

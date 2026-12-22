@@ -3,6 +3,7 @@
 {% import "investimentos/_pecas.html" as inv with context %}
 {% block titulo %}Investimentos{% endblock %}
 {% block classe %}{% endblock %}
+{% block cabeca %}<script defer src="{{ estatico('investimentos.js') }}"></script>{% endblock %}
 
 {% block topo %}
 <section class="topo" aria-label="Resumo da carteira">
@@ -25,8 +26,9 @@
 {% block conteudo %}
 {% for d in desdobramentos %}
 {% set muda %}{% if d.fator < 1 %}cada {{ (1 / d.fator)|round|int }} cotas viraram 1{% elif d.fator == d.fator|int %}cada cota virou {{ d.fator|int }}{% else %}cada 100 cotas viraram {{ (100 * d.fator)|round(2)|cotas }}{% endif %}{% endset %}
-<p class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
-{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. O site ainda não tem como lançar grupamento, então a quantidade e o valor deste ativo aparecem maiores que o real.{% endif %}</span></p>
+<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
+{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. O site ainda não tem como lançar grupamento, então a quantidade e o valor deste ativo aparecem maiores que o real.{% endif %}</span>
+  <form method="post" action="/investimentos/desdobramento/dispensar">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="ticker" value="{{ d.ticker }}"><input type="hidden" name="data" value="{{ d.data }}"><button class="botao-texto" aria-label="Dispensar o aviso de {{ d.ticker }}">Dispensar</button></form></div>
 {% endfor %}
 <div class="grade">
 
@@ -101,14 +103,15 @@
       {%- elif preco_mais_velho == preco_mais_novo %}Fechamento de {{ preco_mais_novo|data }}, do Yahoo Finance.
       {%- else %}Fechamentos de {{ preco_mais_velho|data }} a {{ preco_mais_novo|data }}, do Yahoo Finance.{% endif %} O site busca sozinho toda noite.
       {%- if sem_preco and preco_mais_novo %} Sem preço, valendo o custo: {{ sem_preco|join(', ') }}.{% endif %}</p>
-    <form method="post" action="/investimentos/cotacoes" class="acao"><button class="botao secundario">Atualizar preços agora</button></form>
+    <form method="post" action="/investimentos/cotacoes" class="acao">{{ inv.filtros_da_tela(volta) }}<button class="botao secundario">Atualizar preços agora</button></form>
     {% if renda_fixa %}
     <h3>Valor da renda fixa</h3>
     <p class="nota">Copie do aplicativo da corretora quanto cada aplicação vale hoje.</p>
-    <form method="post" action="/investimentos/cotacao-manual" class="formulario">
-      <label class="campo larga"><span>Aplicação</span>
-        <select name="ticker">{% for x in renda_fixa %}<option>{{ x.ticker }}</option>{% endfor %}</select></label>
-      <label class="campo larga"><span>Valor total hoje (R$)</span><input name="valor" inputmode="decimal" placeholder="1.234,56" required></label>
+    {% set f = forms.renda_fixa or {} %}
+    <form method="post" action="/investimentos/cotacao-manual" class="formulario"{{ {'data-recusado': '/investimentos?' ~ volta if f}|xmlattr }}>
+      {{ inv.filtros_da_tela(volta) }}
+      {{ inv.opcoes(f, 'ticker', 'Aplicação', renda_fixa|map(attribute='ticker')|map('par'), 'larga') }}
+      {{ inv.entrada(f, 'valor', 'Valor total hoje (R$)', classe='larga', inputmode='decimal', placeholder='1.234,56', required='') }}
       <button class="botao secundario larga">Atualizar valor</button>
     </form>
     {% endif %}
@@ -156,18 +159,18 @@
   {% set r = registrar %}
   {% call p.bloco('Lançar compra ou venda', '', 'larga-7', 'lancar') %}
   {% if r %}<p class="lembrete">{{ icone('alerta') }}<span>Confira as cotas novas de {{ r.ticker }} no extrato da corretora e grave. O preço fica em zero porque elas não custaram nada.</span></p>{% endif %}
-  <form method="post" action="/investimentos/operacao" class="formulario">
-    <label class="campo"><span>Operação</span>
-      <select name="operacao"><option value="compra">Compra</option><option value="venda">Venda</option></select></label>
-    <label class="campo"><span>Data</span><input type="date" name="data" value="{{ r.data if r else hoje }}" required></label>
-    <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" value="{{ r.ticker if r }}" required autocapitalize="characters" autocomplete="off"></label>
-    <label class="campo"><span>Tipo</span>
-      <select name="tipo"><option value="">Automático</option>{% for t in tipos_ativo %}<option>{{ t }}</option>{% endfor %}</select></label>
-    <label class="campo"><span>Quantidade</span><input name="quantidade" inputmode="decimal" placeholder="10" value="{{ r.cotas_novas if r }}" required></label>
-    <label class="campo"><span>Preço de cada (R$)</span><input name="preco" inputmode="decimal" placeholder="25,50" value="{{ '0,00' if r }}" required></label>
-    <label class="campo"><span>Taxas (R$, opcional)</span><input name="taxas" inputmode="decimal" placeholder="0,00"></label>
-    {{ inv.corretora(corretoras) }}
-    {{ inv.conta_do_dinheiro(contas, 'Tirar o dinheiro de (na venda, pôr em)') }}
+  {% set f = forms.operacao or {} %}
+  <form method="post" action="/investimentos/operacao" class="formulario"{{ {'data-recusado': '/investimentos?' ~ volta if f}|xmlattr }}>
+    {{ inv.filtros_da_tela(volta) }}
+    {{ inv.opcoes(f, 'operacao', 'Operação', [('compra', 'Compra'), ('venda', 'Venda')]) }}
+    {{ inv.entrada(f, 'data', 'Data', r.data if r else hoje, type='date', required='') }}
+    {{ inv.entrada(f, 'ticker', 'Ativo', r.ticker if r else '', list='lista-ativos', placeholder='BBAS3', required='', autocapitalize='characters', autocomplete='off') }}
+    {{ inv.opcoes(f, 'tipo', 'Tipo', [('', 'Automático')] + tipos_ativo|map('par')|list) }}
+    {{ inv.entrada(f, 'quantidade', 'Quantidade', r.cotas_novas if r else '', inputmode='decimal', placeholder='10', required='') }}
+    {{ inv.entrada(f, 'preco', 'Preço de cada (R$)', '0,00' if r else '', inputmode='decimal', placeholder='25,50', required='') }}
+    {{ inv.entrada(f, 'taxas', 'Taxas (R$, opcional)', inputmode='decimal', placeholder='0,00') }}
+    {{ inv.opcoes(f, 'corretora', 'Corretora (opcional)', [('', 'Não informar')] + corretoras|map('par')|list) }}
+    {{ inv.opcoes(f, 'conta_id', 'Tirar o dinheiro de (na venda, pôr em)', contas_opcoes, 'larga') }}
     <button class="botao larga">Gravar operação</button>
   </form>
   <details class="dobra"><summary>Como lançar renda fixa e cotas de graça</summary>
@@ -176,14 +179,15 @@
 
   <div class="pilha larga-5">
   {% call p.bloco('Lançar dividendo', '', '', 'lancar-provento') %}
-  <form method="post" action="/investimentos/provento" class="formulario">
-    <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" required autocapitalize="characters" autocomplete="off"></label>
-    <label class="campo"><span>Valor que caiu (R$)</span><input name="valor" inputmode="decimal" placeholder="12,34" required></label>
-    <label class="campo"><span>Tipo</span>
-      <select name="tipo">{% for t in tipos_provento %}<option>{{ t }}</option>{% endfor %}</select></label>
-    <label class="campo"><span>Data do pagamento</span><input type="date" name="data" value="{{ hoje }}" required></label>
-    {{ inv.corretora(corretoras, 'larga') }}
-    {{ inv.conta_do_dinheiro(contas, 'Pôr o dinheiro em') }}
+  {% set f = forms.provento or {} %}
+  <form method="post" action="/investimentos/provento" class="formulario"{{ {'data-recusado': '/investimentos?' ~ volta if f}|xmlattr }}>
+    {{ inv.filtros_da_tela(volta) }}
+    {{ inv.entrada(f, 'ticker', 'Ativo', list='lista-ativos', placeholder='BBAS3', required='', autocapitalize='characters', autocomplete='off') }}
+    {{ inv.entrada(f, 'valor', 'Valor que caiu (R$)', inputmode='decimal', placeholder='12,34', required='') }}
+    {{ inv.opcoes(f, 'tipo', 'Tipo', tipos_provento|map('par')) }}
+    {{ inv.entrada(f, 'data', 'Data do pagamento', hoje, type='date', required='') }}
+    {{ inv.opcoes(f, 'corretora', 'Corretora (opcional)', [('', 'Não informar')] + corretoras|map('par')|list, 'larga') }}
+    {{ inv.opcoes(f, 'conta_id', 'Pôr o dinheiro em', contas_opcoes, 'larga') }}
     <button class="botao larga">Gravar dividendo</button>
   </form>
   {% endcall %}

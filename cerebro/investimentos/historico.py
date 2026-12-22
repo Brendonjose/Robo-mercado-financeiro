@@ -61,6 +61,7 @@ def _mais_dias(dia: str, n: int) -> str:
 
 def _atualizar_ativo(con, ticker: str, primeira_compra: str, buscar: Busca) -> None:
     hoje = banco.agora()[:10]
+    primeira_compra = max(primeira_compra, banco.DATA_MINIMA)       # ano digitado errado
     alvo = min(_mais_dias(primeira_compra, -FOLGA_INICIO), _mais_dias(hoje, -DIAS_DIVIDENDOS))
     inicio, fim = con.execute("SELECT MIN(data), MAX(data) FROM inv_precos_dia WHERE ticker = ?",
                               (ticker,)).fetchone()

@@ -18,6 +18,13 @@ def _bloco(html: str, id_: str) -> str:
     return re.search(rf'<section[^>]*id="{id_}".*?</section>', html, re.S)[0]
 
 
+def _erro(html: str, bloco: str, campo: str) -> str:
+    """Mensagem ao lado do campo recusado, dentro do bloco do formulário."""
+    rotulo = next(x for x in re.findall(r"<label.*?</label>", _bloco(html, bloco), re.S) if f'name="{campo}"' in x)
+    assert 'aria-invalid="true"' in rotulo and html.count('aria-invalid="true"') == 1, rotulo
+    return _texto(re.search(r'<strong class="campo-erro".*?</strong>', rotulo, re.S)[0])
+
+
 def _evento(con, ticker, dia, valor, tipo="dividendo"):  # noqa: F811
     con.execute("INSERT INTO inv_eventos_cota (ticker, data, tipo, valor) VALUES (?, ?, ?, ?)", (ticker, dia, tipo, valor))
     con.commit()
@@ -182,7 +189,7 @@ def test_operacao_com_conta_mexe_no_saldo(site, con):  # noqa: F811
     antes = len(inv.operacoes(con))
     for ruim in (cartao, "999", "abc", "-1"):
         r = site.post("/investimentos/operacao", data={**op, "conta_id": ruim}, follow_redirects=False)
-        assert "erro=1" in r.headers["location"], ruim
+        assert r.status_code == 422 and "escolha uma conta" in _erro(r.text, "lancar", "conta_id").lower(), ruim
     assert len(inv.operacoes(con)) == antes
 
 
@@ -275,3 +282,130 @@ def test_filtros_combinados(site, cheia):  # noqa: F811
 
 def test_quantidade_por_extenso():
     assert [rota.cotas(q) for q in (10, 1234567, 0.5, 12.345678)] == ["10", "1.234.567", "0,5", "12,345678"]
+
+
+# ---------------------------------------------------------------- formulário recusado
+OPERACAO = {"operacao": "venda", "ticker": "alfa3", "tipo": "Ações", "quantidade": "150", "preco": "20,00", "taxas": "1,50",
+            "corretora": "Rico", "data": "2026-12-01", "conta_id": ""}
+PROVENTO = {"ticker": "ALFA3", "valor": "12,34", "tipo": "JCP", "data": "2026-12-02", "corretora": "XP", "conta_id": ""}
+
+
+def _valores(html: str, bloco: str) -> dict:
+    b = _bloco(html, bloco)
+    v = {}
+    for tag in re.findall(r"<input[^>]*>", b):
+        v[re.search(r'name="([^"]*)"', tag)[1]] = (re.search(r'value="([^"]*)"', tag) or ["", ""])[1]
+    for nome, miolo in re.findall(r'<select name="([^"]*)"[^>]*>(.*?)</select>', b, re.S):
+        escolhido = re.search(r'<option(?: value="([^"]*)")? selected>([^<]*)', miolo)
+        v[nome] = (escolhido[1] if escolhido[1] is not None else escolhido[2]) if escolhido else ""
+    return v
+
+
+def test_recusa_fica_no_formulario_com_o_que_foi_digitado(site, con):  # noqa: F811
+    corretora = fin.salvar_conta(con, "Corretora Um", "carteira", 0)
+    _investir(con)
+    r = site.post("/investimentos/operacao", data={**OPERACAO, "conta_id": corretora, "volta": "p=30d&ativo=ALFA3&aviso=x"})
+    assert r.status_code == 422
+    assert "Você tinha 100 cotas de ALFA3" in _erro(r.text, "lancar", "quantidade")
+    v = _valores(r.text, "lancar")
+    assert {k: v[k] for k in OPERACAO} == {**OPERACAO, "conta_id": str(corretora)}
+    assert v["volta"] == "p=30d&amp;ativo=ALFA3"
+    assert re.search(r'name="p" value="30d" checked', r.text)            # os filtros continuam
+    r = site.post("/investimentos/provento", data={**PROVENTO, "data": "2027-01-01"})
+    assert "futuro" in _erro(r.text, "lancar-provento", "data")
+    assert {k: v for k, v in _valores(r.text, "lancar-provento").items() if k in PROVENTO} == {**PROVENTO, "data": "2027-01-01"}
+    assert _valores(r.text, "lancar")["quantidade"] == ""                # o outro formulário fica limpo
+    assert len(inv.operacoes(con)) == 1 and not inv.proventos(con)
+
+
+@pytest.mark.parametrize("campo,ruim", [
+    ("quantidade", "abc"), ("quantidade", "0"), ("quantidade", "9" * 400), ("quantidade", ""), ("quantidade", "0,123456789"),
+    ("preco", "x"), ("preco", ""), ("preco", "9" * 400), ("preco", "-1"), ("taxas", "-1"), ("taxas", "abc"), ("ticker", " "), ("ticker", ""),
+    ("data", "2026-02-30"), ("data", "1989-12-31"), ("data", "2026-12-23"), ("conta_id", "999"), ("operacao", "")])
+def test_operacao_aponta_o_campo(site, con, campo, ruim):  # noqa: F811
+    r = site.post("/investimentos/operacao", data={**OPERACAO, "operacao": "compra", campo: ruim})
+    assert r.status_code == 422
+    erro = _erro(r.text, "lancar", campo)
+    assert not re.search("inválid|could not|out of range|isoformat|float", erro) and erro.endswith(".") and len(erro) < 160
+    assert not inv.operacoes(con)
+
+
+def test_primeiro_campo_errado_na_ordem_da_tela(site):  # noqa: F811
+    r = site.post("/investimentos/operacao", data={**OPERACAO, "data": "1900-01-01", "quantidade": "abc", "taxas": "x"})
+    assert "1990" in _erro(r.text, "lancar", "data")
+    r = site.post("/investimentos/provento", data={**PROVENTO, "valor": "abc", "data": "1900-01-01"})
+    assert "Não entendi" in _erro(r.text, "lancar-provento", "valor")
+
+
+def test_valor_da_renda_fixa_recusado(site, con):  # noqa: F811
+    inv.registrar_operacao(con, "2026-01-05", "CDB A", "compra", 1, 1_000, tipo="Renda fixa")
+    inv.registrar_operacao(con, "2026-01-05", "CDB B", "compra", 1, 1_000, tipo="Renda fixa")
+    for ruim in ("0", "-5", "abc", "9" * 400, "99999999999", ""):
+        r = site.post("/investimentos/cotacao-manual", data={"ticker": "CDB B", "valor": ruim})
+        assert r.status_code == 422 and _erro(r.text, "precos", "valor"), ruim
+        assert _valores(r.text, "precos") | {"volta": ""} == {"ticker": "CDB B", "valor": ruim, "volta": ""}
+    assert not con.execute("SELECT 1 FROM inv_cotacoes").fetchone()
+
+
+def test_texto_recusado_sai_escapado(site):  # noqa: F811
+    ruim = '"><img src=x onerror=alert(1)>'
+    r = site.post("/investimentos/operacao", data={**OPERACAO, "quantidade": ruim, "ticker": ruim, "volta": "ativo=" + ruim})
+    assert r.status_code == 422 and "<img" not in r.text
+
+
+def test_endereco_do_formulario_leva_a_pagina(site):  # noqa: F811
+    for url in ("operacao", "provento", "cotacao-manual"):
+        r = site.get(f"/investimentos/{url}", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/investimentos"
+
+
+def test_gravar_mantem_os_filtros(site, con):  # noqa: F811
+    _investir(con)
+    volta = "p=30d&tipo=A%C3%A7%C3%B5es&ordem=pct-asc&registrar=ALFA3&dia=2026-01-01&erro=1&aviso=velho&xx=1"
+    for url, d in (("operacao", {**OPERACAO, "quantidade": "1"}), ("provento", PROVENTO)):
+        r = site.post(f"/investimentos/{url}", data={**d, "volta": volta}, follow_redirects=False)
+        assert r.status_code == 303
+        destino = r.headers["location"]
+        assert destino.startswith("/investimentos?p=30d&tipo=A%C3%A7%C3%B5es&ordem=pct-asc&aviso=") and "velho" not in destino
+        assert "registrar" not in destino and "erro" not in destino and "xx" not in destino
+    html = site.get("/investimentos?p=30d&ordem=pct-asc").text
+    assert all(_valores(html, b)["volta"] == "p=30d&amp;ordem=pct-asc" for b in ("lancar", "lancar-provento"))
+
+
+def test_quantidade_com_oito_casas(site, con):  # noqa: F811
+    r = site.post("/investimentos/operacao", data={**OPERACAO, "operacao": "compra", "ticker": "Tesouro X", "quantidade": "0,12345678",
+                                                   "preco": "3.000,00", "tipo": "Renda fixa"}, follow_redirects=False)
+    assert r.status_code == 303 and inv.operacoes(con)[0]["quantidade"] == 0.12345678
+    for url in ("/investimentos?ativo=TESOURO X", "/investimentos/lancamentos"):
+        assert "0,12345678" in _texto(site.get(url).text), url
+
+
+def test_dividendo_de_nome_da_lista(site, con):  # noqa: F811
+    inv.registrar_operacao(con, "2026-01-05", "TESOURO IPCA 2035", "compra", 1, 1_000, tipo="Renda fixa")
+    assert '<option value="TESOURO IPCA 2035">' in site.get("/investimentos").text
+    site.post("/investimentos/provento", data={**PROVENTO, "ticker": "TESOURO IPCA 2035"})
+    assert inv.proventos(con)[0]["ticker"] == "TESOURO IPCA 2035"
+
+
+def test_dispensar_aviso(site, con):  # noqa: F811
+    _investir(con)
+    _evento(con, "ALFA3", "2026-05-12", 2, "desdobramento")
+    _evento(con, "ALFA3", "2026-06-12", 0.5, "desdobramento")
+    html = site.get("/investimentos?p=30d").text
+    assert html.count("/investimentos/desdobramento/dispensar") == 2
+    r = site.post("/investimentos/desdobramento/dispensar", data={"ticker": "ALFA3", "data": "2026-06-12", "volta": "p=30d"},
+                  follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/investimentos?p=30d&aviso=")
+    t = _texto(site.get("/investimentos").text)
+    assert "Grupamento de" not in t and "Desdobramento de ALFA3 em 12/05/2026" in t
+
+
+# ---------------------------------------------------------------- mês de outro ano
+def test_ano_e_mes_nao_se_misturam(site, cheia):  # noqa: F811
+    inv.registrar_provento(cheia, "2025-12-10", "ALFA3", "JCP", 4_321)
+    html = site.get("/dividendos?ano=2025&mes=2026-03").text
+    mes = _texto(_bloco(html, "mes"))
+    assert "Dezembro de 2025" in mes and "43,21" in mes and "arço" not in mes
+    assert 'name="mes" value=""' in html
+    assert "Junho de 2025" in _texto(_bloco(site.get("/dividendos?mes=2025-06").text, "mes"))
+    assert "Março" in _texto(_bloco(site.get("/dividendos?ano=tudo&mes=2026-03").text, "mes"))

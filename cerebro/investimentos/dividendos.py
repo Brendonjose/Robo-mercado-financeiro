@@ -6,6 +6,7 @@ data-com, não a do pagamento. Fonte: Yahoo (inv_eventos_cota); sem dividendo l�
 meses, usa os proventos lançados. Mês em que o ativo já tem provento lançado não ganha previsão.
 
 Provento sem ativo conhecido entra nos totais e fica fora quando há filtro por ativo ou tipo.
+Provento de antes de 1990 (ano digitado errado) aparece em 1990.
 Valores em centavos. Filtro vazio ou None = sem filtro.
 """
 
@@ -120,7 +121,7 @@ def por_mes(con, ano: int | None = None, hoje: date | str | None = None, tipos_a
     mes_atual = _mes_de(hoje)
     recebido: dict = defaultdict(int)
     for r in recebidos(con, tipos_ativo=tipos_ativo, tickers=tickers):
-        recebido[r["data"][:7]] += r["valor"]
+        recebido[max(r["data"], banco.DATA_MINIMA)[:7]] += r["valor"]
     if ano is None:
         inicio, fim = min([mes_atual, *recebido]), max([somar_meses(mes_atual, 11), *recebido])
     else:
@@ -151,7 +152,8 @@ def do_ano(con, ano: int | None, hoje: date | str | None = None, tipos_ativo=Non
                 "previstos": previstos(con, hoje, 12, tipos_ativo, tickers)}
     mes_atual = _mes_de(hoje)
     ate_dezembro = 12 * (ano - int(mes_atual[:4])) + 13 - int(mes_atual[5:7])
-    return {"recebidos": recebidos(con, f"{ano:04d}-01-01", f"{ano:04d}-12-31", tipos_ativo, tickers),
+    primeiro_dia = f"{ano:04d}-01-01"
+    return {"recebidos": recebidos(con, primeiro_dia if primeiro_dia > banco.DATA_MINIMA else None, f"{ano:04d}-12-31", tipos_ativo, tickers),
             "previstos": [p for p in previstos(con, hoje, max(ate_dezembro, 0), tipos_ativo, tickers)
                           if p["mes"][:4] == f"{ano:04d}"]}
 
@@ -185,7 +187,7 @@ def somar(linhas: list[dict]) -> dict:
 def por_ano(con, hoje: date | str | None = None, tipos_ativo=None, tickers=None) -> list[dict]:
     """Recebido e previsto por ano, do primeiro provento até o ano que vem. Vazio se não há nada."""
     este = int(_mes_de(hoje)[:4])
-    lancados = [int(r["data"][:4]) for r in recebidos(con, tipos_ativo=tipos_ativo, tickers=tickers)]
+    lancados = [int(max(r["data"], banco.DATA_MINIMA)[:4]) for r in recebidos(con, tipos_ativo=tipos_ativo, tickers=tickers)]
     saida = [{"ano": str(a), **ano(con, a, hoje, tipos_ativo, tickers)}
              for a in range(min([este, *lancados]), max([este + 1, *lancados]) + 1)]
     return saida if any(x["total"] for x in saida) else []

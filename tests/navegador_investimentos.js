@@ -144,6 +144,87 @@ const { chromium } = require('playwright');
     confere('ordem pela lista', (await ativos())[0] === 'JJJJ11', await ativos());
   });
 
+  // campo e mensagem inteiros na tela, sem o cabeçalho nem a barra de baixo por cima
+  const aVista = () => p.evaluate(() => {
+    const livre = (e) => {
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2;
+      return r.height > 0 && [r.top + 2, r.bottom - 2].every((y) => { const t = document.elementFromPoint(x, y); return t && (t === e || e.contains(t)); });
+    };
+    const campo = document.querySelector('[aria-invalid="true"]');
+    return { campo: livre(campo), motivo: livre(document.querySelector('.campo-erro')), foco: document.activeElement === campo };
+  });
+  for (const [largura, altura] of [[1280, 900], [390, 844]]) {
+    await etapa('formulário recusado em ' + largura, async () => {
+      await p.setViewportSize({ width: largura, height: altura });
+      await abrir('investimentos?p=30d&ordem=pct-asc');
+      await p.locator('input[name=p][value="6m"]').check();        // o filtro trocado depois de abrir também volta
+      await parado();
+      const op = p.locator('#lancar form');
+      await op.locator('[name=operacao]').selectOption('venda');
+      await op.locator('[name=ticker]').fill('AAAA3');
+      await op.locator('[name=quantidade]').fill('5000');
+      await op.locator('[name=preco]').fill('20,00');
+      await op.locator('[name=taxas]').fill('1,50');
+      await op.getByRole('button', { name: 'Gravar operação' }).click();
+      await p.waitForSelector('.campo-erro');
+      let v = await aVista();
+      confere('mensagem à vista logo', v.campo && v.motivo && v.foco, v);
+      await parado();
+      await p.waitForTimeout(300);
+      v = await aVista();
+      confere('mensagem à vista com os gráficos prontos em ' + largura, v.campo && v.motivo && v.foco, v);
+      confere('motivo', (await texto('.campo-erro')).includes('cotas de AAAA3 em'), await texto('.campo-erro'));
+      confere('digitado continua', await op.locator('[name=taxas]').inputValue() === '1,50' && await op.locator('[name=operacao]').inputValue() === 'venda', '');
+      confere('endereço de volta', /\/investimentos\?/.test(p.url()) && p.url().includes('p=6m') && p.url().includes('ordem=pct-asc'), p.url());
+      confere('gráficos na recusa', await p.locator('.grafico-tela svg').count() === 2, '');
+      await semRolagem('recusado em ' + largura);
+      await op.locator('[name=quantidade]').fill('1');
+      await op.getByRole('button', { name: 'Gravar operação' }).click();
+      await p.waitForURL(/aviso=/);
+      confere('gravou com os filtros', p.url().includes('p=6m') && p.url().includes('ordem=pct-asc') && p.url().includes('aviso=Venda'), p.url());
+
+      const prov = p.locator('#lancar-provento form');
+      await prov.locator('[name=ticker]').fill('AAAA3');
+      await prov.locator('[name=valor]').fill('abc');
+      await prov.getByRole('button', { name: 'Gravar dividendo' }).click();
+      await p.waitForSelector('.campo-erro');
+      await parado();
+      await p.waitForTimeout(300);
+      v = await aVista();
+      confere('dividendo recusado à vista em ' + largura, v.campo && v.motivo && v.foco, v);
+      await p.reload();
+      await parado();
+      confere('atualizar a página volta ao normal', await p.locator('.campo-erro').count() === 0 && await p.locator('#evolucao').count() === 1, p.url());
+    });
+  }
+
+  await etapa('dispensar aviso', async () => {
+    await abrir('investimentos?p=30d');
+    await semRolagem('aviso de desdobramento');
+    await p.getByRole('button', { name: 'Dispensar o aviso de CCCC3' }).click();
+    await p.waitForURL(/aviso=/);
+    confere('aviso sumiu e filtro ficou', await p.locator('.lembrete-alto').count() === 0 && p.url().includes('p=30d'), p.url());
+  });
+
+  await etapa('barra de baixo', async () => {
+    for (const largura of [360, 320]) {
+      await p.setViewportSize({ width: largura, height: 740 });
+      for (const atual of [null, ['Início', 'A pagar', 'Investimentos', 'Dividendos', 'Mais']]) {
+        await abrir('investimentos');
+        const folgas = await p.evaluate((nomes) => {
+          const itens = [...document.querySelectorAll('.barra > *')].map((e) => e.matches('details') ? e.querySelector('summary') : e);
+          const caixas = itens.map((e, i) => {
+            const texto = [...e.childNodes].find((n) => n.nodeType === 3 && n.data.trim());
+            if (nomes) texto.data = nomes[i];
+            return texto;
+          }).map((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect(); });
+          return [caixas.length, caixas[0].left, ...caixas.slice(1).map((c, i) => c.left - caixas[i].right), innerWidth - caixas.at(-1).right];
+        }, atual);
+        confere('cinco nomes separados em ' + largura, folgas[0] === 5 && folgas.slice(1).every((f) => f >= 6), folgas);
+      }
+    }
+  });
+
   confere('erros de JavaScript', !erros.length, erros);
   falhas.forEach((f) => console.log(f));
   await navegador.close();

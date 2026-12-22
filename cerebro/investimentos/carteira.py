@@ -155,12 +155,13 @@ def desdobramentos_pendentes(con) -> list[dict]:
 
     Lançar = compra a preço zero com as cotas novas; cada uma vale para um evento só.
     [{"ticker", "data", "fator" (2 = uma cota virou duas), "cotas_novas"}]. No grupamento (fator menor
-    que 1) `cotas_novas` é None: ainda não há como lançar."""
+    que 1) `cotas_novas` é None: ainda não há como lançar. Aviso que a pessoa dispensou não volta."""
     pos: dict[str, Posicao] = {}
     gratis: dict[str, list] = {}
     for op, p in percorrer(con, pos):
         if op["operacao"] == "compra" and op["valor"] == 0:
             gratis.setdefault(p.ticker, []).append((op["data"], float(op["quantidade"])))
+    dispensados = {tuple(r) for r in con.execute("SELECT ticker, data FROM inv_avisos_dispensados")}
     saida = []
     for r in con.execute("SELECT ticker, data, valor FROM inv_eventos_cota WHERE tipo = 'desdobramento' "
                          "ORDER BY data, ticker"):
@@ -174,7 +175,7 @@ def desdobramentos_pendentes(con) -> list[dict]:
         esperado = antes * (fator - 1)
         evento = {"ticker": p.ticker, "data": r["data"], "fator": fator, "cotas_novas": None}
         if fator < 1:
-            if antes > 0:
+            if antes > 0 and (p.ticker, r["data"]) not in dispensados:
                 saida.append(evento)
             continue
         if int(esperado + 1e-6) < 1:        # não tinha cotas no dia, ou só daria uma fração
@@ -187,7 +188,7 @@ def desdobramentos_pendentes(con) -> list[dict]:
         usadas = next(([g] for g in livres if serve(g[1])), None) or (juntas if serve(sum(q for _, q in juntas)) else [])
         for g in usadas:
             gratis[p.ticker].remove(g)
-        if not usadas:
+        if not usadas and (p.ticker, r["data"]) not in dispensados:
             saida.append({**evento, "cotas_novas": int(esperado + 1e-6)})
     return saida
 

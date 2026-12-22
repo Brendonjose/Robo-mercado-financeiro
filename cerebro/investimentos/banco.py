@@ -21,14 +21,29 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
+from comum.dinheiro import quantidade_br
 
 FUSO = ZoneInfo("America/Sao_Paulo")
 
 TIPOS_ATIVO = ["Ações", "FII", "ETF", "BDR", "Renda fixa"]
 TIPOS_PROVENTO = ["Dividendo", "JCP", "Rendimento", "Outros"]
 CORRETORAS = ["XP", "Rico", "Nu Invest", "Clear", "BTG", "Inter", "Outra"]
+
+# o que se aceita digitar no site e no Telegram (a importação guarda o que veio no arquivo)
+DATA_MINIMA = "1990-01-01"
+LIMITE_VALOR = 100_000_000_000          # centavos: R$ 1 bilhão
+LIMITE_COTAS = 1_000_000_000
+
+
+class ErroCampo(ValueError):
+    """Recusa com o motivo em português simples e o nome do campo que precisa de correção."""
+
+    def __init__(self, campo: str, motivo: str):
+        super().__init__(motivo)
+        self.campo = campo
 
 
 def agora() -> str:
@@ -98,6 +113,13 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         valor  REAL NOT NULL,
         PRIMARY KEY (ticker, data, tipo)
     );
+    -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais
+    CREATE TABLE IF NOT EXISTS inv_avisos_dispensados (
+        ticker    TEXT NOT NULL,
+        data      TEXT NOT NULL,
+        criado_em TEXT NOT NULL,
+        PRIMARY KEY (ticker, data)
+    );
     -- foto diária do patrimônio, em centavos (cerebro/rotina_pessoal.py)
     CREATE TABLE IF NOT EXISTS pat_diario (
         data      TEXT PRIMARY KEY,
@@ -126,6 +148,13 @@ def limpar_codigo(texto, tipo: str = "") -> str:
     if tipo == "Renda fixa" or t.startswith("TESOURO") or " " in t:
         return t[:40]
     return normalizar_ticker(t)
+
+
+def codigo_do_ativo(con, texto, tipo: str = "") -> str:
+    """Nome de um ativo já cadastrado vale como está escrito lá; o resto passa por limpar_codigo."""
+    t = " ".join(str(texto or "").split()).upper()
+    cadastrado = next((r["ticker"] for r in con.execute("SELECT ticker FROM inv_ativos") if r["ticker"].upper() == t), None)
+    return cadastrado or limpar_codigo(t, tipo)
 
 
 def classificar(ticker: str, nome: str = "", tipo_informado: str = "", dica: str = "") -> str:
@@ -215,6 +244,42 @@ def _apagar(con, tabela: str, coluna: str, id_: int) -> bool:
     return cur.rowcount > 0
 
 
+# ---------------------------------------------------------------- conferência do que foi digitado
+def conferir_data(texto) -> str:
+    """Data de operação ou provento em AAAA-MM-DD: de 1990 até hoje."""
+    try:
+        dia = date.fromisoformat(str(texto or "").strip()).isoformat()
+    except ValueError:
+        raise ErroCampo("data", "essa data não existe, confira o dia, o mês e o ano") from None
+    if dia < DATA_MINIMA:
+        raise ErroCampo("data", "a data precisa ser de 1990 para cá, confira o ano")
+    if dia > agora()[:10]:
+        raise ErroCampo("data", "a data não pode ser no futuro")
+    return dia
+
+
+def conferir_valor(valor: int, campo: str, nome: str) -> None:
+    if valor > LIMITE_VALOR:
+        raise ErroCampo(campo, f"{nome} passou do limite de R$ 1 bilhão, confira se sobrou algum zero")
+
+
+def _conferir_venda(con, data: str, ticker: str, quantidade: float) -> None:
+    """Recusa venda acima do que havia no dia, ou que faltaria para uma venda já lançada depois."""
+    from cerebro.investimentos import carteira
+    p = next((p for p in carteira.calcular(con, incluir_zeradas=True) if p.ticker == ticker), None)
+    dia = f"{data[8:10]}/{data[5:7]}/{data[:4]}"
+    tinha = p.quantidade_em(data) if p else 0.0
+    if tinha <= 0:
+        raise ErroCampo("quantidade", f"você não tinha {ticker} em {dia}")
+    cotas = lambda q: f"{quantidade_br(q)} {'cota' if q == 1 else 'cotas'}"      # noqa: E731
+    if quantidade > tinha + 1e-9:
+        raise ErroCampo("quantidade", f"você tinha {cotas(tinha)} de {ticker} em {dia}, não dá para vender {quantidade_br(quantidade)}")
+    livre = min([tinha, *(q for d, q in p.historico if d > data)])
+    if quantidade > livre + 1e-9:
+        pode = f"dá para vender no máximo {cotas(livre)} nessa data" if livre > 0 else "não sobra nenhuma para vender nessa data"
+        raise ErroCampo("quantidade", f"você tinha {cotas(tinha)} de {ticker} em {dia}, mas elas já foram vendidas depois: {pode}")
+
+
 # ---------------------------------------------------------------- gravação
 def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: float, preco: int,
                        taxas: int = 0, corretora: str | None = None, tipo: str = "", nome: str = "",
@@ -222,19 +287,38 @@ def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: f
                        conta_id: int | None = None) -> int | None:
     """Grava compra/venda. Devolve o id, ou None se a chave já existia (importação repetida).
 
-    Com `conta_id`, a compra tira valor + taxas da conta e a venda põe valor - taxas."""
+    Com `conta_id`, a compra tira valor + taxas da conta e a venda põe valor - taxas.
+    Sem `chave` foi digitada: data, limites e posição são conferidos (ErroCampo diz o que corrigir)."""
     criar_tabelas(con)
-    ticker = limpar_codigo(ticker, tipo)
+    digitada = chave is None
     operacao = operacao.lower()
     if operacao not in ("compra", "venda"):
-        raise ValueError("operação deve ser compra ou venda")
+        raise ErroCampo("operacao", "escolha compra ou venda")
+    if digitada:
+        data = conferir_data(data)
+    ticker = codigo_do_ativo(con, ticker, tipo)
     if not ticker:
-        raise ValueError("informe o código do ativo")
-    if quantidade <= 0 or preco < 0 or (preco == 0 and operacao == "venda"):
-        raise ValueError("quantidade e preço precisam ser maiores que zero")
+        raise ErroCampo("ticker", "escreva o código do ativo")
+    if not quantidade > 0:
+        raise ErroCampo("quantidade", "a quantidade precisa ser maior que zero")
+    if digitada and quantidade > LIMITE_COTAS:
+        raise ErroCampo("quantidade", "a quantidade passou do limite de 1 bilhão, confira se sobrou algum zero")
     # compra com preço 0 = bonificação/desdobramento: aumenta as cotas sem mudar o custo
+    if preco < 0:
+        raise ErroCampo("preco", "o preço não pode ser negativo")
+    if preco == 0 and operacao == "venda":
+        raise ErroCampo("preco", "o preço da venda precisa ser maior que zero")
+    if digitada:
+        conferir_valor(preco, "preco", "o preço")
     if valor is None:
         valor = round(quantidade * preco)
+    if digitada:
+        conferir_valor(valor, "quantidade", "quantidade x preço")
+        if taxas < 0:
+            raise ErroCampo("taxas", "as taxas não podem ser negativas")
+        conferir_valor(taxas, "taxas", "o valor das taxas")
+        if operacao == "venda":
+            _conferir_venda(con, data, ticker, quantidade)
     if conta_id is not None:
         _preparar_conta(con, conta_id)
     with con:       # operação e saldo da conta: grava os dois ou nenhum
@@ -256,16 +340,20 @@ def registrar_provento(con, data: str, ticker: str | None, tipo: str, valor: int
                        quantidade: float | None = None, corretora: str | None = None,
                        origem: str = "manual", chave: str | None = None,
                        conta_id: int | None = None) -> int | None:
-    """Grava um provento recebido. Com `conta_id`, o dinheiro entra nessa conta."""
+    """Grava um provento recebido. Com `conta_id`, o dinheiro entra nessa conta.
+    Sem `chave` foi digitado: data e valor são conferidos."""
     criar_tabelas(con)
     if valor <= 0:
-        raise ValueError("o valor do provento precisa ser maior que zero")
+        raise ErroCampo("valor", "o valor precisa ser maior que zero")
+    if chave is None:
+        conferir_valor(valor, "valor", "o valor")
+        data = conferir_data(data)
     tipo = normalizar_tipo_provento(tipo)
     if conta_id is not None:
         _preparar_conta(con, conta_id)
     with con:
         if ticker:
-            ticker = normalizar_ticker(ticker)
+            ticker = codigo_do_ativo(con, ticker)
             garantir_ativo(con, ticker)
         cur = con.execute(
             "INSERT OR IGNORE INTO inv_proventos (data, ticker, tipo, valor, quantidade, corretora, origem,"
@@ -298,6 +386,13 @@ def normalizar_corretora(texto) -> str | None:
         if t == chave.strip() or t.startswith(chave):
             return nome
     return str(texto).strip()[:40]
+
+
+def dispensar_desdobramento(con, ticker: str, data: str) -> None:
+    """Não avisa mais do desdobramento ou grupamento desse ativo nessa data."""
+    criar_tabelas(con)
+    con.execute("INSERT OR IGNORE INTO inv_avisos_dispensados VALUES (?, ?, ?)", (ticker, data, agora()))
+    con.commit()
 
 
 def apagar_operacao(con, id_: int) -> bool:

@@ -6,6 +6,7 @@ R$ 1.234,56 é guardado como 123456. Só vira texto na hora de mostrar.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 
 def brl(centavos: int | None, sinal: bool = False) -> str:
@@ -20,19 +21,42 @@ def brl(centavos: int | None, sinal: bool = False) -> str:
     return f"{pre}R$ {texto}"
 
 
+def _numero(texto) -> Decimal:
+    """'1.234,56', '1234.56', '50', 'R$ 12,30' ou '-8,5' -> número exato. O erro já sai em português simples."""
+    escrito = str(texto).strip()
+    t = escrito.replace("R$", "").replace(" ", "").replace("−", "-")
+    if not t:
+        raise ValueError("falta preencher o número")
+    if "," in t:                      # formato brasileiro: ponto separa milhar
+        t = t.replace(".", "").replace(",", ".")
+    elif t.count(".") > 1 or re.fullmatch(r"-?[1-9]\d{0,2}\.\d{3}", t):     # 1.234.567; 1.234 = mil duzentos e trinta e quatro
+        t = t.replace(".", "")
+    if not re.fullmatch(r"-?(\d+\.?\d*|\.\d+)", t, re.ASCII):
+        raise ValueError(f'não entendi "{escrito[:30]}", escreva só o número, como 10 ou 1.234,56')
+    n = Decimal(t)
+    if abs(n) >= 10**11:              # nenhum valor de verdade chega aqui, e o banco de dados não guarda
+        raise ValueError("o número é grande demais, confira se sobrou algum zero")
+    return n
+
+
 def centavos(valor: str | float | int) -> int:
     """Lê um valor digitado ('1.234,56', '1234.56', '50', 'R$ 12,30', '-8,5') e devolve centavos."""
     if isinstance(valor, int):
         return valor * 100
     if isinstance(valor, float):
         return round(valor * 100)
-    t = str(valor).strip().replace("R$", "").replace(" ", "").replace("−", "-")
-    if not re.fullmatch(r"-?[\d.,]+", t) or not re.search(r"\d", t):
-        raise ValueError(f"valor inválido: {valor!r}")
-    if "," in t:                      # formato brasileiro: ponto separa milhar
-        t = t.replace(".", "").replace(",", ".")
-    elif t.count(".") > 1:            # 1.234.567
-        t = t.replace(".", "")
-    elif re.fullmatch(r"-?\d{1,3}\.\d{3}", t):   # 1.234 = mil duzentos e trinta e quatro
-        t = t.replace(".", "")
-    return round(float(t) * 100)
+    return round(float(_numero(valor)) * 100)
+
+
+def quantidade(texto: str) -> float:
+    """Lê uma quantidade de cotas digitada, com até 8 casas depois da vírgula."""
+    n = _numero(texto)
+    if n != round(n, 8):
+        raise ValueError("a quantidade aceita até 8 casas depois da vírgula")
+    return float(n)
+
+
+def quantidade_br(q: float) -> str:
+    """10 -> '10'; 1234567 -> '1.234.567'; 0.5 -> '0,5'. Até 8 casas, sem zeros sobrando."""
+    texto = f"{q:,.8f}".rstrip("0").rstrip(".")
+    return texto.translate(str.maketrans(",.", ".,"))

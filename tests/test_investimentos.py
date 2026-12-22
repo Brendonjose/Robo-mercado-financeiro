@@ -48,7 +48,7 @@ def test_zerar_posicao_recomeca_preco_medio(con):
 
 
 def test_mesmo_dia_compra_antes_da_venda(con):
-    _op(con, "2025-01-10", "VALE3", "venda", 5, 7000)    # gravada primeiro, mesmo dia
+    banco.registrar_operacao(con, "2025-01-10", "VALE3", "venda", 5, 7000, chave="b3|venda")   # o arquivo da B3 pode trazer a venda antes    # gravada primeiro, mesmo dia
     _op(con, "2025-01-10", "VALE3", "compra", 10, 6000)
     p = carteira.calcular(con)[0]
     assert p.quantidade == 5 and p.lucro_realizado == 5000

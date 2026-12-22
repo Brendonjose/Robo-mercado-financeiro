@@ -33,16 +33,20 @@
 {% endmacro %}
 {% macro nome_operacao(o) %}{% if o.operacao == 'venda' %}Venda{% elif o.valor %}Compra{% else %}Cotas novas{% endif %}{% endmacro %}
 
-{# Onde o dinheiro da operação ou do dividendo entra ou sai. #}
-{% macro conta_do_dinheiro(contas, rotulo) %}
-<label class="campo larga"><span>{{ rotulo }}</span>
-  <select name="conta_id"><option value="">Não mexer no saldo</option>{% for c in contas %}<option value="{{ c.id }}">{{ c.nome }}</option>{% endfor %}</select></label>
+{# Campos de formulário. `form`: {} ou o formulário recusado (valores digitados, campo errado e o motivo). #}
+{% macro entrada(form, nome, rotulo, padrao='', classe='') %}
+{% set ruim = form.campo == nome %}
+<label class="campo {{ classe }}{{ ' com-erro' if ruim }}"><span>{{ rotulo }}</span><input name="{{ nome }}" value="{{ form.valores.get(nome, '') if form else padrao }}"{{ kwargs|xmlattr }}{% if ruim %} aria-invalid="true"{% endif %}>{{ motivo(form) if ruim }}</label>
 {% endmacro %}
+{% macro opcoes(form, nome, rotulo, itens, classe='') %}
+{% set ruim = form.campo == nome %}{% set atual = form.valores.get(nome, '') if form else '' %}
+<label class="campo {{ classe }}{{ ' com-erro' if ruim }}"><span>{{ rotulo }}</span>
+  <select name="{{ nome }}"{% if ruim %} aria-invalid="true"{% endif %}>{% for valor, texto in itens %}<option value="{{ valor }}"{% if form and valor|string == atual %} selected{% endif %}>{{ texto }}</option>{% endfor %}</select>{{ motivo(form) if ruim }}</label>
+{% endmacro %}
+{% macro motivo(form) %}<strong class="campo-erro" role="alert">{{ form.erro }}</strong>{% endmacro %}
 
-{% macro corretora(corretoras, classe='') %}
-<label class="campo {{ classe }}"><span>Corretora (opcional)</span>
-  <select name="corretora"><option value="">Não informar</option>{% for c in corretoras %}<option>{{ c }}</option>{% endfor %}</select></label>
-{% endmacro %}
+{# Vai em todo formulário da página: guarda os filtros para a volta. #}
+{% macro filtros_da_tela(volta) %}<input type="hidden" name="volta" value="{{ volta }}">{% endmacro %}
 
 {# Arquivo da B3: onde baixar e o envio. #}
 {% macro importar_b3() %}

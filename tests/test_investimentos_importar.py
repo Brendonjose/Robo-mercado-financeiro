@@ -165,7 +165,7 @@ def test_paginas_investimentos(con, tmp_path):
     assert r.status_code == 303 and "gravada" in r.headers["location"]
     r = c.post("/investimentos/operacao", data={"operacao": "venda", "ticker": "BBAS3", "quantidade": "0",
                                                 "preco": "1"}, follow_redirects=False)
-    assert "erro=1" in r.headers["location"]
+    assert r.status_code == 422 and "A quantidade precisa ser maior que zero" in r.text
     r = c.post("/investimentos/provento", data={"ticker": "BBAS3", "valor": "3,21", "tipo": "JCP",
                                                 "data": banco.agora()[:10]}, follow_redirects=False)
     assert r.status_code == 303

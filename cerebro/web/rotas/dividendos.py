@@ -39,6 +39,8 @@ def pagina(request: Request, ano: str = "", mes: str = "", tipo: str = "", ativo
     atual = fin.mes_atual()
     n_ano = None if ano == "tudo" else filtros.inteiro(ano, 2000, 2100) or filtros.inteiro(mes[:4], 2000, 2100) or hoje.year
     escolhido = _mes(mes.strip(), n_ano, atual)
+    if n_ano and escolhido[:4] != str(n_ano):       # mês de outro ano: vale o ano pedido
+        mes, escolhido = "", _mes("", n_ano, atual)
     tipo = filtros.escolha(tipo, banco.TIPOS_ATIVO, "")
     with dados.abrir() as con:
         posicoes = carteira.calcular(con, incluir_zeradas=True)

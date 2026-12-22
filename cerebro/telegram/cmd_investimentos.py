@@ -16,7 +16,7 @@ from contextlib import closing
 from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira
 from comum import pessoal_db
-from comum.dinheiro import brl, centavos
+from comum.dinheiro import brl, centavos, quantidade, quantidade_br
 
 AJUDA_OPERACAO = "Use: /{cmd} BBAS3 10 25,50 [corretora]"
 AJUDA_PROVENTO = "Use: /provento BBAS3 12,34 [dividendo|jcp|rendimento] [corretora]"
@@ -28,15 +28,18 @@ def _con():
     return closing(con)
 
 
-def _qtd(texto: str) -> float:
-    q = centavos(texto) / 100
-    if q <= 0:
-        raise ValueError
-    return q
+def _frase(e: ValueError) -> str:
+    return f"{str(e)[:1].upper()}{str(e)[1:]}."
 
 
-def _fmt_qtd(q: float) -> str:
-    return f"{q:g}".replace(".", ",")
+def _separar_ativo(con, args: list[str]) -> list[str]:
+    """Junta as palavras do nome quando ele é de um ativo cadastrado: TESOURO IPCA 2035 5,00."""
+    cadastrados = {r["ticker"].upper() for r in con.execute("SELECT ticker FROM inv_ativos")}
+    for n in range(len(args) - 1, 1, -1):
+        nome = " ".join(args[:n]).upper()
+        if nome in cadastrados:
+            return [nome, *args[n:]]
+    return args
 
 
 def _conta_corretora(con, corretora: str | None) -> int | None:
@@ -58,14 +61,15 @@ def _linha_saldo(con, conta_id: int | None) -> str:
 
 def _operacao(args: list[str], operacao: str) -> str:
     cmd = operacao
-    if len(args) < 3:
-        return AJUDA_OPERACAO.format(cmd=cmd)
-    try:
-        ticker, q, preco = args[0], _qtd(args[1]), centavos(args[2])
-    except ValueError:
-        return f"Não entendi a quantidade ou o preço. {AJUDA_OPERACAO.format(cmd=cmd)}"
-    corretora = banco.normalizar_corretora(" ".join(args[3:])) if len(args) > 3 else None
     with _con() as con:
+        args = _separar_ativo(con, args)
+        if len(args) < 3:
+            return AJUDA_OPERACAO.format(cmd=cmd)
+        try:
+            ticker, q, preco = args[0], quantidade(args[1]), centavos(args[2])
+        except ValueError as e:
+            return f"{_frase(e)} {AJUDA_OPERACAO.format(cmd=cmd)}"
+        corretora = banco.normalizar_corretora(" ".join(args[3:])) if len(args) > 3 else None
         conta_id = _conta_corretora(con, corretora)
         try:
             id_ = banco.registrar_operacao(con, banco.agora()[:10], ticker, operacao, q, preco,
@@ -74,15 +78,15 @@ def _operacao(args: list[str], operacao: str) -> str:
             return f"Não gravei: {e}."
         saldo = _linha_saldo(con, conta_id)
         pos = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
-    t = banco.normalizar_ticker(ticker)
+        t = banco.codigo_do_ativo(con, ticker)
     p = pos.get(t)
     linha_pos = ""
     if p is not None:
-        linha_pos = (f"\nPosição: {_fmt_qtd(p.quantidade)} cotas, PM {brl(round(p.preco_medio))}"
+        linha_pos = (f"\nPosição: {quantidade_br(p.quantidade)} cotas, PM {brl(round(p.preco_medio))}"
                      if p.quantidade > 0 else "\nPosição zerada.")
         if operacao == "venda":
             linha_pos += f"\nLucro realizado no ativo: {brl(p.lucro_realizado, sinal=True)}"
-    return (f"✅ {operacao.capitalize()} nº {id_}: {_fmt_qtd(q)} {t} a {brl(preco)} = {brl(round(q * preco))}"
+    return (f"✅ {operacao.capitalize()} nº {id_}: {quantidade_br(q)} {t} a {brl(preco)} = {brl(round(q * preco))}"
             f"{' (' + corretora + ')' if corretora else ''}{linha_pos}{saldo}\nPara apagar: /desfazerinv {id_}")
 
 
@@ -95,16 +99,18 @@ def texto_venda(args: list[str]) -> str:
 
 
 def texto_provento(args: list[str]) -> str:
-    if len(args) < 2:
-        return AJUDA_PROVENTO
-    try:
-        valor = centavos(args[1])
-    except ValueError:
-        return f"Não entendi o valor. {AJUDA_PROVENTO}"
-    ticker = banco.normalizar_ticker(args[0])
-    tipo = "Rendimento" if ticker.endswith("11") else "Dividendo"
-    resto = args[2:]
     with _con() as con:
+        args = _separar_ativo(con, args)
+        if len(args) < 2:
+            return AJUDA_PROVENTO
+        try:
+            valor = centavos(args[1])
+        except ValueError as e:
+            return f"{_frase(e)} {AJUDA_PROVENTO}"
+        ticker = banco.codigo_do_ativo(con, args[0])
+        tipo = "Rendimento" if ticker.endswith("11") else "Dividendo"
+        resto = args[2:]
+
         def corretora_conhecida(palavras: list[str]) -> str | None:
             c = banco.normalizar_corretora(" ".join(palavras))
             return c if c in banco.CORRETORAS or _conta_corretora(con, c) else None

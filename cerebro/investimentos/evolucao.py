@@ -12,7 +12,8 @@
   vantagem (ou desvantagem) da carteira.
 
 As cotas são as lançadas: um desdobramento só entra no dia em que a pessoa lança as cotas novas,
-igual na carteira. Operação com data futura conta como de hoje, porque a carteira já a inclui.
+igual na carteira. Operação com data futura conta como de hoje, porque a carteira já a inclui; a de
+antes de 1990 (ano digitado errado) conta como de 1º de janeiro de 1990, para não montar séculos de dias.
 
 Valores em centavos inteiros. Filtro vazio ou None = sem filtro.
 """
@@ -64,7 +65,7 @@ def _movimentos(con, hoje: str, tipos, tickers) -> tuple[pd.DataFrame, dict[str,
         if (tipos and p.tipo not in tipos) or (codigos and p.ticker not in codigos):
             continue
         taxas, compra = int(op["taxas"] or 0), op["operacao"] == "compra"
-        linhas.append((min(op["data"], hoje), p.ticker, p.quantidade, p.custo, op["preco"] or None,
+        linhas.append((max(banco.DATA_MINIMA, min(op["data"], hoje)), p.ticker, p.quantidade, p.custo, op["preco"] or None,
                        op["valor"] + taxas if compra else 0, 0 if compra else op["valor"] - taxas))
     return pd.DataFrame(linhas, columns=["data", "ticker", "cotas", "custo", "preco", "compra", "venda"]), pos
 

@@ -75,6 +75,9 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
 def definir_manual(con, ticker: str, preco: int, data: str | None = None) -> None:
     """Valor por unidade informado à mão (renda fixa/Tesouro ou correção)."""
     banco.criar_tabelas(con)
+    if preco <= 0:
+        raise banco.ErroCampo("valor", "o valor precisa ser maior que zero")
+    banco.conferir_valor(preco, "valor", "o valor")
     data = data or banco.agora()[:10]
     con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, tentativa_em, erro) "
                 "VALUES (?, ?, ?, 'manual', ?, NULL) ON CONFLICT(ticker) DO UPDATE SET data = excluded.data, "

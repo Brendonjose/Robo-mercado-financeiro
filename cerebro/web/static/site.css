@@ -92,7 +92,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   position: fixed; inset: auto 0 0; z-index: 20; display: flex; background: var(--bloco); border-top: 1px solid var(--linha);
   padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
 }
-.barra > * { flex: 1 1 0; min-width: 0; }
+.barra > * { flex: 1 1 auto; }       /* cada item do tamanho do nome: "Investimentos" não encosta em "Dividendos" */
 .barra > a, .barra summary {
   display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px 4px; color: var(--apoio); text-decoration: none; font-size: 12px; font-weight: 600; border-radius: 12px;
 }
@@ -355,6 +355,14 @@ select {
 .envio { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
 .envio .campo { flex: 1 1 260px; }
 .campo input[type="date"] { height: 44px; }
+.campo.com-erro { grid-column: 1 / -1; }
+.campo [aria-invalid="true"] { border-color: var(--perda); box-shadow: 0 0 0 1px var(--perda); }
+.campo-erro { color: var(--perda); font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.lembrete > span { flex: 1; }
+.lembrete-alto { flex-wrap: wrap; }
+.lembrete-alto > span { flex: 1 1 240px; }
+.lembrete-alto > form { margin-left: 30px; }
+.botao-texto { border: 0; background: none; padding: 0; min-height: 24px; color: var(--link); font-weight: 600; font-size: 14px; text-decoration: underline; cursor: pointer; }
 .campo input[type="file"] { padding: 6px; font-size: 14px; color: var(--apoio); }
 .campo input::file-selector-button { font: inherit; font-weight: 600; min-height: 32px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--acao-suave); color: var(--link); cursor: pointer; }
 .passos { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: passo; display: grid; gap: 14px; }

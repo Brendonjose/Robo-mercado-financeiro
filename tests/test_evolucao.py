@@ -60,7 +60,8 @@ def test_ultimo_ponto_igual_carteira(con):
 
 def test_operacao_com_data_futura_conta_hoje_como_na_carteira(con):
     _op(con, "2026-06-09", "BBAS3", "compra", 10, 2000)
-    _op(con, "2026-07-01", "BBAS3", "compra", 5, 2000)
+    # digitada não passa mais; pode ter vindo de um arquivo
+    banco.registrar_operacao(con, "2026-07-01", "BBAS3", "compra", 5, 2000, origem="b3", chave="b3|futura")
     s = evolucao.serie(con, cdi=pd.Series(dtype=float))
     assert [(x["data"], x["valor"], x["colocado"], x["cdi"]) for x in s] == [
         ("2026-06-09", 20000, 20000, 20000), (HOJE, 30000, 30000, 30000)]
