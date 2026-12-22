@@ -34,7 +34,7 @@
 
 ---
 
-### Tarefa 1: Contas a pagar (cálculo)
+### Task 1: Contas a pagar (cálculo)
 
 **Files:** Create `cerebro/financas/apagar.py`, `cerebro/financas/fixas.py`; Modify `cerebro/financas/banco.py`; Test `tests/test_apagar.py`
 
@@ -70,7 +70,7 @@ def test_dia_31_em_fevereiro():
 - [ ] **Step 4: rodar** a suíte inteira → tudo passa
 - [ ] **Step 5: commit** "Contas a pagar: parcelas, contas fixas e fatura do cartão"
 
-### Tarefa 2: Pagar, desfazer e Telegram
+### Task 2: Pagar, desfazer e Telegram
 
 **Files:** Modify `cerebro/financas/apagar.py`, `cerebro/financas/banco.py` (`excluir`), `cerebro/financas/dividas.py` (`pagar`), `cerebro/financas/resumo.py`, `cerebro/telegram/cmd_financas.py`; Test `tests/test_apagar_pagar.py`
 
@@ -86,7 +86,7 @@ Regras: parcela e fixa gravam despesa com `ref_mes`; fatura grava transferência
 - [ ] **Step 4: rodar** a suíte inteira → passa (ajustar teste antigo só se a regra do desenho mudou o resultado, e dizer qual no relatório)
 - [ ] **Step 5: commit** "Paguei e desfazer para parcela, conta fixa e fatura; Telegram igual ao site"
 
-### Tarefa 3: Extrato sem duplicar e dívidas da planilha
+### Task 3: Extrato sem duplicar e dívidas da planilha
 
 **Files:** Create `cerebro/financas/conciliar.py`, `cerebro/financas/dividas_planilha.py`; Modify `cerebro/financas/importar.py`, `cerebro/financas/banco.py`; Test `tests/test_conciliar.py`, `tests/test_dividas_planilha.py`
 
@@ -106,7 +106,7 @@ A aba é "Controle Financeiro", cabeçalho: Data, Valor Parcelas, Qnt. Parcelas,
 - [ ] **Step 4: rodar** a suíte inteira → passa
 - [ ] **Step 5: commit** "Extrato reconhece o que já foi pago; dívidas da planilha com conferência"
 
-### Tarefa 4: Preços diários, dividendos por cota e foto diária
+### Task 4: Preços diários, dividendos por cota e foto diária
 
 **Files:** Create `cerebro/investimentos/historico.py`, `cerebro/rotina_pessoal.py`, `deploy/robo-patrimonio.service`, `deploy/robo-patrimonio.timer`; Modify `cerebro/investimentos/banco.py`, `deploy/atualizar.sh`; Test `tests/test_historico.py`, `tests/test_rotina_pessoal.py`
 
@@ -126,7 +126,7 @@ O timer é diário às 20:00, `Persistent=true`, no mesmo molde de `deploy/robo-
 - [ ] **Step 4: rodar** a suíte e `bash -n deploy/atualizar.sh` → passam
 - [ ] **Step 5: commit** "Rotina diária: preços, dividendos por cota e foto do patrimônio"
 
-### Tarefa 5: Evolução, rendimento, CDI, previsão e saldo da corretora
+### Task 5: Evolução, rendimento, CDI, previsão e saldo da corretora
 
 **Files:** Create `cerebro/investimentos/evolucao.py`, `cerebro/investimentos/dividendos.py`; Modify `cerebro/investimentos/banco.py`, `cerebro/telegram/cmd_investimentos.py`; Test `tests/test_evolucao.py`, `tests/test_dividendos.py`, `tests/test_saldo_corretora.py`
 
@@ -148,7 +148,7 @@ Regras: o ponto de hoje usa os preços da carteira, então é igual a `carteira.
 - [ ] **Step 4: rodar** a suíte inteira → passa
 - [ ] **Step 5: commit** "Evolução do patrimônio, comparação com CDI e previsão de dividendos"
 
-### Tarefa 6: Visual novo, gráficos e Início
+### Task 6: Visual novo, gráficos e Início
 
 **Files:** Create `cerebro/web/static/vendor/` (ECharts e Figtree com as licenças), `cerebro/web/static/graficos.js`, `cerebro/web/rotas/dados.py`, `cerebro/web/filtros.py`, `cerebro/web/templates/_pecas.html`, `cerebro/web/templates/inicio.html`; Modify `cerebro/web/static/site.css` (reescrever), `cerebro/web/templates/base.html`, `cerebro/web/rotas/geral.py`, `cerebro/web/app.py`; Delete `cerebro/web/templates/geral.html`; Test `tests/test_web.py`, `tests/test_web_dados.py`
 
@@ -169,7 +169,7 @@ Referência visual: `docs/superpowers/desenhos/2026-12-22-estilos.html?t=A`; mud
 - [ ] **Step 4: suíte + prints** em 390 e 1280 px, claro e noturno, com banco sintético em pasta temporária; olhar e corrigir. `document.documentElement.scrollWidth` igual à largura da tela; console sem erro.
 - [ ] **Step 5: commit** "Site novo: visual de banco digital, gráficos com filtro e tela inicial"
 
-### Tarefa 7: A pagar e Gastos
+### Task 7: A pagar e Gastos
 
 **Files:** Create `cerebro/web/rotas/apagar.py`, `cerebro/web/templates/apagar/*.html`, `cerebro/web/templates/gastos/*.html`; Rename `cerebro/web/rotas/financas.py` → `gastos.py`; Delete `cerebro/web/templates/financas/`, `cerebro/web/static/financas.css`; Test `tests/test_web_apagar.py`, `tests/test_web_gastos.py`, `tests/test_financas.py`
 
@@ -185,7 +185,7 @@ Tocar na barra de um mês abre aquele mês. Cada dívida mostra quanto falta e e
 - [ ] **Step 4: suíte + prints** como na Tarefa 6
 - [ ] **Step 5: commit** "Telas A pagar e Gastos"
 
-### Tarefa 8: Investimentos e Dividendos
+### Task 8: Investimentos e Dividendos
 
 **Files:** Create `cerebro/web/rotas/dividendos.py`, `cerebro/web/templates/dividendos.html`; Modify `cerebro/web/rotas/investimentos.py`, `cerebro/web/templates/investimentos/*.html`; Delete `cerebro/investimentos/graficos.py`, `cerebro/web/static/investimentos.css`; Test `tests/test_web_investimentos.py`, `tests/test_investimentos.py`
 
@@ -201,7 +201,7 @@ Investimentos: evolução com três linhas (valor hoje, quanto você colocou, se
 - [ ] **Step 4: suíte + prints** como na Tarefa 6
 - [ ] **Step 5: commit** "Telas Investimentos e Dividendos"
 
-### Tarefa 9: Relatórios
+### Task 9: Relatórios
 
 **Files:** Create `cerebro/relatorios/pessoal.py`, `cerebro/web/rotas/relatorios.py`, `cerebro/web/templates/relatorios.html`; Modify `requirements.txt` (`fpdf2>=2.7`), `cerebro/investimentos/carteira.py` (`calcular(con, ate=None)`); Test `tests/test_relatorio_pessoal.py`
 
@@ -217,7 +217,7 @@ Excel: valores como número com formato `R$`, uma aba por seção; texto que com
 - [ ] **Step 4: suíte + olhar o PDF convertido em imagem**
 - [ ] **Step 5: commit** "Relatórios mensal, anual e por datas em Excel e PDF"
 
-### Tarefa 10: Robô, guia e acabamento
+### Task 10: Robô, guia e acabamento
 
 **Files:** Modify `cerebro/web/templates/robo.html`, `cerebro/web/rotas/robo.py`, `cerebro/telegram/comandos.py` (ajuda), `README.md`, `CLAUDE.md` (linha P1); Create `docs/guias/14-site-pessoal.md`; Test `tests/test_web.py`
 
