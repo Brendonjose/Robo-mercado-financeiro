@@ -1,0 +1,55 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=Sora:wght@400;500;600;700&family=Red+Hat+Display:wght@500;600;700;800&family=Red+Hat+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.45 var(--f);background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+.A{--f:Figtree;--fd:Figtree;--bg:#F2F4FA;--card:#fff;--ink:#12183A;--mut:#5E6685;--line:#E3E7F2;--pri:#2440E0;--soft:#E7ECFF;--c1:#2F5BFF;--c2:#0A9C8A;--c3:#D98200;--c4:#C2378F;--bad:#C5283D;--good:#0B7A53;--r:18px}
+.B{--f:Sora;--fd:Sora;--bg:#0D1220;--card:#151B2D;--ink:#EEF2FF;--mut:#98A3C2;--line:#27304A;--pri:#4C82F7;--soft:#1F2A47;--c1:#4C82F7;--c2:#17A08C;--c3:#D07A12;--c4:#CF4F97;--bad:#FF8590;--good:#4FD1A1;--r:12px}
+.C{--f:'Red Hat Text';--fd:'Red Hat Display';--bg:#fff;--card:#fff;--ink:#1B2340;--mut:#626A82;--line:#E4E6EC;--pri:#D94F06;--soft:#FFF0E6;--c1:#E4570B;--c2:#2B59C3;--c3:#C99400;--c4:#8A4FC9;--bad:#B3202C;--good:#0B7A53;--r:8px}
+.top{display:flex;align-items:center;gap:26px;padding:16px 32px;font-weight:600}
+.top b{font:800 20px var(--fd);margin-right:auto}.top a{color:inherit;opacity:.75;font-size:14px}.top a.on{opacity:1;box-shadow:0 2px 0 currentColor}
+.A .top,.A .hero{background:var(--pri);color:#fff}.C .top{border-bottom:1px solid var(--line)}.C .top a.on{color:var(--pri)}.B .top{border-bottom:1px solid var(--line)}
+.w{max-width:1216px;margin:0 auto;padding:0 32px}
+.hero{padding:12px 0 26px}.B .hero,.C .hero{padding:26px 0 18px}
+.hl{display:flex;flex-wrap:wrap;gap:18px 56px;align-items:end}
+.hl p{font-size:14px;opacity:.8}.big{font:700 46px/1.1 var(--fd);letter-spacing:-.02em}.mid{font:700 25px/1.2 var(--fd);letter-spacing:-.01em}
+.B .big{font-size:40px;font-weight:600}.B .mid{font-size:21px;font-weight:600}
+.fil{display:flex;flex-wrap:wrap;gap:8px;padding:16px 0;align-items:center}
+.fil span{padding:7px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:600;white-space:nowrap}
+.C .fil span,.B .fil span{border-radius:var(--r)}.fil .on{background:var(--pri);color:#fff;border-color:var(--pri)}.fil .r{margin-left:auto;color:var(--pri)}
+.g{display:grid;grid-template-columns:7fr 5fr;gap:18px;padding-bottom:40px}
+.k{background:var(--card);border-radius:var(--r);padding:20px 22px;min-width:0}.B .k{border:1px solid var(--line)}.C .k{border:0;border-top:3px solid var(--ink);border-radius:0;padding:16px 0}.C .g{gap:26px 44px}
+h2{font:700 18px var(--fd)}.B h2{font-size:16px;font-weight:600}.s{color:var(--mut);font-size:13px;margin-bottom:12px}
+svg{display:block;width:100%;height:auto}svg text{font:500 12px var(--f);fill:var(--mut)}svg .v{fill:var(--ink);font-weight:700}
+.li{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line);align-items:center}.li div{flex:1;min-width:0}.li small{color:var(--mut);display:block;font-size:13px}.li b{white-space:nowrap}
+.d{width:42px;text-align:center;font:700 17px/1.1 var(--fd)}.d small{font:500 11px var(--f)}
+.tag{font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--soft);color:var(--ink)}
+.lg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;margin-top:8px}.lg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.al{display:flex;gap:2px;height:20px;margin:8px 0 10px}.al i{border-radius:3px}
+.al2{display:grid;grid-template-columns:auto 1fr auto auto;gap:7px 12px;font-size:14px;align-items:center}.al2 i{width:10px;height:10px;border-radius:3px}.al2 em{color:var(--mut);font-style:normal}
+.note{color:var(--mut);font-size:12px;padding:0 0 20px}
+.pos{color:var(--good)}.neg{color:var(--bad)}.A .hero .pos,.A .hero .neg{color:#fff}
+@media(max-width:700px){.w{padding:0 16px}.top{padding:14px 16px}.top a{display:none}.g{grid-template-columns:minmax(0,1fr);gap:14px}.big{font-size:38px!important}.hl{gap:14px 30px}.mid{font-size:20px!important}.fil{flex-wrap:nowrap;overflow:hidden}.fil .r{margin-left:0}.k{padding:16px}.C .k{padding:14px 0}}
+</style><body><div class="top"><b>Meu patrimônio</b><a class="on">Início</a><a>Contas a pagar</a><a>Investimentos</a><a>Dividendos</a><a>Relatórios</a><a>Robô</a></div>
+<div class="hero"><div class="w hl" id="hero"></div></div>
+<div class="w"><div class="fil" id="fil"></div><div class="g" id="g"></div><p class="note">Desenho com números inventados. Serve só para escolher o estilo.</p></div>
+<script>
+const T=new URLSearchParams(location.search).get('t')||'A';document.body.className=T;
+const M=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'],$=x=>x.toLocaleString('pt-BR');
+const H=[['Patrimônio investido','R$ 48.320','big'],['Rendeu no ano','<span class=pos>+R$ 3.140 (6,9%)</span>','mid'],['Saldo nas contas','R$ 6.180','mid'],['A pagar em janeiro','R$ 2.846','mid']];
+if(T=='C')H.unshift(H.pop());if(T=='C'){H[0][2]='big';H[1][2]='mid'}
+hero.innerHTML=H.map(h=>`<div><p>${h[0]}</p><div class="${h[2]}">${h[1]}</div></div>`).join('');
+fil.innerHTML=(T=='C'?['dez','jan 2027','fev','mar','abr','mai','jun']:['7 dias','30 dias','6 meses','1 ano','Tudo','Escolher datas']).map((x,i)=>`<span class="${i==(T=='C'?1:3)?'on':''}">${x}</span>`).join('')+'<span>Todos os tipos</span><span>Todas as contas</span><span class="r">Baixar relatório</span>';
+function area(){const v=[38.2,38.9,40.1,39.6,41.3,42.8,42.1,43.9,45.2,44.8,46.9,48.32],a=[37.8,38.6,39.3,40.1,40.9,41.6,42.4,43.1,43.8,44.5,45.1,45.18],x=i=>44+i*52,y=n=>200-(n-34)*12,p=q=>q.map((n,i)=>`${i?'L':'M'}${x(i)} ${y(n)}`).join('');
+return `<svg viewBox="0 0 640 230">${[36,40,44,48].map(n=>`<line x1="44" x2="630" y1="${y(n)}" y2="${y(n)}" stroke="var(--line)"/><text x="0" y="${y(n)+4}">${n} mil</text>`).join('')}<path d="${p(v)}L${x(11)} 200L44 200Z" fill="var(--c1)" opacity=".12"/><path d="${p(a)}" fill="none" stroke="var(--mut)" stroke-width="2" stroke-dasharray="5 4"/><path d="${p(v)}" fill="none" stroke="var(--c1)" stroke-width="2.5"/><circle cx="${x(11)}" cy="${y(48.32)}" r="5" fill="var(--c1)" stroke="var(--card)" stroke-width="2"/>${M.map((m,i)=>`<text x="${x(i)}" y="222" text-anchor="middle">${m}</text>`).join('')}</svg><div class="lg"><span><i style="background:var(--c1)"></i>Valor hoje</span><span><i style="background:var(--mut)"></i>Quanto você colocou</span></div>`}
+function bars(v,lab,from,cor){const mx=Math.max(...v),w=480/v.length;return `<svg viewBox="0 0 480 190"><defs><pattern id="h${cor}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--${cor})" opacity=".22"/><rect width="2.5" height="6" fill="var(--${cor})"/></pattern></defs>${v.map((n,i)=>{const h=n/mx*130,X=i*w+w*.2,W=w*.6;return `<path d="M${X} 160v${-h+4}q0-4 4-4h${W-8}q4 0 4 4v${h-4}z" fill="${i>=from?`url(#h${cor})`:`var(--${cor})`}"/><text class="v" x="${X+W/2}" y="${152-h}" text-anchor="middle">${$(n)}</text><text x="${X+W/2}" y="180" text-anchor="middle">${lab[i]}</text>`}).join('')}<line x1="0" x2="480" y1="160" y2="160" stroke="var(--mut)"/></svg>`}
+const pay=[['05','Cartão Nubank','Fatura','R$ 1.240,00','Vence em 5 dias'],['10','Financiamento','Parcela 14 de 48','R$ 890,00',''],['20','Documento do carro','Parcela 1 de 3','R$ 528,00',''],['25','Internet e luz','Contas da casa','R$ 188,00','']];
+const K={
+pat:`<section class="k"><h2>Evolução do patrimônio</h2><p class="s">Últimos 12 meses. Ver por dia, mês ou ano.</p>${area()}</section>`,
+pay:`<section class="k"><h2>A pagar em janeiro</h2><p class="s">4 contas, total de R$ 2.846</p>${pay.map(p=>`<div class="li"><span class="d">${p[0]}<br><small>jan</small></span><div>${p[1]}<small>${p[2]}</small></div>${p[4]?`<span class="tag">${p[4]}</span>`:''}<b>${p[3]}</b></div>`).join('')}</section>`,
+fut:`<section class="k"><h2>Dívidas nos próximos meses</h2><p class="s">Parcelas já contratadas, em R$</p>${bars([2846,2310,2310,1780,1780,1420,1420,890],['jan','fev','mar','abr','mai','jun','jul','ago'],9,T=='C'?'c2':'c1')}</section>`,
+div:`<section class="k"><h2>Dividendos</h2><p class="s">Recebeu R$ 1.312 em 12 meses. Previsão para 2027: R$ 1.540</p>${bars([92,128,84,156,110,138,121,133,126],['set','out','nov','dez','jan','fev','mar','abr','mai'],4,'c2')}<div class="lg"><span><i style="background:var(--c2)"></i>Recebido</span><span><i style="background:repeating-linear-gradient(45deg,var(--c2) 0 2px,transparent 2px 4px)"></i>Previsto</span></div></section>`,
+al:`<section class="k"><h2>Onde está investido</h2><p class="s">Toque num tipo para filtrar</p><div class="al">${[52,31,11,6].map((n,i)=>`<i style="width:${n}%;background:var(--c${i+1})"></i>`).join('')}</div><div class="al2">${[['Ações','25.126','52%'],['Fundos imobiliários','14.979','31%'],['ETF','5.315','11%'],['BDR','2.900','6%']].map((r,i)=>`<i style="background:var(--c${i+1})"></i><span>${r[0]}</span><b>R$ ${r[1]}</b><em>${r[2]}</em>`).join('')}</div></section>`,
+};
+g.innerHTML=({A:['pat','pay','fut','div','al'],B:['pat','al','fut','pay','div'],C:['pay','fut','pat','div','al']})[T].map(k=>K[k]).join('');
+</script></body></html>
