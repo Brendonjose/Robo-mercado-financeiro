@@ -14,7 +14,7 @@
   <div class="divida-andamento"><i class="medidor" aria-hidden="true"><i style="width:{{ '%.1f'|format(100 * d.pagas / d.qtd_parcelas) }}%"></i></i><span>{{ d.pagas }} de {{ d.qtd_parcelas }} parcelas pagas</span></div>
   {% if d.restantes %}
   {% if proxima %}<p class="acoes"><a class="botao" href="/apagar?mes={{ proxima }}">Ver a parcela de {{ proxima|mes }}</a></p>
-  {% else %}<p class="sub">As parcelas entram na fatura do cartão {{ d.conta }}. Pagar a fatura paga a parcela.</p>{% endif %}
+  {% else %}<p class="sub">As parcelas entram na fatura do {{ d.conta|cartao }}. Pagar a fatura paga a parcela.</p>{% endif %}
   {% endif %}
   {% if pagamentos %}<details class="dobra"><summary>{{ 'Um pagamento registrado' if pagamentos|length == 1 else pagamentos|length ~ ' pagamentos registrados' }}</summary>
     <ul class="lista-simples">{% for x in pagamentos %}<li><span class="lista-nome"><a href="/gastos/lancamentos/{{ x.id }}">{{ x.data|data }}</a><small>{{ x.conta }}</small></span><b>{{ x.valor|dinheiro }}</b></li>{% endfor %}</ul></details>{% endif %}

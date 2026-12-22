@@ -23,16 +23,19 @@ VALIDADE = 2 * 60 * 60                  # segundos
 VENCIDO = "Esta conferência não está mais guardada. Envie o arquivo de novo."
 
 
-def receber(arquivo) -> tuple[str, bytes]:
-    """(nome, conteúdo) do campo de arquivo; ValueError se está vazio ou é grande demais."""
+def receber(arquivo, conselho: str = "") -> tuple[str, bytes]:
+    """(nome, conteúdo) do campo de arquivo; ValueError se está vazio ou é grande demais (`conselho`: o que fazer aí)."""
     nome = getattr(arquivo, "filename", "") or ""
     conteudo = arquivo.file.read(LIMITE + 1) if nome else b""
     if not conteudo:
         raise ValueError("O arquivo veio vazio. Escolha o arquivo e envie de novo.")
     if len(conteudo) > LIMITE:
-        raise ValueError("O arquivo passa de 5 MB. Envie um período menor.")
-    if zipfile.is_zipfile(BytesIO(conteudo)) and \
-            sum(x.file_size for x in zipfile.ZipFile(BytesIO(conteudo)).infolist()) > LIMITE_ABERTO:
+        raise ValueError(f"O arquivo passa de 5 MB. {conselho}".strip())
+    try:
+        aberto = sum(x.file_size for x in zipfile.ZipFile(BytesIO(conteudo)).infolist())
+    except zipfile.BadZipFile:          # não é planilha, ou está estragada: quem lê explica
+        aberto = 0
+    if aberto > LIMITE_ABERTO:
         raise ValueError("A planilha é grande demais. Envie uma cópia só com a aba das dívidas.")
     return nome, conteudo
 

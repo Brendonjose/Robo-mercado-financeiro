@@ -3,6 +3,16 @@
 {% block titulo %}Gastos{% endblock %}
 {% block classe %}{% endblock %}
 
+{% macro linha(l) %}
+    <li class="conta lancamento">
+      <span class="conta-dia"><b>{{ l.data[8:10] }}</b>{{ l.data|mes_curto }}</span>
+      <span class="conta-texto"><a href="/gastos/lancamentos/{{ l.id }}"><span class="conta-nome">{{ l.descricao or ('Transferência' if l.tipo == 'transferencia' else 'Sem descrição') }}</span></a>
+        <span class="conta-detalhe">{% if l.tipo == 'transferencia' %}De {{ l.conta }} para {{ l.conta_destino }}{% else %}{{ l.categoria }}, {{ l.conta }}{% endif %}</span></span>
+      {% if l.origem == 'investimento' %}<span class="etiqueta">Investimento</span>{% endif %}
+      <span class="conta-valor{{ ' conta-valor-neutro' if l.tipo == 'transferencia' or l.origem == 'investimento' }}">{% if l.tipo == 'transferencia' %}{{ l.valor|dinheiro }}{% elif l.tipo == 'receita' %}{% if l.origem == 'investimento' %}+{{ l.valor|dinheiro }}{% else %}{{ l.valor|dinheiro(true) }}{% endif %}{% else %}{{ (-l.valor)|dinheiro }}{% endif %}</span>
+    </li>
+{% endmacro %}
+
 {% block topo %}
 <section class="topo" aria-label="Resumo do mês">
   <div class="largura">
@@ -10,11 +20,12 @@
       <h1 class="topo-rotulo">Gastou em {{ mes_atual|mes }}</h1>
       <p class="topo-numero">{{ totais.despesas|dinheiro }}</p>
       <p class="topo-nota">Sem contar transferências nem investimentos</p>
+      {% if futuro_do_mes.despesas %}<p class="topo-nota">Inclui {{ futuro_do_mes.despesas|dinheiro }} com data depois de hoje</p>{% endif %}
     </div>
     <div class="topo-outros">
-      {% call p.numero('Recebeu em ' ~ mes_atual|mes, totais.receitas) %}Salário e outras entradas{% endcall %}
+      {% call p.numero('Recebeu em ' ~ mes_atual|mes, totais.receitas) %}{% if futuro_do_mes.receitas %}Inclui {{ futuro_do_mes.receitas|dinheiro }} com data depois de hoje{% else %}Salário e outras entradas{% endif %}{% endcall %}
       {% call p.numero('Sobrou' if totais.sobra >= 0 else 'Gastou a mais', totais.sobra|abs) %}O que recebeu menos o que gastou{% endcall %}
-      {% call p.numero('Saldo nas contas', saldo) %}Hoje, sem os cartões{% endcall %}
+      {% call p.numero('Saldo nas contas', saldo) %}Sem os cartões{% if total_futuro_geral %}, já com os lançamentos futuros{% endif %}{% endcall %}
     </div>
   </div>
 </section>
@@ -38,6 +49,7 @@
       {{ p.numero('Despesas', none, chave='despesas', de='/dados/gastos') }}
       {{ p.numero('Sobra no período', none, chave='sobra', sinal=true, de='/dados/gastos') }}
     </div>
+    <p class="nota" id="alcance" data-troca>{% if ate_hoje %}Soma o que tem data até hoje.{% if total_futuros %} {{ 'O lançamento' if total_futuros == 1 else 'Os ' ~ total_futuros ~ ' lançamentos' }} com data futura {{ 'está' if total_futuros == 1 else 'estão' }} em Próximos.{% endif %}{% elif p_atual == 'tudo' %}Soma tudo, também o que tem data futura.{% else %}Soma só as datas escolhidas.{% endif %}</p>
   </section>
 
   {% call p.bloco('Mês a mês', '', 'larga-7', 'por-mes') %}
@@ -47,25 +59,23 @@
   {{ p.grafico('variacao', '/dados/gastos', 'grafico-categorias', 'Quanto foi gasto em cada categoria no período') }}
   {% endcall %}
 
-  {% set sub %}{% if total %}{{ total }} {{ 'lançamento' if total == 1 else 'lançamentos' }} no período{% endif %}{% endset %}
+  {% set sub %}{% if total %}{{ total }} {{ 'lançamento' if total == 1 else 'lançamentos' }} {{ 'até hoje' if ate_hoje else 'no período' }}{% endif %}{% endset %}
   {% call p.bloco('Lançamentos', sub, 'larga-7', 'lancamentos', true) %}
+  {% if futuros %}
+  <h3 class="grupo">Próximos</h3>
+  <ul class="contas">{% for l in futuros %}{{ linha(l) }}{% endfor %}</ul>
+  {% endif %}
   {% for mes, itens in meses %}
   <h3 class="grupo">{{ mes|mes|capitalize }}</h3>
-  <ul class="contas">{% for l in itens %}
-    <li class="conta lancamento">
-      <span class="conta-dia"><b>{{ l.data[8:10] }}</b>{{ l.data|mes_curto }}</span>
-      <span class="conta-texto"><a href="/gastos/lancamentos/{{ l.id }}"><span class="conta-nome">{{ l.descricao or ('Transferência' if l.tipo == 'transferencia' else 'Sem descrição') }}</span></a>
-        <span class="conta-detalhe">{% if l.tipo == 'transferencia' %}De {{ l.conta }} para {{ l.conta_destino }}{% else %}{{ l.categoria }}, {{ l.conta }}{% endif %}</span></span>
-      {% if l.origem == 'investimento' %}<span class="etiqueta">Investimento</span>{% endif %}
-      <span class="conta-valor{{ ' conta-valor-neutro' if l.tipo == 'transferencia' or l.origem == 'investimento' }}">{% if l.tipo == 'transferencia' %}{{ l.valor|dinheiro }}{% elif l.tipo == 'receita' %}{% if l.origem == 'investimento' %}+{{ l.valor|dinheiro }}{% else %}{{ l.valor|dinheiro(true) }}{% endif %}{% else %}{{ (-l.valor)|dinheiro }}{% endif %}</span>
-    </li>{% endfor %}
+  <ul class="contas">{% for l in itens %}{{ linha(l) }}{% endfor %}
   </ul>
   {% else %}
-  {% if tem_lancamento %}{{ p.vazio('Nenhum lançamento com esses filtros. Escolha um período maior ou apague a busca.', '/gastos', 'Limpar filtros') }}
+  {% if futuros %}<p class="nota">Nenhum lançamento até hoje com esses filtros.</p>
+  {% elif tem_lancamento %}{{ p.vazio('Nenhum lançamento com esses filtros. Escolha um período maior ou apague a busca.', '/gastos', 'Limpar filtros') }}
   {% else %}{{ p.vazio('Nenhum lançamento ainda. Importe o extrato do banco, ou lance um gasto pelo botão Lançar ou pelo Telegram.', '/gastos/importar', 'Importar extrato') }}{% endif %}
   {% endfor %}
-  {% if total > a_vista %}<p class="ver-todas"><a data-filtro href="/gastos?n={{ mais }}">Ver mais lançamentos</a></p>{% endif %}
-  {% if total %}<p class="nota">Transferências e investimentos aparecem na lista, mas não entram nas somas de receitas e despesas.</p>{% endif %}
+  {% if total > a_vista or (ate_hoje and total_futuros > futuros|length) %}<p class="ver-todas"><a data-filtro href="{{ ver_mais }}">Ver mais lançamentos</a></p>{% endif %}
+  {% if total or futuros %}<p class="nota">Transferências e investimentos aparecem na lista, mas não entram nas somas de receitas e despesas.</p>{% endif %}
   {% endcall %}
 
   <div class="larga-5 coluna">

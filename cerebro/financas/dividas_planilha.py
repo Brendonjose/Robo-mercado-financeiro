@@ -8,13 +8,13 @@ editada depois, enviar a planilha de novo não duplica nem desfaz a edição.
 from __future__ import annotations
 
 import hashlib
-import zipfile
 
 import openpyxl
 
 from cerebro.financas import banco, dividas
 from cerebro.investimentos.importar_comum import (achar_cabecalho, chave_coluna, coluna, ler_centavos, ler_data,
                                                   ler_numero, valor_em)
+from comum.dinheiro import MAXIMO
 
 ABA = "Controle Financeiro"
 COLUNAS = {"data": "data", "valor": "valor parcelas", "qtd": "qnt. parcelas", "descricao": "descricao",
@@ -22,17 +22,20 @@ COLUNAS = {"data": "data", "valor": "valor parcelas", "qtd": "qnt. parcelas", "d
 
 
 def _abrir(caminho) -> list[tuple]:
+    # arquivo estragado falha de muitos jeitos dentro do openpyxl (zip, XML, tipo), na abertura ou só ao ler as linhas
     try:
         wb = openpyxl.load_workbook(caminho, data_only=True, read_only=True)
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException):
-        raise ValueError("Não consegui abrir o arquivo. Envie a planilha em Excel (.xlsx).") from None
-    try:
-        aba = next((n for n in wb.sheetnames if chave_coluna(n) == chave_coluna(ABA)), None)
-        if not aba:
-            raise ValueError(f'A planilha não tem a aba "{ABA}".')
-        return list(wb[aba].iter_rows(values_only=True))
-    finally:
-        wb.close()
+        try:
+            aba = next((n for n in wb.sheetnames if chave_coluna(n) == chave_coluna(ABA)), None)
+            linhas = list(wb[aba].iter_rows(values_only=True)) if aba else None
+        finally:
+            wb.close()
+    except Exception:
+        raise ValueError("Não consegui abrir o arquivo: ele não é uma planilha do Excel ou está incompleto. Salve a "
+                         "planilha de novo em Excel (.xlsx) e envie outra vez.") from None
+    if linhas is None:
+        raise ValueError(f'A planilha não tem a aba "{ABA}".')
+    return linhas
 
 
 def _texto(v) -> str:
@@ -78,6 +81,12 @@ def _montar(descricao: str, valor, qtd, data, primeira, vencimento, nome_banco, 
     elif inicio and qtd and pagas != sugeridas:
         avisos.append(f"A planilha diz {pagas} pagas; pelas datas seriam {sugeridas}.")
     base = f"{banco.normalizar(descricao)}|{inicio or ''}|{valor or ''}|{qtd or ''}"
+    if valor and valor > MAXIMO:
+        valor = None
+        avisos.append("O valor da parcela na planilha é alto demais. Digite o certo.")
+    if qtd and qtd > dividas.MAX_PARCELAS:
+        qtd = None
+        avisos.append(f"A quantidade de parcelas na planilha passa de {dividas.MAX_PARCELAS}. Digite a certa.")
     return {"chave": hashlib.sha256(base.encode()).hexdigest(), "descricao": descricao, "valor_parcela": valor,
             "qtd_parcelas": qtd, "inicio": inicio, "dia_vencimento": dia, "banco": nome_banco,
             "pagas_planilha": pagas, "pagas_sugeridas": sugeridas, "avisos": avisos}

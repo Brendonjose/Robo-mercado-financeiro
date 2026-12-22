@@ -46,6 +46,16 @@ def periodo(p: str | None, de: str | None, ate: str | None, hoje: date | None = 
     return _meses_antes(hoje, 12), fim
 
 
+def periodo_gastos(p: str | None, de: str | None, ate: str | None) -> tuple[str | None, str, bool]:
+    """(início, fim, para em hoje). Em Gastos, "Tudo" inclui o que tem data futura; nos períodos que param em hoje,
+    a tela mostra o futuro à parte."""
+    inicio, fim = periodo(p, de, ate)
+    if p == "tudo":
+        return None, "9999-12-31", False
+    escolheu_o_fim = p == "datas" and _data(ate)
+    return inicio, fim, fim == banco.hoje().isoformat() and not escolheu_o_fim
+
+
 def mes(texto: str | None, hoje: date | None = None) -> str:
     """'AAAA-MM' entre 2000 e 2100; senão, o mês de hoje."""
     try:

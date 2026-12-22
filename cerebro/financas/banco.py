@@ -15,6 +15,8 @@ from contextlib import contextmanager, nullcontext
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from comum.dinheiro import limitar
+
 FUSO = ZoneInfo("America/Sao_Paulo")
 
 TIPOS_CONTA = {"corrente": "Conta corrente", "cartao": "Cartão de crédito", "carteira": "Carteira / corretora"}
@@ -55,6 +57,13 @@ REGRAS_PADRAO = {
 }
 
 
+DATA_MINIMA, DATA_MAXIMA = "2000-01-01", "2100-12-31"
+
+
+class ForaDoLimite(ValueError):
+    """Data ou quantidade que existe, mas não faz sentido aqui. A mensagem já diz o que fazer."""
+
+
 # ---------------------------------------------------------------- utilidades
 def hoje() -> date:
     return datetime.now(FUSO).date()
@@ -77,19 +86,29 @@ def somar_meses(mes: str, n: int) -> str:
     return f"{total // 12:04d}-{total % 12 + 1:02d}"
 
 
+def no_limite(data: str) -> str:
+    """Data ou mês já gravado, trazido para entre 2000 e 2100: sem isso, um ano 9999 derruba as contas de mês."""
+    return min(max(data, DATA_MINIMA[:len(data)]), DATA_MAXIMA[:len(data)])
+
+
 def validar_data(texto: str) -> str:
-    """Aceita 'AAAA-MM-DD' ou 'DD/MM/AAAA'; devolve ISO."""
+    """Aceita 'AAAA-MM-DD' ou 'DD/MM/AAAA', de 2000 a 2100; devolve ISO."""
     t = (texto or "").strip()
     if re.fullmatch(r"\d{2}/\d{2}/\d{4}", t):
         t = f"{t[6:10]}-{t[3:5]}-{t[0:2]}"
-    return date.fromisoformat(t).isoformat()
+    data = date.fromisoformat(t).isoformat()
+    if data != no_limite(data):
+        raise ForaDoLimite("A data precisa estar entre 2000 e 2100. Confira o ano.")
+    return data
 
 
 def validar_mes(texto: str) -> str:
-    """Aceita só 'AAAA-MM'."""
+    """Aceita só 'AAAA-MM', de 2000 a 2100."""
     t = (texto or "").strip()
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", t, flags=re.ASCII):
         raise ValueError("Mês inválido: use AAAA-MM.")
+    if t != no_limite(t):
+        raise ForaDoLimite("O mês precisa estar entre 2000 e 2100. Confira o ano.")
     return t
 
 
@@ -227,6 +246,13 @@ def abrir(caminho=None) -> sqlite3.Connection:
     return con
 
 
+def soma(expressao: str, de: str = "") -> str:
+    """SQL que soma centavos; com `de`, numa subconsulta. O SUM do SQLite para tudo com erro quando a soma não
+    cabe em 64 bits, e um valor absurdo já gravado deixaria a pessoa sem a tela em que ele se apaga."""
+    total = f"CAST(TOTAL({expressao}) AS INTEGER)"
+    return f"(SELECT {total} {de})" if de else total
+
+
 @contextmanager
 def sessao(caminho=None):
     """`with sessao() as con:` abre, garante as tabelas e fecha no fim."""
@@ -247,22 +273,27 @@ def transacao(con):
 
 
 # ---------------------------------------------------------------- contas
+def _ler_conta(r) -> dict:
+    c = dict(r)
+    return {**c, "fatura_desde": no_limite(c["fatura_desde"])} if c["fatura_desde"] else c
+
+
 def contas(con, so_ativas: bool = True) -> list[dict]:
     """Contas com o saldo atual (saldo inicial + lançamentos)."""
     filtro = "WHERE c.ativa = 1" if so_ativas else ""
     linhas = con.execute(f"""
         SELECT c.*, c.saldo_inicial
-            + COALESCE((SELECT SUM(CASE WHEN l.tipo = 'receita' THEN l.valor ELSE -l.valor END)
-                        FROM fin_lancamentos l WHERE l.conta_id = c.id), 0)
-            + COALESCE((SELECT SUM(l.valor) FROM fin_lancamentos l
-                        WHERE l.tipo = 'transferencia' AND l.conta_destino_id = c.id), 0) AS saldo
+            + {soma("CASE WHEN l.tipo = 'receita' THEN l.valor ELSE -l.valor END",
+                    "FROM fin_lancamentos l WHERE l.conta_id = c.id")}
+            + {soma("l.valor", "FROM fin_lancamentos l WHERE l.tipo = 'transferencia' AND l.conta_destino_id = c.id")}
+            AS saldo
         FROM fin_contas c {filtro} ORDER BY c.id""").fetchall()
-    return [dict(r) for r in linhas]
+    return [_ler_conta(r) for r in linhas]
 
 
 def conta(con, conta_id: int) -> dict | None:
     r = con.execute("SELECT * FROM fin_contas WHERE id = ?", (conta_id,)).fetchone()
-    return dict(r) if r else None
+    return _ler_conta(r) if r else None
 
 
 def achar_conta(con, texto: str) -> dict | None:
@@ -288,6 +319,7 @@ def salvar_conta(con, nome: str, tipo: str, saldo_inicial: int, conta_id: int | 
     nome = (nome or "").strip()
     if not nome:
         raise ValueError("Dê um nome para a conta.")
+    limitar(saldo_inicial)
     if tipo not in TIPOS_CONTA:
         raise ValueError("Tipo de conta inválido.")
     for dia in (dia_fechamento, dia_vencimento):
@@ -322,6 +354,11 @@ def conta_padrao(con) -> dict:
     if not cs:
         raise ValueError("Nenhuma conta cadastrada.")
     return next((c for c in cs if c["tipo"] == "corrente"), cs[0])
+
+
+def cartao_por_extenso(nome: str) -> str:
+    """'Roxinho' -> 'cartão Roxinho'; 'Cartão Azul' fica como está."""
+    return nome if normalizar(nome).startswith("cartao") else f"cartão {nome}"
 
 
 # ---------------------------------------------------------------- categorias e regras
@@ -380,7 +417,7 @@ def lancar(con, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
     """
     if tipo not in TIPOS_LANC:
         raise ValueError("Tipo inválido: use receita, despesa ou transferência.")
-    valor = int(valor)
+    valor = limitar(int(valor))
     if valor <= 0:
         raise ValueError("O valor precisa ser maior que zero.")
     if not conta(con, conta_id):
@@ -424,7 +461,7 @@ def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, cont
         atual = lancamento(con, lid)
         if not atual:
             raise ValueError("Lançamento não encontrado.")
-        if int(valor) <= 0:
+        if limitar(int(valor)) <= 0:
             raise ValueError("O valor precisa ser maior que zero.")
         if tipo not in TIPOS_LANC:
             raise ValueError("Tipo inválido.")
@@ -479,8 +516,8 @@ def lancamentos_mes(con, mes: str) -> list[dict]:
 
 
 def totais_mes(con, mes: str) -> dict:
-    r = con.execute("""SELECT COALESCE(SUM(CASE WHEN tipo='receita' THEN valor END), 0) AS receitas,
-                              COALESCE(SUM(CASE WHEN tipo='despesa' THEN valor END), 0) AS despesas
+    r = con.execute(f"""SELECT {soma("CASE WHEN tipo='receita' THEN valor END")} AS receitas,
+                              {soma("CASE WHEN tipo='despesa' THEN valor END")} AS despesas
                        FROM fin_lancamentos WHERE substr(data, 1, 7) = ?
                          AND origem <> 'investimento'""", (mes,)).fetchone()
     return {"receitas": r["receitas"], "despesas": r["despesas"], "sobra": r["receitas"] - r["despesas"]}
@@ -489,11 +526,11 @@ def totais_mes(con, mes: str) -> dict:
 def por_categoria(con, mes: str) -> list[dict]:
     """Despesas do mês somadas por categoria, da maior para a menor, com % do total."""
     linhas = [dict(r) for r in con.execute(
-        """SELECT categoria, SUM(valor) AS total, COUNT(*) AS qtd FROM fin_lancamentos
+        f"""SELECT categoria, {soma("valor")} AS total, COUNT(*) AS qtd FROM fin_lancamentos
            WHERE tipo = 'despesa' AND origem <> 'investimento' AND substr(data, 1, 7) = ?
            GROUP BY categoria ORDER BY total DESC""",
         (mes,))]
-    soma = sum(x["total"] for x in linhas) or 1
+    total = sum(x["total"] for x in linhas) or 1
     for x in linhas:
-        x["pct"] = 100 * x["total"] / soma
+        x["pct"] = 100 * x["total"] / total
     return linhas

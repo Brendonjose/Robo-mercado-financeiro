@@ -12,6 +12,7 @@
   </ul>
   {% if n.pagamentos %}<p class="lembrete">{{ icone('alerta') }}<span>{{ '1 pagamento do cartão ainda não entrou' if n.pagamentos == 1 else n.pagamentos ~ ' pagamentos do cartão ainda não entraram' }}: importe também o extrato da conta de onde saiu o dinheiro. <a href="/gastos/importar">Importar outro extrato</a></span></p>{% endif %}
   {% if n.recusados %}<p class="nota">{{ 'Uma sugestão ficou' if n.recusados == 1 else n.recusados ~ ' sugestões ficaram' }} sem confirmar. Se era o mesmo pagamento, apague em Gastos o lançamento que acabou de entrar e importe o mesmo arquivo de novo: a pergunta volta.</p>{% endif %}
+  {% if gastos %}<p class="nota">{{ 'Este gasto continua' if gastos|length == 1 else 'Estes gastos continuam' }} como estava{{ 'm' if gastos|length > 1 }}: {% for l in gastos %}<a href="/gastos/lancamentos/{{ l.id }}">{{ l.descricao or 'Sem descrição' }}</a>, {{ l.valor|dinheiro }}{{ '; ' if not loop.last }}{% endfor %}. Se {{ 'ele' if gastos|length == 1 else 'algum deles' }} era mesmo o pagamento do cartão, abra o gasto, troque para Transferência e escolha {{ conta.nome if conta else 'o cartão' }} em "Para a conta".</p>{% endif %}
   <p class="acoes"><a class="botao" href="{{ lista }}">Ver os lançamentos</a><a class="botao secundario" href="/gastos/importar">Importar outro extrato</a></p>
 </section>
 {% endblock %}

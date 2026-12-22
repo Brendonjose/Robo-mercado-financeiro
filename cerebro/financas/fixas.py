@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 from cerebro.financas import banco
+from comum.dinheiro import limitar
 
 
 def _validar_valor(valor: int) -> int:
-    if int(valor) <= 0:
+    if limitar(int(valor)) <= 0:
         raise ValueError("O valor precisa ser maior que zero.")
     return int(valor)
 
 
-def _exigir(con, fixa_id: int) -> None:
-    if not con.execute("SELECT 1 FROM fin_fixas WHERE id = ?", (fixa_id,)).fetchone():
+def _exigir(con, fixa_id: int) -> dict:
+    r = con.execute("SELECT * FROM fin_fixas WHERE id = ?", (fixa_id,)).fetchone()
+    if not r:
         raise ValueError("Conta fixa não encontrada.")
+    return dict(r)
+
+
+def _mes_br(mes: str) -> str:
+    return f"{mes[5:7]}/{mes[:4]}"
 
 
 def salvar(con, descricao: str, valor: int, dia: int, conta_id: int | None, categoria: str,
@@ -43,11 +50,19 @@ def salvar(con, descricao: str, valor: int, dia: int, conta_id: int | None, cate
 
 
 def valor_do_mes(con, fixa_id: int, mes: str, valor: int) -> None:
-    """Troca o valor só naquele mês (a conta de luz que veio mais cara)."""
-    _exigir(con, fixa_id)
+    """Troca o valor só naquele mês (a conta de luz que veio mais cara). Recusa mês em que não mudaria nada."""
+    f, mes = _exigir(con, fixa_id), banco.validar_mes(mes)
+    if mes < f["mes_inicio"]:
+        raise ValueError(f"{f['descricao']} só começa em {_mes_br(f['mes_inicio'])}. Escolha um mês a partir desse.")
+    if f["mes_fim"] and mes > f["mes_fim"]:
+        raise ValueError(f"{f['descricao']} termina em {_mes_br(f['mes_fim'])}. Escolha um mês até esse.")
+    if con.execute("SELECT 1 FROM fin_lancamentos WHERE fixa_id = ? AND tipo = 'despesa' "
+                   "AND COALESCE(ref_mes, substr(data, 1, 7)) = ?", (fixa_id, mes)).fetchone():
+        raise ValueError(f"{f['descricao']} de {_mes_br(mes)} já está paga. Para corrigir o valor, abra o "
+                         "lançamento em Gastos.")
     con.execute("INSERT INTO fin_fixas_mes (fixa_id, mes, valor) VALUES (?, ?, ?) "
                 "ON CONFLICT(fixa_id, mes) DO UPDATE SET valor = excluded.valor",
-                (fixa_id, banco.validar_mes(mes), _validar_valor(valor)))
+                (fixa_id, mes, _validar_valor(valor)))
     con.commit()
 
 

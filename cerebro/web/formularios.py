@@ -11,9 +11,24 @@ from urllib.parse import urlencode
 
 from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
+from starlette.convertors import Convertor, register_url_convertor
 
 from cerebro.financas import banco
 from comum import dinheiro
+
+
+class _Numero(Convertor[int]):
+    """{id:numero} nas rotas: o que não cabe no banco nem casa com a rota, e a resposta é 404."""
+    regex = "[0-9]{1,18}"
+
+    def convert(self, value: str) -> int:
+        return int(value)
+
+    def to_string(self, value: int) -> str:
+        return str(value)
+
+
+register_url_convertor("numero", _Numero())
 
 
 async def _campos(request: Request) -> dict:
@@ -72,8 +87,10 @@ def valor_ou_zero(campos: dict, nome: str, rotulo: str = "o valor") -> int:
     """Centavos; campo vazio vale zero, e negativo é aceito."""
     t = texto(campos, nome)
     try:
-        return dinheiro.centavos(t) if t else 0
-    except (ValueError, OverflowError):
+        return dinheiro.limitar(dinheiro.centavos(t)) if t else 0
+    except dinheiro.ValorAlto:
+        raise
+    except ValueError:
         raise ValueError(f'"{t}" não é um valor em reais. Escreva como 1.234,56.') from None
 
 
@@ -81,14 +98,16 @@ def inteiro(campos: dict, nome: str, rotulo: str, padrao: int | None = None) -> 
     t = texto(campos, nome)
     if not t and padrao is not None:
         return padrao
-    if not t.isdecimal() or len(t) > 6:
+    if not t.isdecimal():
         raise ValueError(f"Preencha {rotulo} com um número.")
-    return int(t)
+    return int(t) if len(t) <= 7 else 9_999_999        # quem grava diz qual é o limite
 
 
 def mes(campos: dict, nome: str, rotulo: str) -> str:
     try:
         return banco.validar_mes(texto(campos, nome))
+    except banco.ForaDoLimite:
+        raise
     except ValueError:
         raise ValueError(f"Escolha {rotulo}.") from None
 
@@ -96,6 +115,8 @@ def mes(campos: dict, nome: str, rotulo: str) -> str:
 def data(campos: dict, nome: str = "data") -> str:
     try:
         return banco.validar_data(texto(campos, nome))
+    except banco.ForaDoLimite:
+        raise
     except ValueError:
         raise ValueError("Escolha uma data válida.") from None
 

@@ -48,7 +48,7 @@
 </header>
 {% block topo %}{% endblock %}
 <main class="largura conteudo {% block classe %}antiga{% endblock %}" id="conteudo">
-  {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso }}</p>{% endif %}
+  {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso|com_valores }}</p>{% endif %}
   {% block conteudo %}{% endblock %}
 </main>
 <nav class="barra" aria-label="Menu do celular">

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from markupsafe import Markup
+from markupsafe import Markup, escape
 
 from cerebro.financas import banco as fin
 from comum.dinheiro import brl
@@ -95,6 +96,11 @@ def dinheiro(centavos: int | None, sinal: bool = False, chave: str = "", de: str
     return Markup(f'<span class="{classe}"{atributos}><span class="v">{miolo}</span></span>')
 
 
+def com_valores(texto: str | None) -> Markup:
+    """Frase pronta com os valores em reais no formato de `dinheiro`: o botão do olho esconde também estes."""
+    return Markup(re.sub(r"R\$ ([\d.]+,\d\d)", lambda m: dinheiro(int(re.sub(r"\D", "", m[1]))), str(escape(texto or ""))))
+
+
 def situacao(item: dict, hoje: str) -> tuple[str, str]:
     """(texto, classe) da etiqueta de uma conta a pagar; texto vazio quando não há nada a destacar."""
     if item["situacao"] == "paga":
@@ -157,7 +163,8 @@ def _contexto(request: Request) -> dict:
 
 templates = Jinja2Templates(directory=str(PASTA / "templates"), context_processors=[_contexto])
 templates.env.filters.update(
-    brl=brl, brl_s=lambda c: brl(c, sinal=True), data=data_br, pct=_pct, dinheiro=dinheiro,
+    brl=brl, brl_s=lambda c: brl(c, sinal=True), data=data_br, pct=_pct, dinheiro=dinheiro, com_valores=com_valores,
+    cartao=fin.cartao_por_extenso,
     mes=mes_por_extenso, mes_curto=lambda m: MESES[int(m[5:7]) - 1][:3],
     reais=lambda r: brl(round((r or 0) * 100)),     # valores em reais (float) do robô
     digitado=lambda c: "" if c is None else brl(c).replace("−", "-").replace("R$ ", ""))     # para campo de formulário

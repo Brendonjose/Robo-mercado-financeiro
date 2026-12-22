@@ -12,8 +12,10 @@ o banco é aberto na hora (caminho padrão, ou `caminho` nos testes).
 """
 from __future__ import annotations
 
+import re
+
 from cerebro.financas import apagar, banco, dividas, resumo
-from comum.dinheiro import brl, centavos
+from comum.dinheiro import ValorAlto, brl, centavos, limitar
 
 AJUDA_GASTO = "Use assim: /gasto 50 mercado nubank  (valor, o que foi, conta opcional)"
 AJUDA_RECEITA = "Use assim: /receita 3000 salario itau  (valor, o que foi, conta opcional)"
@@ -43,7 +45,9 @@ def _lancar(palavras: list[str], tipo: str, caminho=None) -> str:
     if not palavras:
         return ajuda
     try:
-        valor = centavos(palavras[0])
+        valor = limitar(centavos(palavras[0]))
+    except ValorAlto as e:
+        return f"{e}\n{ajuda}"
     except ValueError:
         return f"Não entendi o valor \"{palavras[0]}\".\n{ajuda}"
     if valor <= 0:
@@ -119,16 +123,23 @@ def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
         linhas += ["", "Dívidas em aberto"]
         linhas += [f"#{d['id']} {d['descricao']}: faltam {d['restantes']} de {d['qtd_parcelas']}, "
                    f"{brl(d['total_restante'])}"
-                   + (f" · na fatura do cartão {d['conta']}" if apagar.tem_fatura(contas.get(d["conta_id"]), d["proxima_mes"]) else "") for d in abertas]
+                   + (f" · na fatura do {banco.cartao_por_extenso(d['conta'])}" if apagar.tem_fatura(contas.get(d["conta_id"]), d["proxima_mes"]) else "") for d in abertas]
     return "\n".join(linhas)
 
 
+def _numero(palavras: list[str]) -> int | None:
+    """'#12' -> 12; None se não é um número que caiba no banco."""
+    t = palavras[0].lstrip("#") if palavras else ""
+    return int(t) if re.fullmatch(r"[0-9]{1,18}", t) else None
+
+
 def texto_pagar(palavras: list[str], caminho=None) -> str:
-    if not palavras or not palavras[0].lstrip("#").isdigit():
+    numero = _numero(palavras)
+    if numero is None:
         return "Use assim: /pagar 3  (o número aparece em /dividas)"
     with banco.sessao(caminho) as con:
         try:
-            lid, d = dividas.pagar(con, int(palavras[0].lstrip("#")))
+            lid, d = dividas.pagar(con, numero)
         except ValueError as e:
             return str(e)
         l = banco.lancamento(con, lid)
@@ -139,12 +150,13 @@ def texto_pagar(palavras: list[str], caminho=None) -> str:
 
 
 def texto_desfazer(palavras: list[str], caminho=None) -> str:
-    if not palavras or not palavras[0].lstrip("#").isdigit():
+    numero = _numero(palavras)
+    if numero is None:
         return "Use assim: /desfazer 12  (o número vem na confirmação do lançamento)"
     with banco.sessao(caminho) as con:
-        l = banco.excluir(con, int(palavras[0].lstrip("#")))
+        l = banco.excluir(con, numero)
     if not l:
-        return f"Lançamento #{palavras[0].lstrip('#')} não existe."
+        return f"Lançamento #{numero} não existe."
     fim = "\nFazia parte de um pagamento da fatura: confira em /dividas." if l["pagamento"] == "fatura" else ""
     return f"Apagado #{l['id']}: {brl(l['valor'])} · {l['descricao']} · {l['conta']}.{fim}"
 

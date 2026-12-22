@@ -85,6 +85,8 @@ def test_contas_e_gastos_no_navegador(con, endereco, tmp_path, monkeypatch):  # 
     _semear(con)
     monkeypatch.setattr(envios, "PASTA", tmp_path / "envios")
     fin.lancar(con, "2026-12-09", "Mercado Bom", 50_00, "despesa", fin.contas(con)[0]["id"])
+    for i in range(40):
+        fin.lancar(con, "2026-11-03", f"Café {i}", 1_00, "despesa", fin.contas(con)[0]["id"])
     extrato = tmp_path / "extrato.csv"
     extrato.write_text("Data,Valor,Identificador,Descrição\n10/12/2026,-50.00,a1,MERCADO BOM LTDA\n"
                        "11/12/2026,-30.00,a2,Cinema\n", encoding="utf-8")

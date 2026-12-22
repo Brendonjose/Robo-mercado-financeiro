@@ -91,7 +91,8 @@ def test_telegram_mostra_o_motivo(con):
     assert "você tinha 2 cotas de ALFA3" in cmd.texto_venda(["ALFA3", "5", "10"])
     assert "grande demais" in cmd.texto_compra(["ALFA3", "9" * 400, "10"])
     assert "limite" in cmd.texto_compra(["ALFA3", "1", "9999999999"])
-    assert "grande demais" in cmd.texto_provento(["ALFA3", "9" * 400])
+    resposta = cmd.texto_provento(["ALFA3", "9" * 400])
+    assert "alto demais" in resposta and ".." not in resposta
     assert "maior que zero" in cmd.texto_provento(["ALFA3", "-3"])
     assert "maior que zero" in cmd.texto_compra(["ALFA3", "0", "10"])
     assert len(banco.operacoes(con)) == 1

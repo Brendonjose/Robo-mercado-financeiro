@@ -29,7 +29,7 @@ def _con():
 
 
 def _frase(e: ValueError) -> str:
-    return f"{str(e)[:1].upper()}{str(e)[1:]}."
+    return f"{str(e).rstrip('.')[:1].upper()}{str(e).rstrip('.')[1:]}."
 
 
 def _separar_ativo(con, args: list[str]) -> list[str]:
@@ -75,7 +75,7 @@ def _operacao(args: list[str], operacao: str) -> str:
             id_ = banco.registrar_operacao(con, banco.agora()[:10], ticker, operacao, q, preco,
                                            corretora=corretora, origem="telegram", conta_id=conta_id)
         except ValueError as e:
-            return f"Não gravei: {e}."
+            return f"Não gravei: {str(e).rstrip('.')}."
         saldo = _linha_saldo(con, conta_id)
         pos = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
         t = banco.codigo_do_ativo(con, ticker)
@@ -124,7 +124,7 @@ def texto_provento(args: list[str]) -> str:
             id_ = banco.registrar_provento(con, banco.agora()[:10], ticker, tipo, valor,
                                            corretora=corretora, origem="telegram", conta_id=conta_id)
         except ValueError as e:
-            return f"Não gravei: {e}."
+            return f"Não gravei: {str(e).rstrip('.')}."
         saldo = _linha_saldo(con, conta_id)
         mes = carteira.proventos_do_mes(con)
     return (f"✅ Provento nº {id_}: {tipo} de {ticker}, {brl(valor)}.\nNo mês: {brl(mes)}{saldo}"

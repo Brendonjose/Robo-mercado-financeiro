@@ -119,6 +119,8 @@ class _APagar:
         self.con, self.meses = con, {}
 
     def do_mes(self, mes: str) -> list[dict]:
+        if mes != banco.no_limite(mes):                 # uma linha dos primeiros dias de 2000 olha 1999
+            return []
         if mes not in self.meses:
             self.meses[mes] = apagar.do_mes(self.con, mes)["itens"]
         return self.meses[mes]
@@ -198,12 +200,12 @@ def _da_mesma_fatura(contas: dict, lanc: dict, data: str) -> bool:
         return False
     if not (cartao["dia_fechamento"] and cartao["dia_vencimento"]):
         return lanc["data"][:7] == data[:7]
-    mes = lanc["ref_mes"]
+    mes, dia = lanc["ref_mes"], banco.no_limite(lanc["data"])
     if not mes:                                         # digitada à mão: a próxima a vencer
-        mes = lanc["data"][:7]
-        if apagar.vencimento(cartao, mes) < lanc["data"]:
+        mes = dia[:7]
+        if apagar.vencimento(cartao, mes) < dia:
             mes = banco.somar_meses(mes, 1)
-    limite = date.fromisoformat(max(apagar.vencimento(cartao, mes), lanc["data"])) + timedelta(days=DIAS)
+    limite = date.fromisoformat(max(apagar.vencimento(cartao, mes), dia)) + timedelta(days=DIAS)
     return apagar.vencimento(cartao, banco.somar_meses(mes, -1)) < data <= limite.isoformat()
 
 
@@ -247,11 +249,11 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
     livres = _creditos_livres(con, contas, vistas)
     candidatos = []
 
-    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False):
+    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False, **extra):
         """`unico`: o que não pode ser usado por duas linhas (padrão: a própria ação e o alvo)."""
         candidatos.append({"ordem": (dias, -parecida, len(candidatos)), "unico": unico or (acao, alvo),
                            "par": {"i": i, "transacao": t, "acao": acao, "alvo": alvo, "texto": texto,
-                                   "incerto": incerto}})
+                                   "incerto": incerto, **extra}})
 
     for i, t in linhas:
         valor = abs(t["valor"])
@@ -264,7 +266,7 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
             distancia = _distancia(lanc["data"], t["data"])
             nome = lanc["descricao"] or banco.TIPOS_LANC[lanc["tipo"]]
             texto = f"Já lançado: {nome}, {_dia(lanc['data'])}, {brl(valor)}."
-            incerto = dias is None
+            incerto, extra = dias is None, {}
             if dias is None:
                 if not _da_mesma_fatura(contas, lanc, t["data"]):
                     continue
@@ -272,11 +274,12 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
                 texto += f" No extrato está em {_dia(t['data'])}: {distancia} dias de diferença."
             if lanc["tipo"] == "despesa" and t["valor"] > 0:
                 texto = (f"{nome}, {_dia(lanc['data'])}, {brl(valor)}, está como despesa em "
-                         f"{contas[lanc['conta_id']]['nome']}. Vira pagamento do cartão {conta['nome']}.")
+                         f"{contas[lanc['conta_id']]['nome']}. Vira pagamento do {banco.cartao_por_extenso(conta['nome'])}.")
                 dias += SEM_DATA                        # só se não houver uma transferência de verdade
                 parecida = float(_fala_de_fatura(lanc["descricao"]))
                 incerto = not parecida                  # só o valor diz que é o pagamento
-            candidato(i, t, dias, parecida, "lancamento", str(lanc["id"]), texto, incerto=incerto)
+                extra = {"vira_pagamento": True}
+            candidato(i, t, dias, parecida, "lancamento", str(lanc["id"]), texto, incerto=incerto, **extra)
         if t["valor"] > 0:
             continue
         perto = [x for x in a_pagar.perto(t["data"]) if x["falta"] == valor]
@@ -297,7 +300,7 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
 
         def fatura(cartao, dias, parecida, unico, porque):
             candidato(i, t, dias, parecida, "fatura", str(cartao["id"]),
-                      f"Pagamento do cartão {cartao['nome']}, {brl(valor)}: {porque}.", unico,
+                      f"Pagamento do {banco.cartao_por_extenso(cartao['nome'])}, {brl(valor)}: {porque}.", unico,
                       incerto=not _fala_de_fatura(t["descricao"]))
 
         creditos = [c for c in livres if c["valor"] == valor and _distancia(c["data"], t["data"]) <= DIAS]
@@ -328,7 +331,8 @@ def propor(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
 
     `incerto`: a tela deve começar desmarcado. É o par com mais de 5 dias de diferença, ou o que vira
     pagamento do cartão só porque o valor é igual, sem a descrição falar de fatura. Parcela no cartão não é
-    incerta por causa da data: ela é reconhecida pela descrição e pela fatura.
+    incerta por causa da data: ela é reconhecida pela descrição e pela fatura. O par que muda uma despesa já
+    lançada para pagamento do cartão traz também `vira_pagamento`.
     """
     conta = banco.conta(con, conta_id)
     if not conta:

@@ -23,7 +23,7 @@
   </form>
 </details>
 {% endif %}
-{% if i.pago and (i.pagamento_id or i.lancamento_id) %}
+{% if i.pago and not i.desfazer_antes and (i.pagamento_id or i.lancamento_id) %}
 <form method="post" action="/apagar/desfazer"><input type="hidden" name="item_id" value="{{ i.id }}">{{ guardar_filtro() }}
   <button class="botao-texto" aria-label="Desfazer o pagamento de {{ i.descricao }}">Desfazer</button></form>
 {% endif %}
@@ -31,7 +31,7 @@
 
 {% macro linha(i) %}
 {% set link = {'parcela': '/apagar/dividas/', 'fixa': '/apagar/fixas/', 'fatura': '/gastos/contas/'}[i.origem] ~ i.ref_id %}
-{% set nota %}{% if i.pagar_antes %}{{ i.pagar_antes }}{% elif i.origem == 'fatura' and i.pago and not i.pagamento_id %}
+{% set nota %}{% if i.pagar_antes %}{{ i.pagar_antes }}{% elif i.desfazer_antes %}{{ i.desfazer_antes }}{% elif i.origem == 'fatura' and i.pago and not i.pagamento_id %}
   {%- if i.pago_por %}{{ 'Paga' if not i.falta else 'Paga em parte' }} pela transferência de {% for t in i.pago_por %}<a href="/gastos/lancamentos/{{ t.id }}">{{ t.data[8:10] }}/{{ t.data[5:7] }}</a>{{ ' e de ' if loop.revindex == 2 else ', ' if not loop.last }}{% endfor %}{% if not i.falta %}. Para desfazer, apague a transferência{% endif %}
   {%- else %}Coberta por crédito do cartão{% endif %}{% endif %}{% endset %}
 {% call p.item_pagar(i, link, nota) %}{{ acao(i) }}{% endcall %}
@@ -75,7 +75,7 @@
 
 {% block conteudo %}
 {% for c in cartoes_sem_dias %}
-<p class="lembrete lembrete-solto">{{ icone('alerta') }}<span>O cartão {{ c.nome }} ainda não tem os dias da fatura. Sem eles, as compras feitas nele não aparecem aqui. <a href="/gastos/contas/{{ c.id }}">Configurar a fatura</a></span></p>
+<p class="lembrete lembrete-solto">{{ icone('alerta') }}<span>O {{ c.nome|cartao }} ainda não tem os dias da fatura. Sem eles, as compras feitas nele não aparecem aqui. <a href="/gastos/contas/{{ c.id }}">Configurar a fatura</a></span></p>
 {% endfor %}
 <div class="grade">
   {% set n = atrasadas|length + abertas|length %}
@@ -107,7 +107,8 @@
       {% elif filtrado %}
         {{ p.vazio('Nenhuma conta com esses filtros em ' ~ mes|mes ~ '.', '/apagar?mes=' ~ mes, 'Limpar filtros') }}
       {% else %}
-        {{ p.vazio('Nenhuma conta em ' ~ mes|mes ~ '. Cadastre suas dívidas, as contas que chegam todo mês e os cartões para ver aqui o que falta pagar.') }}
+        <div class="vazio"><p>Nenhuma conta em {{ mes|mes }}. Cadastre o que chega todo mês e suas dívidas para ver aqui o que falta pagar.</p>
+          <p class="bloco-acoes"><a class="botao" href="/apagar/fixas/nova">Nova conta fixa</a><a class="botao secundario" href="/apagar/dividas/nova">Nova dívida</a></p></div>
       {% endif %}
     </div>
   </section>

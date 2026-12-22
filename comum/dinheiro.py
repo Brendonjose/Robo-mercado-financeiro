@@ -9,6 +9,25 @@ import re
 from decimal import Decimal
 
 
+MAXIMO = 10_000_000_000             # R$ 100 milhões: bem acima de qualquer conta de uma pessoa
+
+
+class NumeroGrande(ValueError):
+    pass
+
+
+class ValorAlto(ValueError):
+    def __init__(self):
+        super().__init__(f"O valor é alto demais: o máximo é {brl(MAXIMO)}. Confira se não colou o código do boleto.")
+
+
+def limitar(valor: int) -> int:
+    """O próprio valor (centavos); ValorAlto se passa do máximo, para mais ou para menos."""
+    if abs(valor) > MAXIMO:
+        raise ValorAlto()
+    return valor
+
+
 def brl(centavos: int | None, sinal: bool = False) -> str:
     """123456 -> 'R$ 1.234,56'. Com sinal=True: '+R$ 1.234,56' / '−R$ 1.234,56'."""
     if centavos is None:
@@ -35,7 +54,7 @@ def _numero(texto) -> Decimal:
         raise ValueError(f'não entendi "{escrito[:30]}", escreva só o número, como 10 ou 1.234,56')
     n = Decimal(t)
     if abs(n) >= 10**11:              # nenhum valor de verdade chega aqui, e o banco de dados não guarda
-        raise ValueError("o número é grande demais, confira se sobrou algum zero")
+        raise NumeroGrande("o número é grande demais, confira se sobrou algum zero")
     return n
 
 
@@ -45,7 +64,10 @@ def centavos(valor: str | float | int) -> int:
         return valor * 100
     if isinstance(valor, float):
         return round(valor * 100)
-    return round(float(_numero(valor)) * 100)
+    try:
+        return round(float(_numero(valor)) * 100)
+    except NumeroGrande:
+        raise ValorAlto() from None
 
 
 def quantidade(texto: str) -> float:

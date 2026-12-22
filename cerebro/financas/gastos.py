@@ -30,22 +30,25 @@ def _filtro(con, de: str | None, ate: str, categoria: str | None, conta: tuple[s
 
 def resumo(con, de: str | None, ate: str, categoria: str | None = None, conta_id: int | None = None,
            busca: str | None = None) -> dict:
-    """{"meses": [{mes, receitas, despesas}], "categorias": [{categoria, valor}], "receitas", "despesas", "sobra"}.
+    """Os lançamentos entram pela data deles, passada ou futura: quem decide até onde vai é `ate`.
+
+    {"meses": [{mes, receitas, despesas}], "categorias": [{categoria, valor}], "receitas", "despesas", "sobra"}.
 
     Os meses vão do primeiro ao último com lançamento dentro do filtro, sem pular os vazios."""
     filtro, args = _filtro(con, de, ate, categoria, ("l.conta_id = ?", conta_id), busca)
     filtro += " AND l.tipo <> 'transferencia' AND l.origem <> 'investimento'"
     por_mes = {r["mes"]: r for r in con.execute(
-        "SELECT substr(l.data, 1, 7) AS mes, SUM(CASE WHEN l.tipo = 'receita' THEN l.valor ELSE 0 END) AS receitas, "
-        f"SUM(CASE WHEN l.tipo = 'despesa' THEN l.valor ELSE 0 END) AS despesas FROM fin_lancamentos l "
+        "SELECT substr(l.data, 1, 7) AS mes, " + banco.soma("CASE WHEN l.tipo = 'receita' THEN l.valor END") + " AS receitas, "
+        + banco.soma("CASE WHEN l.tipo = 'despesa' THEN l.valor END") + " AS despesas FROM fin_lancamentos l "
         f"WHERE {filtro} GROUP BY 1", args)}
-    meses, mes = [], min(por_mes, default="")
-    while mes and mes <= max(por_mes):
-        r = por_mes.get(mes)
-        meses.append({"mes": mes, "receitas": r["receitas"] if r else 0, "despesas": r["despesas"] if r else 0})
+    todos, mes = set(por_mes), banco.no_limite(min(por_mes, default=""))
+    while por_mes and mes <= banco.no_limite(max(por_mes)):
+        todos.add(mes)
         mes = banco.somar_meses(mes, 1)
+    meses = [{"mes": m, "receitas": por_mes[m]["receitas"] if m in por_mes else 0,
+              "despesas": por_mes[m]["despesas"] if m in por_mes else 0} for m in sorted(todos)]
     categorias = [dict(r) for r in con.execute(
-        f"SELECT l.categoria, SUM(l.valor) AS valor FROM fin_lancamentos l WHERE {filtro} AND l.tipo = 'despesa' "
+        f"SELECT l.categoria, {banco.soma('l.valor')} AS valor FROM fin_lancamentos l WHERE {filtro} AND l.tipo = 'despesa' "
         "GROUP BY 1 ORDER BY 2 DESC, 1", args)]
     receitas, despesas = sum(m["receitas"] for m in meses), sum(m["despesas"] for m in meses)
     return {"meses": meses, "categorias": categorias, "receitas": receitas, "despesas": despesas,
@@ -53,13 +56,14 @@ def resumo(con, de: str | None, ate: str, categoria: str | None = None, conta_id
 
 
 def lancamentos(con, de: str | None, ate: str, categoria: str | None = None, conta_id: int | None = None,
-                busca: str | None = None, limite: int = 50) -> dict:
-    """{"lancamentos": os `limite` mais novos, "total": quantos há}. Com conta, traz as transferências que
+                busca: str | None = None, limite: int = 50, mais_novos: bool = True) -> dict:
+    """{"lancamentos": os `limite` mais novos (ou os mais antigos primeiro), "total": quantos há}. Com conta, traz as transferências que
     entram e as que saem dela."""
     filtro, args = _filtro(con, de, ate, categoria, ("l.conta_id = ? OR l.conta_destino_id = ?", conta_id), busca)
     total = con.execute(f"SELECT COUNT(*) FROM fin_lancamentos l WHERE {filtro}", args).fetchone()[0]
+    ordem = "DESC" if mais_novos else "ASC"
     linhas = con.execute(f"""SELECT l.*, c.nome AS conta, d.nome AS conta_destino FROM fin_lancamentos l
                              JOIN fin_contas c ON c.id = l.conta_id
                              LEFT JOIN fin_contas d ON d.id = l.conta_destino_id
-                             WHERE {filtro} ORDER BY l.data DESC, l.id DESC LIMIT ?""", [*args, limite])
+                             WHERE {filtro} ORDER BY l.data {ordem}, l.id {ordem} LIMIT ?""", [*args, limite])
     return {"lancamentos": [dict(r) for r in linhas], "total": total}

@@ -20,7 +20,7 @@
       {{ f.numero('dia_vencimento', 'A fatura vence no dia', v.dia_vencimento) }}
       <label class="campo inteiro"><span>Acompanhar faturas a partir de</span><input type="month" name="fatura_desde" value="{{ v.fatura_desde }}">
         <small>É o mês em que a primeira fatura vence. O que o cartão devia antes desse mês sai da dívida total, porque conta como já pago.</small></label>
-      {{ f.reais('devia', 'Já devia antes do primeiro lançamento', v.devia, 'Deixe vazio se todas as compras em aberto estão lançadas aqui. Se preencher, o valor entra na primeira fatura como saldo anterior.', classe='inteiro') }}
+      {{ f.reais('devia', 'Já devia antes do primeiro lançamento', v.devia, 'Deixe vazio, ou apague o valor, se todas as compras em aberto estão lançadas aqui. Se preencher, o valor entra na primeira fatura como saldo anterior.', classe='inteiro') }}
       <p class="nota inteiro">Os três campos da fatura andam juntos. Compra feita no dia em que fecha já vai para a fatura seguinte.</p>
     </div>
     {% if c %}<label class="marcar inteiro"><input type="checkbox" name="ativa" value="sim"{% if v.ativa %} checked{% endif %}><span>Em uso. Desmarcada, sai do saldo e das listas, e os lançamentos ficam guardados.</span></label>{% endif %}

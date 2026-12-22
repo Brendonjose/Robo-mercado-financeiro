@@ -8,12 +8,17 @@
 from __future__ import annotations
 
 from cerebro.financas import banco
+from comum.dinheiro import limitar
 
 CATEGORIA = "Dívidas e parcelas"
+MAX_PARCELAS = 600                  # 50 anos
 
 
 def _montar(r: dict, mes_ref: str) -> dict:
     d = dict(r)
+    # linha gravada antes de existir limite: sem isto, a conta de cada parcela travaria o site
+    d["qtd_parcelas"], d["data_inicio"] = min(d["qtd_parcelas"], MAX_PARCELAS), banco.no_limite(d["data_inicio"])
+    d["pagas_inicio"] = min(d["pagas_inicio"], d["qtd_parcelas"])
     d["pagas"] = min(d["pagas_inicio"] + d.pop("pagas_lanc", 0), d["qtd_parcelas"])
     d["restantes"] = d["qtd_parcelas"] - d["pagas"]
     d["total_restante"] = d["restantes"] * d["valor_parcela"]
@@ -67,8 +72,10 @@ def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcel
     descricao = (descricao or "").strip()
     if not descricao:
         raise ValueError("Descreva a dívida.")
-    if int(valor_parcela) <= 0 or int(qtd_parcelas) <= 0:
+    if limitar(int(valor_parcela)) <= 0 or int(qtd_parcelas) <= 0:
         raise ValueError("Valor da parcela e quantidade precisam ser maiores que zero.")
+    if int(qtd_parcelas) > MAX_PARCELAS:
+        raise ValueError(f"A quantidade de parcelas precisa ser de 1 a {MAX_PARCELAS}.")
     if not 1 <= int(dia_vencimento) <= 31:
         raise ValueError("Dia de vencimento entre 1 e 31.")
     if not 0 <= int(pagas_inicio) <= int(qtd_parcelas):
@@ -106,7 +113,7 @@ def pagar(con, divida_id: int, data: str | None = None, conta_id: int | None = N
         raise ValueError(f"A dívida \"{d['descricao']}\" já está quitada.")
     item_id = apagar.proxima_parcela(con, d["id"])
     if not item_id:
-        raise ValueError(f"A parcela de \"{d['descricao']}\" entra na fatura do cartão {d['conta']}. "
+        raise ValueError(f"A parcela de \"{d['descricao']}\" entra na fatura do {banco.cartao_por_extenso(d['conta'])}. "
                          "Pague a fatura.")
     pagamento_id = apagar.pagar(con, item_id, conta_id, data)
     lid = con.execute("SELECT lancamento_id FROM fin_pagamentos WHERE id = ?", (pagamento_id,)).fetchone()[0]
