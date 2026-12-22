@@ -40,13 +40,21 @@ Tudo em centavos inteiros. Fuso America/Sao_Paulo.
 2. **Contas fixas** (novo): luz, internet, aluguel. Descrição, valor, dia, conta, mês inicial e mês final opcional. O valor pode ser mudado só naquele mês.
 3. **Fatura de cartão** (novo): a conta do tipo cartão ganha dia de fechamento e de vencimento. A fatura soma as despesas do ciclo menos estornos. Compra no dia do fechamento já vai para a fatura seguinte.
 
-Contra contagem dupla: parcela ligada a um **cartão** aparece dentro da fatura dele, nunca como item separado.
+Contra contagem dupla: parcela ligada a um **cartão** aparece dentro da fatura dele, nunca como item separado. Cada parcela é **uma** despesa do cartão no ciclo dela. Se o extrato importado já trouxe essa despesa (mesmo valor, descrição parecida, mesmo ciclo), ela é ligada à parcela em vez de criar outra. A fatura soma só despesas.
+
+A fatura só existe a partir do **mês inicial** escolhido ao configurar o cartão. Compra antiga importada não vira fatura atrasada.
+
+**Extrato x "Paguei":** ao importar, o sistema compara cada linha com itens a pagar ou já pagos (mesma conta, mesmo valor, até 5 dias de diferença) e mostra os pares para ele confirmar. Confirmado, não duplica. Pagamento de fatura vira transferência, nas duas pontas, e nunca "receita" nem estorno.
 
 Cada item tem situação: atrasada, a pagar, paga. O número grande mostra o que **falta pagar** no mês; ao lado, o total e o já pago. Atrasadas de meses anteriores aparecem no mês atual, separadas e somadas.
 
-"Paguei" em parcela ou conta fixa grava uma despesa. Em fatura, grava uma transferência da conta corrente escolhida para o cartão e marca as parcelas da fatura como pagas. Desfazer devolve tudo.
+"Paguei" em parcela ou conta fixa grava uma despesa. Em fatura, grava uma transferência da conta corrente escolhida para o cartão e, para parcela que ainda não tem despesa no ciclo, grava a despesa. Desfazer remove só o que o "Paguei" criou.
 
 **Próximos meses:** 12 meses, com parcelas, contas fixas e as compras já lançadas nas faturas. Não adivinha gasto futuro no cartão.
+
+**Dívida total** = parcelas que faltam + despesas de cartão ainda não pagas, cada uma uma vez só. Conta fixa futura não entra. A foto diária guarda as partes separadas.
+
+**Investimento x saldo da corretora:** operação ou provento novo, com conta escolhida (Rico, XP), tira ou põe o dinheiro naquela conta. Assim comprar ação não conta duas vezes. O histórico importado não mexe no saldo: ele informa o saldo real de hoje uma vez.
 
 **Rendimento no período** = valor final − valor inicial − compras + vendas + proventos recebidos. Percentual sobre (valor inicial + compras do período).
 
@@ -58,7 +66,7 @@ Cada item tem situação: atrasada, a pagar, paga. O número grande mostra o que
 
 **Previsão de dividendos:** para cada ativo em carteira, o que pagou por cota em cada um dos últimos 12 meses (Yahoo) x cotas de hoje, colocado no mesmo mês do ano seguinte. Sem dado no Yahoo, usa os proventos lançados. Total do ano = recebido + previsto para o resto do ano. O texto diz: estimativa, valor bruto, mês aproximado (o Yahoo traz a data-com/ex, não a de pagamento). Previsto sempre listrado e com rótulo.
 
-Achado: os proventos da planilha param em fevereiro/2026. A página de dividendos avisa "último provento lançado em ..." e aponta para importar o arquivo Movimentação da B3.
+Achado: os proventos da planilha param em fevereiro/2026. O aviso "último provento lançado em ..." aparece junto do rendimento, da linha do CDI e dos dividendos, e aponta para importar o arquivo Movimentação da B3. O buraco não é preenchido com estimativa. Proventos sem ativo conhecido (52 de 195) aparecem numa linha própria, para a soma fechar.
 
 ## 5. Telas
 Menu: Início, A pagar, Gastos, Investimentos, Dividendos, Relatórios, Robô. No celular, barra embaixo com Início, A pagar, Investimentos, Dividendos e Mais. Botão "Lançar" sempre à mão. Um botão esconde os valores (olho); outro liga o modo noturno. Os dois ficam lembrados no navegador.
@@ -83,7 +91,7 @@ Fonte Figtree, algarismos da mesma largura. Azul `#2440E0` no topo e nas ações
 - Rotina nova diária (systemd, 20:00, todos os dias): cotações, preços, proventos por cota e foto do saldo e das dívidas. Falha do Yahoo não apaga dado: mantém o último e mostra a data.
 - `deploy/atualizar.sh` instala tudo; o Brendon roda um comando só.
 - Comandos do Telegram continuam. `/dividas` passa a mostrar o mesmo "a pagar" do site. `/pagar <id>` continua valendo para parcelas.
-- O importador da planilha passa a trazer também as dívidas da aba "Controle Financeiro", sem duplicar se rodar de novo.
+- O importador da planilha passa a trazer também as 10 dívidas da aba "Controle Financeiro". Como as parcelas pagas lá parecem desatualizadas e as datas não combinam entre si, abre uma **tela de conferência** antes de gravar: parcelas pagas, conta, e se é cartão. Início = "Primeira Parcela"; sem ela, "Data". Banco desconhecido fica sem conta. Rodar de novo não duplica nem desfaz o que ele editou.
 - Endereços antigos (`/financas`) redirecionam.
 - Dados reais nunca vão para o Git nem para os testes.
 
@@ -95,7 +103,7 @@ Fonte Figtree, algarismos da mesma largura. Azul `#2440E0` no topo e nas ações
 - Brendon testou no ar e aprovou.
 
 ## 9. Decisões minhas, para ele conferir
-Contas fixas e fatura de cartão entram porque sem elas o "quanto devo" fica errado. Dívida em cartão mora dentro da fatura. Previsão pelo Yahoo, e não só pelo que foi lançado. CDI entra, IPCA não. PDF gerado no servidor.
+Contas fixas e fatura de cartão entram porque sem elas o "quanto devo" fica errado. Dívida em cartão mora dentro da fatura. Previsão pelo Yahoo, e não só pelo que foi lançado. CDI entra, IPCA não. Dívidas da planilha passam por conferência antes de gravar. Compra nova de ação tira do saldo da corretora. PDF gerado no servidor.
 
 ## 10. Fica com quem constrói
 Biblioteca de gráficos e de PDF (leves), organização dos arquivos, nomes de tabelas, ordem das tarefas, ícones e textos curtos.
