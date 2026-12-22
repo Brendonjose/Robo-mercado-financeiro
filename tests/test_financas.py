@@ -183,6 +183,8 @@ OFX_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261211</DTPOSTED><TRNAMT>-30.00</TRNAMT><FITID>X2</FITID><MEMO>Uber</MEMO></STMTTRN>
 </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"""
 
+# contadores da conferência com o que já estava lançado (tests/test_conciliar.py)
+SEM_PARES = {"ligados": 0, "pagamentos_ignorados": 0}
 CSV_CARTAO = "date,title,amount\n2026-12-01,Ifood,45.90\n2026-12-02,Pagamento recebido,-300.00\n2026-12-02,Ifood,45.90\n"
 CSV_CONTA = ("Data,Valor,Identificador,Descrição\n"
              "01/12/2026,-120.00,id-1,Compra no débito - Posto Shell\n"
@@ -221,9 +223,9 @@ def test_csv_nubank_cartao_e_conta():
 def test_importar_evita_duplicados_e_categoriza(con):
     nu = _id(con, "nubank")
     r = importar.importar(con, nu, importar.ler_arquivo("extrato.ofx", OFX_SGML))
-    assert r == {"novos": 3, "duplicados": 0, "ignorados": 0}
+    assert r == {"novos": 3, "duplicados": 0, "ignorados": 0, **SEM_PARES}
     r = importar.importar(con, nu, importar.ler_arquivo("extrato.ofx", OFX_SGML))
-    assert r == {"novos": 0, "duplicados": 3, "ignorados": 0}
+    assert r == {"novos": 0, "duplicados": 3, "ignorados": 0, **SEM_PARES}
     cats = {l["descricao"]: (l["tipo"], l["categoria"]) for l in banco.lancamentos_mes(con, "2026-12")}
     assert cats["SUPERMERCADO BOM PRECO"] == ("despesa", "Mercado")
     assert cats["SALÁRIO EMPRESA"] == ("receita", "Salário")
@@ -234,7 +236,7 @@ def test_importar_csv_sem_fitid_mantem_iguais_do_mesmo_arquivo(con):
     nu = _id(con, "nubank")
     t = importar.ler_arquivo("fatura.csv", CSV_CARTAO.encode())
     assert importar.importar(con, nu, t)["novos"] == 3          # dois Ifood iguais no mesmo arquivo
-    assert importar.importar(con, nu, t) == {"novos": 0, "duplicados": 3, "ignorados": 0}
+    assert importar.importar(con, nu, t) == {"novos": 0, "duplicados": 3, "ignorados": 0, **SEM_PARES}
     # o mesmo arquivo em outra conta não é duplicado
     assert importar.importar(con, _id(con, "itau"), t)["novos"] == 3
 

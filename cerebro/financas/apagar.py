@@ -426,30 +426,35 @@ def pagar(con, item_id: str, conta_id: int | None = None, data: str | None = Non
     Parcela e conta fixa viram despesa. Fatura vira transferência para o cartão, porque as compras
     dela já são despesas; as parcelas que ainda não têm despesa ganham uma.
     """
-    data = banco.validar_data(data) if data else banco.hoje().isoformat()
     with banco.transacao(con):
-        base = _carregar(con)
-        item = _achar_item(base, item_id)
-        origem, ref_id, mes = item["origem"], item["ref_id"], item["mes"]
-        conta_id = _conta_do_pagamento(con, base, item, conta_id)
-        if origem == "fatura":
-            lid = banco.lancar(con, data, f"Pagamento {item['descricao']} {_mes_br(mes)}", item["falta"],
-                               "transferencia", conta_id, conta_destino_id=ref_id, origem="fatura",
-                               ref_mes=mes, commit=False)
-        elif origem == "parcela":
-            p = next(p for p in base["parcelas"] if p["divida"]["id"] == ref_id and p["mes"] == mes)
-            lid = banco.lancar(con, data, f"{item['descricao']} (parcela {p['n']}/{p['divida']['qtd_parcelas']})",
-                               item["falta"], "despesa", conta_id, categoria=dividas.CATEGORIA,
-                               divida_id=ref_id, origem="divida", ref_mes=mes, commit=False)
-        else:
-            fixa = next(f for f in base["fixas"] if f["id"] == ref_id)
-            lid = banco.lancar(con, data, item["descricao"], item["falta"], "despesa", conta_id,
-                               categoria=fixa["categoria"], fixa_id=ref_id, origem="fixa", ref_mes=mes,
-                               commit=False)
-        pagamento_id = _anotar(con, origem, ref_id, mes, lid)
-        _anotar_criado(con, pagamento_id, lid)
-        if origem == "fatura":
-            _lancar_parcelas_da_fatura(con, base["contas"][ref_id], mes, item["partes"], pagamento_id, data)
+        return pagar_sem_fechar(con, item_id, conta_id, data)
+
+
+def pagar_sem_fechar(con, item_id: str, conta_id: int | None = None, data: str | None = None) -> int:
+    """O miolo do pagar, sem fechar a transação (usado também pela importação de extrato)."""
+    data = banco.validar_data(data) if data else banco.hoje().isoformat()
+    base = _carregar(con)
+    item = _achar_item(base, item_id)
+    origem, ref_id, mes = item["origem"], item["ref_id"], item["mes"]
+    conta_id = _conta_do_pagamento(con, base, item, conta_id)
+    if origem == "fatura":
+        lid = banco.lancar(con, data, f"Pagamento {item['descricao']} {_mes_br(mes)}", item["falta"],
+                           "transferencia", conta_id, conta_destino_id=ref_id, origem="fatura",
+                           ref_mes=mes, commit=False)
+    elif origem == "parcela":
+        p = next(p for p in base["parcelas"] if p["divida"]["id"] == ref_id and p["mes"] == mes)
+        lid = banco.lancar(con, data, f"{item['descricao']} (parcela {p['n']}/{p['divida']['qtd_parcelas']})",
+                           item["falta"], "despesa", conta_id, categoria=dividas.CATEGORIA,
+                           divida_id=ref_id, origem="divida", ref_mes=mes, commit=False)
+    else:
+        fixa = next(f for f in base["fixas"] if f["id"] == ref_id)
+        lid = banco.lancar(con, data, item["descricao"], item["falta"], "despesa", conta_id,
+                           categoria=fixa["categoria"], fixa_id=ref_id, origem="fixa", ref_mes=mes,
+                           commit=False)
+    pagamento_id = _anotar(con, origem, ref_id, mes, lid)
+    _anotar_criado(con, pagamento_id, lid)
+    if origem == "fatura":
+        _lancar_parcelas_da_fatura(con, base["contas"][ref_id], mes, item["partes"], pagamento_id, data)
     return pagamento_id
 
 

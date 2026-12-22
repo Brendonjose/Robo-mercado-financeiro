@@ -107,6 +107,7 @@ COLUNAS_NOVAS = [
     ("fin_contas", "fatura_desde", "TEXT"),           # AAAA-MM: antes disso não existe fatura
     ("fin_lancamentos", "fixa_id", "INTEGER REFERENCES fin_fixas(id) ON DELETE SET NULL"),
     ("fin_lancamentos", "ref_mes", "TEXT"),           # AAAA-MM da parcela, conta fixa ou fatura
+    ("fin_dividas", "chave_importacao", "TEXT"),      # linha da planilha de onde a dívida veio
 ]
 
 
@@ -195,8 +196,19 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         pagamento_id INTEGER NOT NULL REFERENCES fin_pagamentos(id) ON DELETE CASCADE,
         lancamento_id INTEGER NOT NULL
     );
+    -- Linhas de extrato já vistas que não cabem em fin_lancamentos.chave_importacao:
+    -- a outra ponta de uma transferência, ou (sem lancamento_id) o crédito de um pagamento
+    -- no cartão que ainda não tem a saída da conta corrente.
+    CREATE TABLE IF NOT EXISTS fin_extrato_visto (
+        chave TEXT PRIMARY KEY,
+        lancamento_id INTEGER REFERENCES fin_lancamentos(id) ON DELETE CASCADE,
+        conta_id INTEGER NOT NULL REFERENCES fin_contas(id),
+        data TEXT NOT NULL,
+        valor INTEGER NOT NULL
+    );
     """)
     _criar_colunas_novas(con)
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS fin_dividas_chave ON fin_dividas(chave_importacao)")
     if not con.execute("SELECT 1 FROM fin_contas LIMIT 1").fetchone():
         con.executemany("INSERT INTO fin_contas (nome, tipo) VALUES (?, ?)", CONTAS_PADRAO)
     if not con.execute("SELECT 1 FROM fin_categorias LIMIT 1").fetchone():

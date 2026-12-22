@@ -62,7 +62,8 @@ def do_mes(con, mes_ref: str | None = None) -> list[dict]:
 
 def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcelas: int,
            dia_vencimento: int, conta_id: int | None, pagas_inicio: int = 0,
-           divida_id: int | None = None) -> int:
+           divida_id: int | None = None, chave_importacao: str | None = None, commit: bool = True) -> int:
+    """`chave_importacao` só vale na criação. Com `commit=False`, quem chama fecha a transação."""
     descricao = (descricao or "").strip()
     if not descricao:
         raise ValueError("Descreva a dívida.")
@@ -79,9 +80,10 @@ def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcel
                     "pagas_inicio=?, dia_vencimento=?, conta_id=? WHERE id=?", (*valores, divida_id))
     else:
         divida_id = con.execute("INSERT INTO fin_dividas (descricao, data_inicio, valor_parcela, qtd_parcelas, "
-                                "pagas_inicio, dia_vencimento, conta_id) VALUES (?,?,?,?,?,?,?)",
-                                valores).lastrowid
-    con.commit()
+                                "pagas_inicio, dia_vencimento, conta_id, chave_importacao) VALUES (?,?,?,?,?,?,?,?)",
+                                (*valores, chave_importacao)).lastrowid
+    if commit:
+        con.commit()
     return divida_id
 
 

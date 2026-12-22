@@ -5,6 +5,8 @@ Duplicados são evitados por uma chave única: FITID (identificador do banco) qu
 senão data + valor + descrição (+ quantas vezes a mesma combinação já apareceu no arquivo,
 para não perder dois cafés iguais no mesmo dia).
 
+O que já estava lançado ou a pagar é reconhecido em `conciliar`; aqui só se grava.
+
 Não lemos nem guardamos número de conta, agência ou CPF que venham no arquivo.
 """
 
@@ -133,21 +135,58 @@ def chaves(conta_id: int, transacoes: list[dict]) -> list[str]:
     return saida
 
 
-def importar(con, conta_id: int, transacoes: list[dict]) -> dict:
-    """Grava as transações na conta. Devolve {'novos', 'duplicados', 'ignorados'}."""
-    if not banco.conta(con, conta_id):
+def _descrever(t: dict) -> str:
+    return f"{t['data'][8:10]}/{t['data'][5:7]} {t['descricao'] or '(sem descrição)'}"
+
+
+def importar(con, conta_id: int, transacoes: list[dict],
+             confirmados: dict[int, tuple[str, str]] | None = None) -> dict:
+    """Grava as transações na conta, tudo ou nada.
+
+    `confirmados`: {posição da linha: (ação, alvo)} dos pares de `conciliar.propor` que a pessoa aceitou.
+    A linha confirmada se liga ao que já existe em vez de criar outra despesa.
+
+    Devolve {'novos', 'duplicados', 'ignorados', 'ligados', 'pagamentos_ignorados'}. O último conta os
+    pagamentos vistos no extrato do cartão sem a saída correspondente numa conta: não viram receita, e o
+    saldo da conta de onde saiu o dinheiro só fica certo quando o extrato dela for importado.
+    """
+    from cerebro.financas import apagar, conciliar   # aqui dentro: conciliar também importa este módulo
+    conta = banco.conta(con, conta_id)
+    if not conta:
         raise ErroImportacao("Conta inexistente.")
-    novos = dup = ign = 0
-    for t, chave in zip(transacoes, chaves(conta_id, transacoes)):
-        if t["valor"] == 0:
-            ign += 1
-            continue
-        if con.execute("SELECT 1 FROM fin_lancamentos WHERE chave_importacao = ?", (chave,)).fetchone():
-            dup += 1
-            continue
-        tipo = "receita" if t["valor"] > 0 else "despesa"
-        banco.lancar(con, t["data"], t["descricao"] or "(sem descrição)", abs(t["valor"]), tipo,
-                     conta_id, origem="importacao", chave_importacao=chave, commit=False)
-        novos += 1
-    con.commit()
-    return {"novos": novos, "duplicados": dup, "ignorados": ign}
+    confirmados = confirmados or {}
+    if any(i not in range(len(transacoes)) for i in confirmados):
+        raise ErroImportacao("A conferência não corresponde a este arquivo. Envie o extrato de novo.")
+    r = {"novos": 0, "duplicados": 0, "ignorados": 0, "ligados": 0, "pagamentos_ignorados": 0}
+    with banco.transacao(con):
+        confirmadas, normais, creditos, transferencias, vistas = [], [], [], [], set()
+        for i, (t, chave) in enumerate(zip(transacoes, chaves(conta_id, transacoes))):
+            if t["valor"] == 0:
+                r["ignorados"] += 1
+            elif chave in vistas or conciliar.ja_vista(con, chave):
+                r["duplicados"] += 1
+            else:
+                vistas.add(chave)
+                destino = (confirmadas if i in confirmados
+                           else creditos if conciliar.credito_de_pagamento(conta, t) else normais)
+                destino.append((i, t, chave))
+        # em ordem de data: a parcela mais antiga precisa ser paga antes da mais nova
+        for i, t, chave in sorted(confirmadas, key=lambda x: x[1]["data"]):
+            try:
+                lid = conciliar.aplicar(con, conta, t, chave, *confirmados[i])
+            except ValueError as e:
+                raise ErroImportacao(f"{_descrever(t)}: {e}") from None
+            transferencias += [lid] if lid else []
+            r["ligados"] += 1
+        for _, t, chave in normais:
+            banco.lancar(con, t["data"], t["descricao"] or "(sem descrição)", abs(t["valor"]),
+                         "receita" if t["valor"] > 0 else "despesa", conta_id, origem="importacao",
+                         chave_importacao=chave, commit=False)
+            r["novos"] += 1
+        ligados = conciliar.guardar_creditos(con, conta, creditos)
+        r["ligados"] += ligados
+        r["pagamentos_ignorados"] = len(creditos) - ligados
+        # só depois das compras: a fatura precisa estar completa para saber se ficou quitada
+        for lid in transferencias:
+            apagar.registrar_transferencia(con, lid)
+    return r
