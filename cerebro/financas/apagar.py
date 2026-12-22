@@ -4,7 +4,7 @@ Cada valor aparece em UM item só. A regra que garante isso:
 - parcela ou conta fixa que já tem lançamento vale pelo lançamento. Se ele caiu na fatura de
   um cartão, ela está dentro da fatura; se saiu de outra conta, é um item pago;
 - parcela sem lançamento entra na fatura se a dívida é de um cartão com fatura naquele mês;
-  senão é um item próprio (cartão sem dias configurados não esconde dívida);
+  senão é um item próprio (cartão não configurado não esconde dívida);
 - conta fixa sem lançamento é sempre um item próprio.
 
 Aqui só se calcula: nada é gravado e nada depende da internet. Valores em centavos.
@@ -42,9 +42,27 @@ def mes_da_fatura(conta: dict, data: str) -> str:
     return mes
 
 
-def _tem_fatura(conta: dict | None, mes: str) -> bool:
+def _configurado(conta: dict | None) -> bool:
+    """Cartão com os dois dias e o mês inicial. Sem o mês, compra antiga viraria fatura atrasada."""
     return bool(conta and conta["tipo"] == "cartao" and conta["dia_fechamento"] and conta["dia_vencimento"]
-                and mes >= (conta["fatura_desde"] or ""))
+                and conta["fatura_desde"])
+
+
+def _tem_fatura(conta: dict | None, mes: str) -> bool:
+    return _configurado(conta) and mes >= conta["fatura_desde"]
+
+
+def _mes_do_lancamento(conta: dict, lanc: dict, mes_da_parcela: dict[int, str]) -> str:
+    """Fatura em que entra um lançamento do cartão.
+
+    Parcela: a do mês da parcela. Conta fixa: a da data, porque o `ref_mes` dela só diz qual mês
+    da conta foi quitado. O resto: `ref_mes`, se tiver, senão a data.
+    """
+    if lanc["divida_id"]:
+        mes = lanc["ref_mes"] or mes_da_parcela.get(lanc["id"])
+    else:
+        mes = None if lanc["fixa_id"] else lanc["ref_mes"]
+    return mes or mes_da_fatura(conta, lanc["data"])
 
 
 # ---------------------------------------------------------------- leitura
@@ -80,20 +98,6 @@ def _carregar(con) -> dict:
     def fatura(conta_id: int, mes: str) -> dict:
         return faturas.setdefault((conta_id, mes), {"conta": contas[conta_id], "partes": [], "pago": 0})
 
-    na_fatura = {}                                      # id do lançamento -> parte da fatura
-    for lanc in lancs:
-        conta = contas[lanc["conta_id"]]
-        if lanc["tipo"] == "transferencia" or not _tem_fatura(conta, "9999-12"):
-            continue
-        mes = lanc["ref_mes"] or mes_da_fatura(conta, lanc["data"])
-        if _tem_fatura(conta, mes):
-            estorno = lanc["tipo"] == "receita"
-            parte = {"tipo": "estorno" if estorno else "compra", "descricao": lanc["descricao"],
-                     "data": lanc["data"], "valor": -lanc["valor"] if estorno else lanc["valor"],
-                     "lancamento_id": lanc["id"], "divida_id": lanc["divida_id"]}
-            fatura(conta["id"], mes)["partes"].append(parte)
-            na_fatura[lanc["id"]] = parte
-
     da_divida: dict[int, list[dict]] = {}
     da_fixa: dict[int, dict[str, list[dict]]] = {}
     for lanc in lancs:
@@ -103,19 +107,36 @@ def _carregar(con) -> dict:
             mes = lanc["ref_mes"] or lanc["data"][:7]
             da_fixa.setdefault(lanc["fixa_id"], {}).setdefault(mes, []).append(lanc)
 
+    # primeiro casa as parcelas: o mês da parcela decide a fatura do lançamento antigo, sem `ref_mes`
+    parcelas = [p for d in dividas.listar(con) for p in _parcelas(d, da_divida.get(d["id"], []))]
+    mes_da_parcela = {p["lanc"]["id"]: p["mes"] for p in parcelas if p["lanc"]}
+
+    na_fatura = {}                                      # id do lançamento -> parte da fatura
+    for lanc in lancs:
+        conta = contas[lanc["conta_id"]]
+        if lanc["tipo"] == "transferencia" or not _configurado(conta):
+            continue
+        mes = _mes_do_lancamento(conta, lanc, mes_da_parcela)
+        if _tem_fatura(conta, mes):
+            estorno = lanc["tipo"] == "receita"
+            parte = {"tipo": "estorno" if estorno else "compra", "descricao": lanc["descricao"],
+                     "data": lanc["data"], "valor": -lanc["valor"] if estorno else lanc["valor"],
+                     "lancamento_id": lanc["id"], "divida_id": lanc["divida_id"]}
+            fatura(conta["id"], mes)["partes"].append(parte)
+            na_fatura[lanc["id"]] = parte
+
     soltas = []
-    for divida in dividas.listar(con):
-        for p in _parcelas(divida, da_divida.get(divida["id"], [])):
-            lanc = p["lanc"]
-            if lanc and lanc["id"] in na_fatura:
-                na_fatura[lanc["id"]]["tipo"] = "parcela"
-            elif not lanc and _tem_fatura(contas.get(divida["conta_id"]), p["mes"]):
-                fatura(divida["conta_id"], p["mes"])["partes"].append({
-                    "tipo": "parcela", "descricao": f"{divida['descricao']} ({_numero(p)})",
-                    "data": None, "valor": divida["valor_parcela"], "lancamento_id": None,
-                    "divida_id": divida["id"]})
-            else:
-                soltas.append(p)
+    for p in parcelas:
+        divida, lanc = p["divida"], p["lanc"]
+        if lanc and lanc["id"] in na_fatura:
+            na_fatura[lanc["id"]]["tipo"] = "parcela"
+        elif not lanc and _tem_fatura(contas.get(divida["conta_id"]), p["mes"]):
+            fatura(divida["conta_id"], p["mes"])["partes"].append({
+                "tipo": "parcela", "descricao": f"{divida['descricao']} ({_numero(p)})",
+                "data": None, "valor": divida["valor_parcela"], "lancamento_id": None,
+                "divida_id": divida["id"]})
+        else:
+            soltas.append(p)
 
     for r in con.execute("SELECT p.ref_id, p.mes, l.valor FROM fin_pagamentos p "
                          "JOIN fin_lancamentos l ON l.id = p.lancamento_id WHERE p.origem = 'fatura'"):
@@ -227,10 +248,13 @@ def divida_total(con) -> dict:
     """O que falta das parcelas + despesas de cartão ainda não pagas. Conta fixa não é dívida.
 
     Parcela de cartão ainda sem despesa conta em `parcelas`; depois da despesa, em `cartoes`.
+    Cartão não configurado não tem fatura: vale o saldo negativo da conta, que já traz as compras
+    e as parcelas lançadas; as que ainda não foram lançadas estão em `parcelas`.
     """
     base = _carregar(con)
     parcelas = sum(p["divida"]["valor_parcela"] for p in base["parcelas"] if not p["lanc"])
-    cartoes = 0
+    cartoes = sum(max(-c["saldo"], 0) for c in base["contas"].values()
+                  if c["tipo"] == "cartao" and not _configurado(c))
     for fat in base["faturas"].values():
         lancado = sum(x["valor"] for x in fat["partes"] if x["lancamento_id"]) - fat["pago"]
         a_lancar = sum(x["valor"] for x in fat["partes"] if not x["lancamento_id"])

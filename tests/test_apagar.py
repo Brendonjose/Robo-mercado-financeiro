@@ -120,13 +120,36 @@ def test_parcela_do_cartao_com_despesa_ligada_conta_uma_vez(con, cartao):
 
 
 def test_despesa_antiga_sem_ref_mes_no_cartao_conta_uma_vez(con, cartao):
-    """Vínculo antigo: entra na fatura pela data e quita a 1ª parcela em aberto."""
+    """Vínculo antigo: quita a 1ª parcela em aberto e fica na fatura do mês dela."""
     did = dividas.salvar(con, "Geladeira", "2026-12-01", 528_00, 3, 5, cartao)
     banco.lancar(con, "2026-12-10", "Geladeira", 528_00, "despesa", cartao, divida_id=did)
-    assert _mes(con, "2026-12")["total"] == 0
-    assert _mes(con, "2027-01")["total"] == 2 * 528_00   # a despesa da 1ª e a 2ª parcela
-    assert _mes(con, "2027-02")["total"] == 528_00
-    assert apagar.divida_total(con)["total"] == 3 * 528_00
+    assert [_mes(con, m)["total"] for m in ("2026-12", "2027-01", "2027-02", "2027-03")] == [528_00] * 3 + [0]
+    assert apagar.divida_total(con) == {"parcelas": 2 * 528_00, "cartoes": 528_00, "total": 3 * 528_00}
+
+
+def test_parcelas_antigas_do_cartao_nao_entram_na_fatura_de_outro_mes(con):
+    cid = banco.salvar_conta(con, "C", "cartao", 0, fatura_desde="2027-01", **CARTAO)
+    did = dividas.salvar(con, "Fone", "2026-11-01", 50_00, 4, 5, cid)
+    for dia in ("2026-11-05", "2026-12-05"):
+        banco.lancar(con, dia, "Fone", 50_00, "despesa", cid, divida_id=did)
+    assert _resumo(_mes(con, "2026-12")) == (50_00, 50_00, 0)
+    assert _resumo(_mes(con, "2027-01")) == (50_00, 0, 50_00)
+    assert _resumo(_mes(con, "2027-02")) == (50_00, 0, 50_00)
+    assert apagar.divida_total(con)["total"] == 100_00
+
+
+def test_parcela_antiga_lancada_no_fim_do_mes_fica_no_mes_dela(con, cartao):
+    did = dividas.salvar(con, "Fone", "2026-12-01", 50_00, 2, 5, cartao)
+    banco.lancar(con, "2026-12-22", "Fone", 50_00, "despesa", cartao, divida_id=did)
+    i, = _mes(con, "2026-12")["itens"]
+    assert (i["origem"], i["valor"]) == ("fatura", 50_00)
+    assert _mes(con, "2027-01")["total"] == 50_00
+
+
+def test_pagamento_alem_das_parcelas_entra_na_fatura_pela_data(con, cartao):
+    did = dividas.salvar(con, "Fone", "2026-12-01", 50_00, 1, 5, cartao, pagas_inicio=1)
+    banco.lancar(con, "2026-12-10", "Fone", 50_00, "despesa", cartao, divida_id=did)
+    assert _mes(con, "2027-01")["total"] == 50_00
 
 
 def test_ref_mes_manda_na_fatura(con, cartao):
@@ -173,13 +196,34 @@ def test_parcela_aberta_antes_de_fatura_desde_continua_visivel(con, cartao):
     assert apagar.divida_total(con)["total"] == 3 * 80_00
 
 
-@pytest.mark.parametrize("config", [{}, {"dia_fechamento": 28}, {"dia_vencimento": 5}])
+@pytest.mark.parametrize("config", [{}, {"dia_fechamento": 28, "fatura_desde": "2026-12"},
+                                    {"dia_vencimento": 5, "fatura_desde": "2026-12"}])
 def test_cartao_sem_dias_mostra_parcela_como_item(con, config):
     cid = banco.salvar_conta(con, "Sem dias", "cartao", 0, **config)
     did = dividas.salvar(con, "TV", "2027-01-01", 90_00, 2, 12, cid)
     banco.lancar(con, "2026-12-10", "Compra", 10_00, "despesa", cid)
     r = _mes(con, "2027-01")
     assert [(i["id"], i["falta"]) for i in r["itens"]] == [(f"parcela:{did}:2027-01", 90_00)]
+    assert apagar.divida_total(con) == {"parcelas": 180_00, "cartoes": 10_00, "total": 190_00}
+
+
+def test_cartao_com_dias_e_sem_mes_inicial_nao_tem_fatura(con):
+    cid = banco.salvar_conta(con, "C", "cartao", 0)
+    con.execute("UPDATE fin_contas SET dia_fechamento = 28, dia_vencimento = 5 WHERE id = ?", (cid,))
+    banco.lancar(con, "2025-03-10", "Compra antiga", 999_00, "despesa", cid)
+    r = _mes(con, "2026-12")
+    assert (r["itens"], r["atrasadas"], r["falta"]) == ([], [], 0)
+    assert _mes(con, "2025-04")["itens"] == []
+
+
+def test_divida_total_usa_o_saldo_do_cartao_nao_configurado(con, corrente):
+    cid = banco.salvar_conta(con, "C", "cartao", -20_00)
+    did = dividas.salvar(con, "TV", "2026-12-01", 90_00, 3, 12, cid)
+    banco.lancar(con, "2026-12-10", "TV", 90_00, "despesa", cid, divida_id=did)     # paga: está no saldo
+    banco.lancar(con, "2026-12-10", "Compra", 10_00, "despesa", cid)
+    assert apagar.divida_total(con) == {"parcelas": 180_00, "cartoes": 120_00, "total": 300_00}
+    banco.lancar(con, "2026-12-11", "Pagamento", 150_00, "transferencia", corrente, conta_destino_id=cid)
+    # cartão com crédito não abate as outras dívidas
     assert apagar.divida_total(con) == {"parcelas": 180_00, "cartoes": 0, "total": 180_00}
 
 
@@ -281,6 +325,15 @@ def test_fixa_paga_no_cartao_passa_para_a_fatura(con, cartao):
     fid = fixas.salvar(con, "Streaming", 40_00, 10, cartao, "Assinaturas", "2027-01", "2027-01")
     assert _resumo(_mes(con, "2027-01")) == (40_00, 0, 40_00)
     banco.lancar(con, "2026-12-10", "Streaming", 40_00, "despesa", cartao, fixa_id=fid, ref_mes="2027-01")
+    r = _mes(con, "2027-01")
+    assert ([i["origem"] for i in r["itens"]], _resumo(r)) == (["fatura"], (40_00, 0, 40_00))
+
+
+def test_fixa_no_cartao_entra_na_fatura_pela_data(con, cartao):
+    """O ref_mes diz qual mês da conta foi quitado; a fatura é a do dia da compra."""
+    fid = fixas.salvar(con, "Streaming", 40_00, 15, cartao, "Assinaturas", "2026-12", "2026-12")
+    banco.lancar(con, "2026-12-15", "Streaming", 40_00, "despesa", cartao, fixa_id=fid, ref_mes="2026-12")
+    assert _mes(con, "2026-12")["itens"] == []
     r = _mes(con, "2027-01")
     assert ([i["origem"] for i in r["itens"]], _resumo(r)) == (["fatura"], (40_00, 0, 40_00))
 
@@ -412,3 +465,14 @@ def test_editar_conta_sem_falar_dos_dias_nao_apaga_a_configuracao(con, cartao):
 def test_configuracao_de_cartao_invalida(con, config):
     with pytest.raises(ValueError):
         banco.salvar_conta(con, "X", "cartao", 0, **config)
+
+
+def test_dias_do_cartao_exigem_o_mes_inicial(con, cartao):
+    with pytest.raises(ValueError, match="mês"):
+        banco.salvar_conta(con, "X", "cartao", 0, **CARTAO)
+    assert "X" not in [c["nome"] for c in banco.contas(con)]
+    sem = banco.salvar_conta(con, "Sem", "cartao", 0)
+    with pytest.raises(ValueError, match="mês"):
+        banco.salvar_conta(con, "Sem", "cartao", 0, sem, dia_vencimento=5)
+    banco.salvar_conta(con, "Cartão", "cartao", 0, cartao, dia_vencimento=8)   # o mês já estava gravado
+    assert banco.conta(con, cartao)["dia_vencimento"] == 8

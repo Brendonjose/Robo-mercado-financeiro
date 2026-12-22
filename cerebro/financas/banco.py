@@ -272,6 +272,11 @@ def salvar_conta(con, nome: str, tipo: str, saldo_inicial: int, conta_id: int | 
         if dia is not None and not 1 <= int(dia) <= 31:
             raise ValueError("Dia de fechamento e de vencimento entre 1 e 31.")
     fatura = (dia_fechamento, dia_vencimento, None if fatura_desde is None else validar_mes(fatura_desde))
+    if (dia_fechamento or dia_vencimento) and not fatura_desde:
+        atual = conta(con, conta_id) if conta_id else None
+        if not (atual and atual["fatura_desde"]):
+            raise ValueError("Informe o mês da primeira fatura do cartão, para compras antigas não "
+                             "aparecerem como atrasadas.")
     if conta_id:
         con.execute("UPDATE fin_contas SET nome=?, tipo=?, saldo_inicial=?, ativa=?, "
                     "dia_fechamento=COALESCE(?, dia_fechamento), dia_vencimento=COALESCE(?, dia_vencimento), "
