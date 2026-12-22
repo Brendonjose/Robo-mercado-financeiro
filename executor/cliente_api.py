@@ -17,8 +17,10 @@ class ErroAPI(Exception):
 
 
 class CerebroAPI:
-    def __init__(self, url: str | None = None, token: str | None = None, tentativas: int = 3,
-                 espera: float = 5.0, sessao=None):
+    def __init__(self, url: str | None = None, token: str | None = None, tentativas: int = 6,
+                 espera: float = 10.0, sessao=None):
+        # 6 tentativas com espera crescente (10+20+30+40+50 s ≈ 2,5 min): dá tempo para o
+        # Wi-Fi voltar quando o Windows acorda o computador para a tarefa das 10h05.
         self.url = (url if url is not None else env("API_URL")).rstrip("/")
         self.token = token if token is not None else env("API_TOKEN")
         self.tentativas, self.espera = tentativas, espera
