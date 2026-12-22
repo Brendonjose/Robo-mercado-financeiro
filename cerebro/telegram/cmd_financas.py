@@ -104,7 +104,7 @@ def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
         r = apagar.do_mes(con, mes)
         total = apagar.divida_total(con)
         abertas = dividas.listar(con, incluir_quitadas=False)
-        cartoes = {c["id"] for c in banco.contas(con, so_ativas=False) if c["tipo"] == "cartao"}
+        contas = {c["id"]: c for c in banco.contas(con, so_ativas=False)}
     if not (r["itens"] or r["atrasadas"] or abertas or total["total"]):
         return "Nenhuma dívida em aberto e nenhuma conta a pagar neste mês."
     linhas = [f"A pagar em {mes[5:7]}/{mes[:4]}: {brl(r['falta'])}",
@@ -120,7 +120,7 @@ def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
         linhas += ["", "Dívidas em aberto"]
         linhas += [f"#{d['id']} {d['descricao']}: faltam {d['restantes']} de {d['qtd_parcelas']}, "
                    f"{brl(d['total_restante'])}"
-                   + (f" · na fatura do cartão {d['conta']}" if d["conta_id"] in cartoes else "") for d in abertas]
+                   + (f" · na fatura do cartão {d['conta']}" if apagar.tem_fatura(contas.get(d["conta_id"]), d["proxima_mes"]) else "") for d in abertas]
     return "\n".join(linhas)
 
 
@@ -146,7 +146,7 @@ def texto_desfazer(palavras: list[str], caminho=None) -> str:
         l = banco.excluir(con, int(palavras[0].lstrip("#")))
     if not l:
         return f"Lançamento #{palavras[0].lstrip('#')} não existe."
-    fim = "\nO pagamento da fatura foi desfeito: ela voltou a ficar em aberto." if l["pagamento"] == "fatura" else ""
+    fim = "\nFazia parte de um pagamento da fatura: confira em /dividas." if l["pagamento"] == "fatura" else ""
     return f"Apagado #{l['id']}: {brl(l['valor'])} · {l['descricao']} · {l['conta']}.{fim}"
 
 

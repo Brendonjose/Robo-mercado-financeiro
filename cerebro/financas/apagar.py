@@ -7,13 +7,16 @@ Cada valor aparece em UM item só. A regra que garante isso:
   senão é um item próprio (cartão não configurado não esconde dívida);
 - conta fixa sem lançamento é sempre um item próprio.
 
+A fatura é paga por uma conta corrida em cada cartão (`_quitar`): todo dinheiro que entrou no cartão
+paga as faturas da mais antiga para a mais nova, e a sobra passa para as próximas. `fin_pagamentos`
+não decide o que está pago: só guarda o que o desfazer precisa remover.
+
 As consultas só calculam. Quem grava é `pagar`, `desfazer` e `registrar_transferencia`: tudo numa
 transação só, e cada lançamento criado fica anotado para o desfazer tirar só ele. Valores em centavos.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import date, timedelta
 
 from cerebro.financas import banco, dividas, fixas
@@ -50,8 +53,13 @@ def _configurado(conta: dict | None) -> bool:
                 and conta["fatura_desde"])
 
 
-def _tem_fatura(conta: dict | None, mes: str) -> bool:
+def tem_fatura(conta: dict | None, mes: str) -> bool:
     return _configurado(conta) and mes >= conta["fatura_desde"]
+
+
+def _conta_como_pagamento(conta: dict, lanc: dict) -> bool:
+    """Transferência até o vencimento da fatura anterior a `fatura_desde` pagou aquela, que não é controlada."""
+    return lanc["data"] > vencimento(conta, banco.somar_meses(conta["fatura_desde"], -1))
 
 
 def _mes_do_lancamento(conta: dict, lanc: dict, mes_da_parcela: dict[int, str]) -> str:
@@ -91,6 +99,31 @@ def _parcelas(divida: dict, lancs: list[dict]) -> list[dict]:
     return parcelas
 
 
+def _sem_despesa(parte: dict) -> bool:
+    """Parcela prevista na fatura que ainda não virou lançamento."""
+    return parte["tipo"] == "parcela" and parte["lancamento_id"] is None
+
+
+def _quitar(contas: dict, faturas: dict, lancs: list[dict], ligadas: set[int]) -> None:
+    """Preenche `valor` e `pago` de cada fatura pela conta corrida do cartão.
+
+    Entram: transferências para o cartão, saldo inicial positivo e o que os estornos passam das compras.
+    """
+    credito = {c["id"]: max(c["saldo_inicial"], 0) for c in contas.values() if _configurado(c)}
+    for lanc in lancs:
+        destino = lanc["conta_destino_id"]
+        if lanc["tipo"] == "transferencia" and destino in credito and (
+                lanc["id"] in ligadas or _conta_como_pagamento(contas[destino], lanc)):
+            credito[destino] += lanc["valor"]
+    for (conta_id, _), fat in faturas.items():
+        soma = sum(x["valor"] for x in fat["partes"])
+        fat["valor"] = max(soma, 0)
+        credito[conta_id] += max(-soma, 0)
+    for (conta_id, _), fat in sorted(faturas.items(), key=lambda x: x[0]):
+        fat["pago"] = min(credito[conta_id], fat["valor"])
+        credito[conta_id] -= fat["pago"]
+
+
 def _carregar(con) -> dict:
     """Lê tudo uma vez: {'parcelas': fora de fatura, 'fixas', 'faturas': {(cartão, mês): fatura}}."""
     contas = {c["id"]: c for c in banco.contas(con, so_ativas=False)}
@@ -98,7 +131,7 @@ def _carregar(con) -> dict:
     faturas: dict[tuple[int, str], dict] = {}
 
     def fatura(conta_id: int, mes: str) -> dict:
-        return faturas.setdefault((conta_id, mes), {"conta": contas[conta_id], "partes": [], "pago": 0})
+        return faturas.setdefault((conta_id, mes), {"conta": contas[conta_id], "partes": []})
 
     da_divida: dict[int, list[dict]] = {}
     da_fixa: dict[int, dict[str, list[dict]]] = {}
@@ -113,13 +146,19 @@ def _carregar(con) -> dict:
     parcelas = [p for d in dividas.listar(con) for p in _parcelas(d, da_divida.get(d["id"], []))]
     mes_da_parcela = {p["lanc"]["id"]: p["mes"] for p in parcelas if p["lanc"]}
 
+    for c in contas.values():
+        if _configurado(c) and c["saldo_inicial"] < 0:
+            fatura(c["id"], c["fatura_desde"])["partes"].append({
+                "tipo": "saldo anterior", "descricao": "Saldo anterior", "data": None,
+                "valor": -c["saldo_inicial"], "lancamento_id": None, "divida_id": None})
+
     na_fatura = {}                                      # id do lançamento -> parte da fatura
     for lanc in lancs:
         conta = contas[lanc["conta_id"]]
         if lanc["tipo"] == "transferencia" or not _configurado(conta):
             continue
         mes = _mes_do_lancamento(conta, lanc, mes_da_parcela)
-        if _tem_fatura(conta, mes):
+        if tem_fatura(conta, mes):
             estorno = lanc["tipo"] == "receita"
             parte = {"tipo": "estorno" if estorno else "compra", "descricao": lanc["descricao"],
                      "data": lanc["data"], "valor": -lanc["valor"] if estorno else lanc["valor"],
@@ -132,7 +171,7 @@ def _carregar(con) -> dict:
         divida, lanc = p["divida"], p["lanc"]
         if lanc and lanc["id"] in na_fatura:
             na_fatura[lanc["id"]]["tipo"] = "parcela"
-        elif not lanc and _tem_fatura(contas.get(divida["conta_id"]), p["mes"]):
+        elif not lanc and tem_fatura(contas.get(divida["conta_id"]), p["mes"]):
             fatura(divida["conta_id"], p["mes"])["partes"].append({
                 "tipo": "parcela", "descricao": f"{divida['descricao']} ({_numero(p)})",
                 "data": None, "valor": divida["valor_parcela"], "lancamento_id": None,
@@ -140,15 +179,20 @@ def _carregar(con) -> dict:
         else:
             soltas.append(p)
 
-    for r in con.execute("SELECT p.ref_id, p.mes, l.valor FROM fin_pagamentos p "
-                         "JOIN fin_lancamentos l ON l.id = p.lancamento_id WHERE p.origem = 'fatura'"):
-        if _tem_fatura(contas.get(r["ref_id"]), r["mes"]):
-            fatura(r["ref_id"], r["mes"])["pago"] += r["valor"]
+    pagamentos = [dict(r) for r in con.execute(
+        "SELECT p.*, EXISTS (SELECT 1 FROM fin_pagamento_criados c WHERE c.pagamento_id = p.id "
+        "AND c.lancamento_id = p.lancamento_id) AS do_paguei FROM fin_pagamentos p ORDER BY p.id")]
+    _quitar(contas, faturas, lancs, {p["lancamento_id"] for p in pagamentos if p["origem"] == "fatura"})
+    for p in pagamentos:
+        # o de transferência digitada fica de fora: desfazer não reabre a fatura, só apagar a transferência
+        if p["origem"] == "fatura" and p["do_paguei"] and (p["ref_id"], p["mes"]) in faturas:
+            faturas[p["ref_id"], p["mes"]]["pagamento_id"] = p["id"]
 
     valores = {(r["fixa_id"], r["mes"]): r["valor"] for r in con.execute("SELECT * FROM fin_fixas_mes")}
     return {"contas": contas, "parcelas": soltas, "faturas": faturas, "na_fatura": na_fatura,
             "fixas": [{**f, "lancs": da_fixa.get(f["id"], {})} for f in fixas.listar(con)],
-            "valores_fixas": valores}
+            "valores_fixas": valores,
+            "pagamentos": {(p["origem"], p["ref_id"], p["lancamento_id"]): p["id"] for p in pagamentos}}
 
 
 # ---------------------------------------------------------------- itens
@@ -157,17 +201,22 @@ def _numero(parcela: dict) -> str:
 
 
 def _item(base: dict, hoje: str, origem: str, ref_id: int, mes: str, vence: str, descricao: str,
-          detalhe: str, conta_id: int | None, valor: int, pago: int, **extra) -> dict:
+          detalhe: str, conta_id: int | None, valor: int, pago: int, pagamento_id: int | None, **extra) -> dict:
+    """`pagamento_id`: último "Paguei" deste item, para o desfazer (None se não houve)."""
     falta = max(valor - pago, 0)
     situacao = "paga" if falta == 0 else "atrasada" if vence < hoje else "a pagar"
     conta = base["contas"].get(conta_id)
     return {"id": f"{origem}:{ref_id}:{mes}", "origem": origem, "ref_id": ref_id, "mes": mes,
             "vencimento": vence, "descricao": descricao, "detalhe": detalhe, "conta_id": conta_id,
             "conta": conta["nome"] if conta else None, "valor": valor, "pago": pago, "falta": falta,
-            "situacao": situacao, **extra}
+            "situacao": situacao, "pagamento_id": pagamento_id, **extra}
 
 
 def _itens(base: dict, mes: str, hoje: str) -> list[dict]:
+    def pagamento(origem: str, ref_id: int, lancs: list[dict]) -> int | None:
+        # pelo lançamento que quitou o item, e não só pelo número: o de uma dívida apagada é reaproveitado
+        return max((base["pagamentos"].get((origem, ref_id, x["id"]), 0) for x in lancs), default=0) or None
+
     itens = []
     for p in base["parcelas"]:
         if p["mes"] != mes:
@@ -176,7 +225,7 @@ def _itens(base: dict, mes: str, hoje: str) -> list[dict]:
         valor = lanc["valor"] if lanc else d["valor_parcela"]
         itens.append(_item(base, hoje, "parcela", d["id"], mes, banco.dia_no_mes(mes, d["dia_vencimento"]),
                            d["descricao"], _numero(p), lanc["conta_id"] if lanc else d["conta_id"],
-                           valor, valor if lanc else 0))
+                           valor, valor if lanc else 0, pagamento("parcela", d["id"], [lanc] if lanc else [])))
     for f in base["fixas"]:
         lancs = f["lancs"].get(mes, [])
         fora = [x for x in lancs if x["id"] not in base["na_fatura"]]
@@ -187,17 +236,17 @@ def _itens(base: dict, mes: str, hoje: str) -> list[dict]:
         else:
             continue                                    # fora do período, ou já está na fatura do cartão
         itens.append(_item(base, hoje, "fixa", f["id"], mes, banco.dia_no_mes(mes, f["dia"]), f["descricao"],
-                           "conta fixa", fora[0]["conta_id"] if fora else f["conta_id"], valor, pago))
+                           "conta fixa", fora[0]["conta_id"] if fora else f["conta_id"], valor, pago,
+                           pagamento("fixa", f["id"], fora)))
     for (conta_id, mes_fatura), fat in base["faturas"].items():
         if mes_fatura != mes:
             continue
         inicio, fim = ciclo(fat["conta"], mes)
         ultimo = date.fromisoformat(fim) - timedelta(days=1)
         detalhe = f"compras de {date.fromisoformat(inicio):%d/%m} a {ultimo:%d/%m}"
-        # crédito maior que as compras não vira valor negativo: não paga as outras contas do mês
-        valor = max(sum(x["valor"] for x in fat["partes"]), 0)
         itens.append(_item(base, hoje, "fatura", conta_id, mes, vencimento(fat["conta"], mes),
-                           f"Fatura {fat['conta']['nome']}", detalhe, conta_id, valor, fat["pago"],
+                           f"Fatura {fat['conta']['nome']}", detalhe, conta_id, fat["valor"], fat["pago"],
+                           fat.get("pagamento_id"),
                            partes=fat["partes"]))
     return sorted(itens, key=lambda i: (i["vencimento"], i["origem"], i["ref_id"]))
 
@@ -258,23 +307,14 @@ def divida_total(con) -> dict:
     cartoes = sum(max(-c["saldo"], 0) for c in base["contas"].values()
                   if c["tipo"] == "cartao" and not _configurado(c))
     for fat in base["faturas"].values():
-        lancado = sum(x["valor"] for x in fat["partes"] if x["lancamento_id"]) - fat["pago"]
-        a_lancar = sum(x["valor"] for x in fat["partes"] if not x["lancamento_id"])
+        a_lancar = sum(x["valor"] for x in fat["partes"] if _sem_despesa(x))
+        lancado = sum(x["valor"] for x in fat["partes"]) - a_lancar - fat["pago"]
         cartoes += max(lancado, 0)
         parcelas += max(a_lancar + min(lancado, 0), 0)   # sobra de pagamento ou estorno abate a parcela
     return {"parcelas": parcelas, "cartoes": cartoes, "total": parcelas + cartoes}
 
 
 # ---------------------------------------------------------------- pagar e desfazer
-@contextmanager
-def _transacao(con):
-    """Grava tudo ou nada. Trava antes de ler: dois cliques juntos não pagam duas vezes."""
-    if not con.in_transaction:
-        con.execute("BEGIN IMMEDIATE")
-    with con:
-        yield
-
-
 def _mes_br(mes: str) -> str:
     return f"{mes[5:7]}/{mes[:4]}"
 
@@ -309,27 +349,34 @@ def _achar_item(base: dict, item_id: str) -> dict:
                     key=lambda p: p["mes"], default=None)
         if antes:
             raise ValueError(f"Pague primeiro a parcela de {_mes_br(antes['mes'])} ({_numero(antes)}).")
+    if origem == "fatura":
+        antes = min((m for (c, m), fat in base["faturas"].items()
+                     if c == ref_id and m < mes and fat["pago"] < fat["valor"]), default=None)
+        if antes:
+            raise ValueError(f"Pague primeiro a fatura de {_mes_br(antes)} deste cartão.")
     return item
 
 
 def _conta_do_pagamento(con, base: dict, item: dict, conta_id: int | None) -> int:
-    """Conta escolhida, ou a do item, ou a padrão. Só conta fixa pode ser paga com cartão."""
+    """Conta escolhida, ou a do item, ou a padrão; nunca uma inativa. Só conta fixa pode ser paga com cartão."""
     if conta_id is None and item["origem"] != "fatura":
         do_item = base["contas"].get(item["conta_id"])
         # parcela de cartão sem fatura: pagar é tirar dinheiro da conta, não comprar de novo no cartão
-        if do_item and (item["origem"] == "fixa" or do_item["tipo"] != "cartao"):
+        if do_item and do_item["ativa"] and (item["origem"] == "fixa" or do_item["tipo"] != "cartao"):
             conta_id = do_item["id"]
     conta = base["contas"].get(int(conta_id)) if conta_id is not None else banco.conta_padrao(con)
     if not conta:
         raise ValueError("Conta inexistente.")
+    if not conta["ativa"]:
+        raise ValueError(f"A conta {conta['nome']} está inativa. Escolha outra.")
     if conta["tipo"] == "cartao" and item["origem"] != "fixa":
         raise ValueError("Escolha uma conta corrente ou carteira para fazer este pagamento.")
     return conta["id"]
 
 
-def _anotar(con, item: dict, lancamento_id: int) -> int:
+def _anotar(con, origem: str, ref_id: int, mes: str, lancamento_id: int) -> int:
     return con.execute("INSERT INTO fin_pagamentos (origem, ref_id, mes, lancamento_id) VALUES (?, ?, ?, ?)",
-                       (item["origem"], item["ref_id"], item["mes"], lancamento_id)).lastrowid
+                       (origem, ref_id, mes, lancamento_id)).lastrowid
 
 
 def _anotar_criado(con, pagamento_id: int, lancamento_id: int) -> None:
@@ -337,16 +384,17 @@ def _anotar_criado(con, pagamento_id: int, lancamento_id: int) -> None:
                 (pagamento_id, lancamento_id))
 
 
-def _lancar_parcelas_da_fatura(con, base: dict, item: dict, pagamento_id: int, data: str) -> None:
+def _lancar_parcelas_da_fatura(con, cartao: dict, mes: str, partes: list[dict], pagamento_id: int,
+                               data: str) -> None:
     """Cria a despesa de cada parcela da fatura que ainda não tem, com data dentro do período dela."""
-    _, fim = ciclo(base["contas"][item["ref_id"]], item["mes"])
+    inicio, fim = ciclo(cartao, mes)
     ultimo = (date.fromisoformat(fim) - timedelta(days=1)).isoformat()
-    for parte in item["partes"]:
-        if parte["lancamento_id"] is None:
+    for parte in partes:
+        if _sem_despesa(parte):
             _anotar_criado(con, pagamento_id, banco.lancar(
-                con, min(data, ultimo), parte["descricao"], parte["valor"], "despesa", item["ref_id"],
+                con, max(inicio, min(data, ultimo)), parte["descricao"], parte["valor"], "despesa", cartao["id"],
                 categoria=dividas.CATEGORIA, divida_id=parte["divida_id"], origem="divida",
-                ref_mes=item["mes"], commit=False))
+                ref_mes=mes, commit=False))
 
 
 def pagar(con, item_id: str, conta_id: int | None = None, data: str | None = None) -> int:
@@ -356,7 +404,7 @@ def pagar(con, item_id: str, conta_id: int | None = None, data: str | None = Non
     dela já são despesas; as parcelas que ainda não têm despesa ganham uma.
     """
     data = banco.validar_data(data) if data else banco.hoje().isoformat()
-    with _transacao(con):
+    with banco.transacao(con):
         base = _carregar(con)
         item = _achar_item(base, item_id)
         origem, ref_id, mes = item["origem"], item["ref_id"], item["mes"]
@@ -375,16 +423,20 @@ def pagar(con, item_id: str, conta_id: int | None = None, data: str | None = Non
             lid = banco.lancar(con, data, item["descricao"], item["falta"], "despesa", conta_id,
                                categoria=fixa["categoria"], fixa_id=ref_id, origem="fixa", ref_mes=mes,
                                commit=False)
-        pagamento_id = _anotar(con, item, lid)
+        pagamento_id = _anotar(con, origem, ref_id, mes, lid)
         _anotar_criado(con, pagamento_id, lid)
         if origem == "fatura":
-            _lancar_parcelas_da_fatura(con, base, item, pagamento_id, data)
+            _lancar_parcelas_da_fatura(con, base["contas"][ref_id], mes, item["partes"], pagamento_id, data)
     return pagamento_id
 
 
 def desfazer(con, pagamento_id: int) -> None:
-    """Tira o pagamento e só os lançamentos que ele criou. Transferência digitada à mão fica."""
-    with _transacao(con):
+    """Tira o pagamento e só os lançamentos que ele criou.
+
+    Transferência digitada à mão fica, e o dinheiro dela continua pagando a fatura: para reabrir, apague
+    a transferência (`banco.excluir`).
+    """
+    with banco.transacao(con):
         if not con.execute("SELECT 1 FROM fin_pagamentos WHERE id = ?", (pagamento_id,)).fetchone():
             raise ValueError("Pagamento não encontrado.")
         remover(con, pagamento_id)
@@ -398,35 +450,30 @@ def remover(con, pagamento_id: int) -> None:
     con.executemany("DELETE FROM fin_lancamentos WHERE id = ?", [(lid,) for lid in criados])
 
 
-def pagamento_do_lancamento(con, lancamento_id: int) -> dict | None:
-    """Pagamento a que o lançamento pertence: o principal ou uma parcela criada junto com a fatura."""
-    r = con.execute("SELECT * FROM fin_pagamentos WHERE lancamento_id = ? OR id IN "
-                    "(SELECT pagamento_id FROM fin_pagamento_criados WHERE lancamento_id = ?)",
-                    (lancamento_id, lancamento_id)).fetchone()
-    return dict(r) if r else None
+def pagamentos_do_lancamento(con, lancamento_id: int) -> list[dict]:
+    """Pagamentos a que o lançamento pertence: como principal ou como parcela criada junto."""
+    return [dict(r) for r in con.execute(
+        "SELECT * FROM fin_pagamentos WHERE lancamento_id = ? OR id IN "
+        "(SELECT pagamento_id FROM fin_pagamento_criados WHERE lancamento_id = ?) ORDER BY id",
+        (lancamento_id, lancamento_id))]
 
 
-def registrar_transferencia(con, lancamento_id: int) -> int | None:
-    """Transferência digitada à mão para um cartão paga a fatura mais antiga que ainda tem falta.
+def registrar_transferencia(con, lancamento_id: int) -> None:
+    """Depois de uma transferência para um cartão, lança as parcelas das faturas que ficaram quitadas.
 
-    Só anota: a transferência continua sendo dele. Se ela quita a fatura, as parcelas sem despesa são
-    lançadas, como no `pagar`. Devolve o id do pagamento, ou None se é só uma transferência.
-    Não fecha a transação: quem chama é `banco.lancar` ou `banco.editar`.
+    O pagamento em si não precisa de registro: `_quitar` já conta a transferência. Aqui só se cria a
+    despesa das parcelas que ainda não têm, presas a ela: apagar a transferência apaga as parcelas.
+    Chamar depois de gravar a transferência e na mesma transação.
     """
     lanc = banco.lancamento(con, lancamento_id)
     cartao = banco.conta(con, lanc["conta_destino_id"])
-    if not _configurado(cartao) or banco.conta(con, lanc["conta_id"])["tipo"] == "cartao":
-        return None
+    if not _configurado(cartao) or not _conta_como_pagamento(cartao, lanc):
+        return
     base = _carregar(con)
-    for mes in sorted(m for conta_id, m in base["faturas"] if conta_id == cartao["id"]):
-        item = next(i for i in _itens(base, mes, banco.hoje().isoformat())
-                    if i["id"] == f"fatura:{cartao['id']}:{mes}")
-        if item["falta"] > 0:
-            pagamento_id = _anotar(con, item, lancamento_id)
-            if lanc["valor"] >= item["falta"]:
-                _lancar_parcelas_da_fatura(con, base, item, pagamento_id, lanc["data"])
-            return pagamento_id
-    return None
+    for (conta_id, mes), fat in sorted(base["faturas"].items(), key=lambda x: x[0]):
+        if conta_id == cartao["id"] and fat["pago"] == fat["valor"] and any(map(_sem_despesa, fat["partes"])):
+            pagamento_id = _anotar(con, "fatura", conta_id, mes, lancamento_id)
+            _lancar_parcelas_da_fatura(con, cartao, mes, fat["partes"], pagamento_id, lanc["data"])
 
 
 def proxima_parcela(con, divida_id: int) -> str | None:

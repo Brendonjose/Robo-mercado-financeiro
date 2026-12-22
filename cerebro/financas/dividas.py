@@ -87,9 +87,11 @@ def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcel
 
 def excluir(con, divida_id: int) -> None:
     """Apaga a dívida. Os lançamentos das parcelas pagas ficam (já saíram da conta)."""
-    con.execute("UPDATE fin_lancamentos SET divida_id = NULL WHERE divida_id = ?", (divida_id,))
-    con.execute("DELETE FROM fin_dividas WHERE id = ?", (divida_id,))
-    con.commit()
+    with banco.transacao(con):
+        # o número da dívida pode ser reaproveitado: o registro de pagamento não pode ficar para outra
+        con.execute("DELETE FROM fin_pagamentos WHERE origem = 'parcela' AND ref_id = ?", (divida_id,))
+        con.execute("UPDATE fin_lancamentos SET divida_id = NULL WHERE divida_id = ?", (divida_id,))
+        con.execute("DELETE FROM fin_dividas WHERE id = ?", (divida_id,))
 
 
 def pagar(con, divida_id: int, data: str | None = None, conta_id: int | None = None) -> tuple[int, dict]:
@@ -100,10 +102,10 @@ def pagar(con, divida_id: int, data: str | None = None, conta_id: int | None = N
         raise ValueError(f"Dívida {divida_id} não encontrada.")
     if d["restantes"] == 0:
         raise ValueError(f"A dívida \"{d['descricao']}\" já está quitada.")
-    conta = banco.conta(con, d["conta_id"]) if d["conta_id"] else None
-    if conta and conta["tipo"] == "cartao":
-        raise ValueError(f"A parcela de \"{d['descricao']}\" entra na fatura do cartão {conta['nome']}. "
+    item_id = apagar.proxima_parcela(con, d["id"])
+    if not item_id:
+        raise ValueError(f"A parcela de \"{d['descricao']}\" entra na fatura do cartão {d['conta']}. "
                          "Pague a fatura.")
-    pagamento_id = apagar.pagar(con, apagar.proxima_parcela(con, d["id"]), conta_id, data)
+    pagamento_id = apagar.pagar(con, item_id, conta_id, data)
     lid = con.execute("SELECT lancamento_id FROM fin_pagamentos WHERE id = ?", (pagamento_id,)).fetchone()[0]
     return lid, obter(con, divida_id)

@@ -56,12 +56,8 @@ def _resumo(r):
     return r["total"], r["pago"], r["falta"]
 
 
-def _pagar_fatura(con, cartao, mes, valor, corrente):
-    lid = banco.lancar(con, "2026-12-20", "Fatura", valor, "transferencia", corrente, conta_destino_id=cartao)
-    # a transferência digitada já conta como pagamento da fatura aberta mais antiga
-    pagos = con.execute("SELECT ref_id, mes FROM fin_pagamentos WHERE lancamento_id = ?", (lid,)).fetchall()
-    assert [tuple(p) for p in pagos] == [(cartao, mes)]
-    return lid
+def _pagar_fatura(con, cartao, valor, corrente):
+    return banco.lancar(con, "2026-12-20", "Fatura", valor, "transferencia", corrente, conta_destino_id=cartao)
 
 
 # ---------------------------------------------------------------- datas da fatura
@@ -230,7 +226,7 @@ def test_divida_total_usa_o_saldo_do_cartao_nao_configurado(con, corrente):
 # ---------------------------------------------------------------- pagamentos
 def test_fatura_paga_e_compra_nova_reabre_a_diferenca(con, corrente, cartao):
     banco.lancar(con, "2026-12-10", "Loja", 100_00, "despesa", cartao)
-    lid = _pagar_fatura(con, cartao, "2027-01", 100_00, corrente)
+    lid = _pagar_fatura(con, cartao, 100_00, corrente)
     r = _mes(con, "2027-01")
     assert _resumo(r) == (100_00, 100_00, 0)
     assert r["itens"][0]["situacao"] == "paga"
@@ -368,7 +364,7 @@ def test_vence_hoje_nao_e_atrasada(con, corrente):
 def test_fatura_atrasada_soma_so_o_que_falta(con, corrente):
     cid = banco.salvar_conta(con, "C", "cartao", 0, fatura_desde="2026-11", **CARTAO)
     banco.lancar(con, "2026-10-20", "Loja", 100_00, "despesa", cid)
-    _pagar_fatura(con, cid, "2026-11", 40_00, corrente)
+    _pagar_fatura(con, cid, 40_00, corrente)
     r = _mes(con, "2026-12")
     assert [i["falta"] for i in r["atrasadas"]] == [60_00]
     assert _resumo(r) == (60_00, 0, 60_00)
@@ -417,7 +413,7 @@ def test_divida_total_conta_uma_vez(con, corrente, cartao):
     meses = [banco.somar_meses("2026-10", i) for i in range(12)]
     falta = sum(i["falta"] for m in meses for i in _mes(con, m)["itens"] if i["origem"] != "fixa")
     assert falta == 707_00
-    _pagar_fatura(con, cartao, "2027-01", 57_00, corrente)
+    _pagar_fatura(con, cartao, 57_00, corrente)
     assert apagar.divida_total(con) == {"parcelas": 650_00, "cartoes": 0, "total": 650_00}
 
 
