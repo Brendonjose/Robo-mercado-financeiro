@@ -1,0 +1,13 @@
+# Rotina diária do sistema pessoal (roda uma vez e termina). Disparada pelo robo-patrimonio.timer.
+[Unit]
+Description=Sistema pessoal - precos, dividendos e foto do patrimonio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.rotina_pessoal
+Nice=10
+TimeoutStartSec=30min
