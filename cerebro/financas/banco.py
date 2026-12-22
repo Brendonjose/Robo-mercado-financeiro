@@ -7,6 +7,7 @@ Nunca guardamos senha de banco, número de cartão ou CPF: só o apelido da cont
 
 from __future__ import annotations
 
+import calendar
 import re
 import sqlite3
 import unicodedata
@@ -84,7 +85,43 @@ def validar_data(texto: str) -> str:
     return date.fromisoformat(t).isoformat()
 
 
+def validar_mes(texto: str) -> str:
+    """Aceita só 'AAAA-MM'."""
+    t = (texto or "").strip()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", t, flags=re.ASCII):
+        raise ValueError("Mês inválido: use AAAA-MM.")
+    return t
+
+
+def dia_no_mes(mes: str, dia: int) -> str:
+    """Data do dia naquele mês; dia que não existe (31 em fevereiro) vira o último do mês."""
+    a, m = int(mes[:4]), int(mes[5:7])
+    return date(a, m, min(max(int(dia), 1), calendar.monthrange(a, m)[1])).isoformat()
+
+
 # ---------------------------------------------------------------- tabelas
+# Colunas criadas depois que o banco já estava em uso: (tabela, coluna, tipo).
+COLUNAS_NOVAS = [
+    ("fin_contas", "dia_fechamento", "INTEGER"),      # só cartão
+    ("fin_contas", "dia_vencimento", "INTEGER"),      # só cartão
+    ("fin_contas", "fatura_desde", "TEXT"),           # AAAA-MM: antes disso não existe fatura
+    ("fin_lancamentos", "fixa_id", "INTEGER REFERENCES fin_fixas(id) ON DELETE SET NULL"),
+    ("fin_lancamentos", "ref_mes", "TEXT"),           # AAAA-MM da parcela, conta fixa ou fatura
+]
+
+
+def _criar_colunas_novas(con: sqlite3.Connection) -> None:
+    for tabela, coluna, tipo in COLUNAS_NOVAS:
+        if coluna in {r[1] for r in con.execute(f"PRAGMA table_info({tabela})")}:
+            continue
+        try:
+            con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+        except sqlite3.OperationalError as e:
+            # o site e o Telegram podem abrir o banco juntos: o outro criou primeiro
+            if "duplicate column" not in str(e):
+                raise
+
+
 def criar_tabelas(con: sqlite3.Connection) -> None:
     con.executescript("""
     CREATE TABLE IF NOT EXISTS fin_contas (
@@ -131,7 +168,35 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
     );
     CREATE INDEX IF NOT EXISTS fin_lanc_data ON fin_lancamentos(data);
     CREATE INDEX IF NOT EXISTS fin_lanc_divida ON fin_lancamentos(divida_id);
+    CREATE TABLE IF NOT EXISTS fin_fixas (
+        id INTEGER PRIMARY KEY,
+        descricao TEXT NOT NULL,
+        valor INTEGER NOT NULL,
+        dia INTEGER NOT NULL,
+        conta_id INTEGER REFERENCES fin_contas(id),
+        categoria TEXT NOT NULL DEFAULT 'Outros',
+        mes_inicio TEXT NOT NULL,
+        mes_fim TEXT
+    );
+    CREATE TABLE IF NOT EXISTS fin_fixas_mes (
+        fixa_id INTEGER NOT NULL REFERENCES fin_fixas(id) ON DELETE CASCADE,
+        mes TEXT NOT NULL,
+        valor INTEGER NOT NULL,
+        PRIMARY KEY (fixa_id, mes)
+    );
+    CREATE TABLE IF NOT EXISTS fin_pagamentos (
+        id INTEGER PRIMARY KEY,
+        origem TEXT NOT NULL CHECK (origem IN ('parcela', 'fixa', 'fatura')),
+        ref_id INTEGER NOT NULL,
+        mes TEXT NOT NULL,
+        lancamento_id INTEGER NOT NULL REFERENCES fin_lancamentos(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS fin_pagamento_criados (
+        pagamento_id INTEGER NOT NULL REFERENCES fin_pagamentos(id) ON DELETE CASCADE,
+        lancamento_id INTEGER NOT NULL
+    );
     """)
+    _criar_colunas_novas(con)
     if not con.execute("SELECT 1 FROM fin_contas LIMIT 1").fetchone():
         con.executemany("INSERT INTO fin_contas (nome, tipo) VALUES (?, ?)", CONTAS_PADRAO)
     if not con.execute("SELECT 1 FROM fin_categorias LIMIT 1").fetchone():
@@ -195,18 +260,27 @@ def achar_conta(con, texto: str) -> dict | None:
 
 
 def salvar_conta(con, nome: str, tipo: str, saldo_inicial: int, conta_id: int | None = None,
-                 ativa: bool = True) -> int:
+                 ativa: bool = True, dia_fechamento: int | None = None, dia_vencimento: int | None = None,
+                 fatura_desde: str | None = None) -> int:
+    """Dias e mês da fatura só valem para cartão. Ao editar, None mantém o que já estava gravado."""
     nome = (nome or "").strip()
     if not nome:
         raise ValueError("Dê um nome para a conta.")
     if tipo not in TIPOS_CONTA:
         raise ValueError("Tipo de conta inválido.")
+    for dia in (dia_fechamento, dia_vencimento):
+        if dia is not None and not 1 <= int(dia) <= 31:
+            raise ValueError("Dia de fechamento e de vencimento entre 1 e 31.")
+    fatura = (dia_fechamento, dia_vencimento, None if fatura_desde is None else validar_mes(fatura_desde))
     if conta_id:
-        con.execute("UPDATE fin_contas SET nome=?, tipo=?, saldo_inicial=?, ativa=? WHERE id=?",
-                    (nome, tipo, saldo_inicial, int(ativa), conta_id))
+        con.execute("UPDATE fin_contas SET nome=?, tipo=?, saldo_inicial=?, ativa=?, "
+                    "dia_fechamento=COALESCE(?, dia_fechamento), dia_vencimento=COALESCE(?, dia_vencimento), "
+                    "fatura_desde=COALESCE(?, fatura_desde) WHERE id=?",
+                    (nome, tipo, saldo_inicial, int(ativa), *fatura, conta_id))
     else:
-        conta_id = con.execute("INSERT INTO fin_contas (nome, tipo, saldo_inicial) VALUES (?, ?, ?)",
-                               (nome, tipo, saldo_inicial)).lastrowid
+        conta_id = con.execute("INSERT INTO fin_contas (nome, tipo, saldo_inicial, dia_fechamento, "
+                               "dia_vencimento, fatura_desde) VALUES (?, ?, ?, ?, ?, ?)",
+                               (nome, tipo, saldo_inicial, *fatura)).lastrowid
     con.commit()
     return conta_id
 
@@ -266,7 +340,9 @@ def categorizar(con, descricao: str, tipo: str = "despesa") -> str:
 def lancar(con, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
            categoria: str | None = None, conta_destino_id: int | None = None,
            divida_id: int | None = None, origem: str = "manual",
-           chave_importacao: str | None = None, commit: bool = True) -> int:
+           chave_importacao: str | None = None, commit: bool = True,
+           fixa_id: int | None = None, ref_mes: str | None = None) -> int:
+    """`ref_mes` (AAAA-MM) diz de qual mês é a parcela, conta fixa ou fatura que este lançamento paga."""
     if tipo not in TIPOS_LANC:
         raise ValueError("Tipo inválido: use receita, despesa ou transferência.")
     valor = int(valor)
@@ -283,9 +359,11 @@ def lancar(con, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
         categoria = categoria or categorizar(con, descricao, tipo)
     lid = con.execute(
         "INSERT INTO fin_lancamentos (data, descricao, valor, tipo, categoria, conta_id, "
-        "conta_destino_id, divida_id, origem, chave_importacao) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "conta_destino_id, divida_id, origem, chave_importacao, fixa_id, ref_mes) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (validar_data(data), (descricao or "").strip(), valor, tipo, categoria, conta_id,
-         conta_destino_id, divida_id, origem, chave_importacao)).lastrowid
+         conta_destino_id, divida_id, origem, chave_importacao, fixa_id,
+         validar_mes(ref_mes) if ref_mes else None)).lastrowid
     if commit:
         con.commit()
     return lid
