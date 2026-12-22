@@ -1,37 +1,30 @@
 {% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "investimentos/_pecas.html" as inv with context %}
 {% block titulo %}Importar investimentos{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="{{ estatico('investimentos.css') }}">{% endblock %}
+{% block classe %}{% endblock %}
 {% block conteudo %}
-<p class="inv-voltar"><a href="/investimentos">‹ Investimentos</a></p>
-<h1>Importar</h1>
-<p class="sub">Pode importar o mesmo arquivo mais de uma vez: o que já existe não é duplicado.</p>
-
-<div class="dois">
-  <section>
-    <h2>Sua planilha</h2>
-    <p>O Excel "Controle de Patrimônio", com as abas <em>Operações - B3</em>, <em>Proventos - B3</em> e <em>Consolidado - B3</em>.</p>
-    <form method="post" action="/investimentos/importar/planilha" enctype="multipart/form-data" class="formulario inv-upload">
-      <label class="campo"><span>Arquivo .xlsx</span><input type="file" name="arquivo" accept=".xlsx" required></label>
-      <button class="botao">Importar planilha</button>
-    </form>
-    <details>
-      <summary>Como a planilha é lida</summary>
-      <ul class="inv-lista">
-        <li>Se o código do ativo veio quebrado (<code>#VALUE!</code>), ele é achado pelo nome da empresa na aba Consolidado.</li>
-        <li>Compra com preço zero conta como bonificação ou desdobramento: soma cotas sem mudar o custo.</li>
-        <li>Proventos sem código: o ativo é deduzido pela quantidade de cotas na data; se não der para saber, fica "sem ativo" (mas entra nos totais).</li>
-        <li>Linhas de proventos coladas duas vezes (blocos repetidos) contam uma vez só.</li>
-      </ul>
-    </details>
-  </section>
-  <section>
-    <h2>Arquivos da B3</h2>
-    <p>Na <a href="https://www.investidor.b3.com.br" rel="noopener">Área do Investidor da B3</a> (gratuita): Extratos, <em>Negociação</em> (compras e vendas) e <em>Movimentação</em> (proventos). Baixe em Excel.</p>
-    <form method="post" action="/investimentos/importar/b3" enctype="multipart/form-data" class="formulario inv-upload">
-      <label class="campo"><span>Arquivo .xlsx</span><input type="file" name="arquivo" accept=".xlsx" required></label>
-      <button class="botao">Importar da B3</button>
-    </form>
-    <p class="discreto inv-nota">Código fracionário (BBAS3F) entra como BBAS3. Transferências e liquidações da Movimentação são ignoradas: as compras e vendas vêm do arquivo de Negociação.</p>
-  </section>
+<div class="abertura">
+  <p><a href="/investimentos">Voltar para Investimentos</a></p>
+  <h1>Importar investimentos</h1>
+  <p class="nota">Pode enviar o mesmo arquivo mais de uma vez: o que já está aqui não entra de novo. A importação não mexe no saldo das contas.</p>
+</div>
+<div class="grade">
+  {% call p.bloco('Dividendos, da B3', 'Arquivo Movimentação', 'larga-6', 'b3') %}
+  {{ inv.importar_b3() }}
+  <details class="dobra"><summary>Trazer também compras e vendas</summary>
+    <p class="nota">Na mesma área da B3, em Extratos, baixe o arquivo Negociação e envie aqui. O site reconhece os dois. Código de lote fracionário (BBAS3F) entra como BBAS3. Transferências e liquidações da Movimentação ficam de fora, porque as compras e vendas vêm do arquivo Negociação.</p></details>
+  {% endcall %}
+  {% call p.bloco('Sua planilha', 'Controle de Patrimônio, em Excel', 'larga-6', 'planilha') %}
+  <p class="nota">O site lê as abas Operações - B3, Proventos - B3 e Consolidado - B3.</p>
+  {{ inv.envio('planilha', 'Importar planilha') }}
+  <details class="dobra"><summary>Como a planilha é lida</summary>
+    <ul class="pontos">
+      <li>Código que veio quebrado (#VALUE!) é achado pelo nome da empresa na aba Consolidado.</li>
+      <li>Compra com preço zero conta como bonificação ou desdobramento: soma cotas sem mudar o custo.</li>
+      <li>Dividendo sem código: o ativo é deduzido pela quantidade de cotas na data. Se não der, fica como "Sem ativo identificado" e entra nos totais.</li>
+      <li>Blocos de dividendos colados duas vezes contam uma vez só.</li>
+    </ul></details>
+  {% endcall %}
 </div>
 {% endblock %}

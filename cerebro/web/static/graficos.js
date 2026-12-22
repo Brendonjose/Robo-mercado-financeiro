@@ -11,6 +11,9 @@
      data-passo="1" (ou -1) um toque antes da resposta anterior anda mais um mês, em vez de se perder.
    data-valor="chave" e data-pct="chave" recebem `numeros[chave]` do gráfico do mesmo data-bloco,
      ou do gráfico cujo caminho está em data-de="/dados/...".
+   data-limpa="campo" em volta de um filtro: mudar esse filtro esvazia o outro campo.
+   <button data-escolhe="ordem=valor-asc"> dentro do alvo põe o valor no campo do formulário e aplica.
+   data-leva="#bloco" no link ou em volta do gráfico: depois do toque, a tela sobe até esse bloco.
    data-se="chave" some quando o número não existe; data-so-se="p=datas" aparece só com esse filtro.
 
    O JSON vem de cerebro/web/rotas/dados.py, em centavos: aqui só se formata. Texto de dado entra
@@ -52,7 +55,7 @@
     if (d.length === 7) return MESES_LONGOS[+d.slice(5) - 1] + ' de ' + d.slice(0, 4);
     return d;
   }
-  const mesCurto = (d, emDuasLinhas) => MESES[+d.slice(5, 7) - 1]
+  const mesCurto = (d, emDuasLinhas) => d.length === 4 ? d : MESES[+d.slice(5, 7) - 1]
     + (d.slice(5, 7) !== '01' ? '' : emDuasLinhas ? '\n' + d.slice(0, 4) : '/' + d.slice(2, 4));
 
   function somarMeses(mes, quantos) {         // AAAA-MM
@@ -214,16 +217,17 @@
     };
   }
 
-  function pintura(s, raio) {                 // barra cheia, ou listrada quando é previsão
+  function pintura(s, raio, fraca) {          // barra cheia, ou listrada quando é previsão
     const c = cor(s.cor);
-    if (s.estilo !== 'previsto') return { color: c, borderRadius: raio };
+    if (s.estilo !== 'previsto') return { color: c + (fraca ? '70' : ''), borderRadius: raio };
     return {
       color: c + '30', borderRadius: raio,
-      decal: { symbol: 'rect', symbolSize: 1, color: c, dashArrayX: [1, 0], dashArrayY: [2.5, 3.5], rotation: -Math.PI / 4 },
+      decal: { symbol: 'rect', symbolSize: 1, color: c + (fraca ? '80' : ''), dashArrayX: [1, 0], dashArrayY: [2.5, 3.5], rotation: -Math.PI / 4 },
     };
   }
 
-  function opcaoBarras(d, largura) {
+  function opcaoBarras(el, d, largura) {
+    const pedido = valorDoFiltro(el), escolhido = d.eixo.includes(pedido) ? pedido : null;
     const visiveis = d.series.filter((s) => !s.so_tabela), n = d.eixo.length, pilha = visiveis.some((s) => s.pilha);
     const topo = (i) => pilha ? visiveis.reduce((t, s) => t + (s.valores[i] || 0), 0) : 0;
     const textos = pilha || visiveis.length === 1 ? d.eixo.map((_, i) => semCentavos(pilha ? topo(i) : visiveis[0].valores[i] || 0)) : [];
@@ -242,7 +246,7 @@
       },
       xAxis: {
         type: 'category', data: d.eixo, axisTick: { show: false }, axisLine: { lineStyle: { color: cor('linha') } },
-        axisLabel: rotulo({ margin: 10, lineHeight: 17, ...(apertado ? { fontSize: 12 } : {}), ...escolherRotulos(d.eixo, cabe && n <= 12 ? 1e4 : largura, apertado) }),
+        axisLabel: rotulo({ margin: 10, lineHeight: 17, ...(apertado ? { fontSize: 12 } : {}), ...escolherRotulos(d.eixo, cabe && n <= 12 ? 1e4 : largura, apertado, d.passo) }),
       },
       yAxis: {
         type: 'value', show: !cabe, splitNumber: 4, splitLine: { lineStyle: { color: cor('linha') } },
@@ -253,7 +257,7 @@
         data: s.valores.map((v, i) => {
           const ultima = !pilha || !visiveis.slice(k + 1).some((x) => x.valores[i]);
           return {
-            value: v, itemStyle: pintura(s, ultima ? [4, 4, 0, 0] : 0),
+            value: v, itemStyle: pintura(s, ultima ? [4, 4, 0, 0] : 0, escolhido && d.eixo[i] !== escolhido),
             label: { show: cabe && ultima && (v > 0) && !escondido(), position: 'top', distance: 6, formatter: textos[i], color: cor('texto'), fontFamily: FONTE, fontSize: px, fontWeight: 600 },
           };
         }),
@@ -291,10 +295,11 @@
     };
   }
 
-  function opcaoVariacao(d) {
-    const emPct = d.itens[0].pct !== null && d.itens[0].pct !== undefined;
-    const v = (i) => emPct ? i.pct : i.valor, texto = (i) => emPct ? pct(i.pct, true) : 'R$\u00a0' + semCentavos(i.valor);
-    const nomes = d.itens.map((i) => i.nome), corte = 150;
+  function opcaoVariacao(el, d, largura) {
+    const emPct = d.itens[0].pct !== null && d.itens[0].pct !== undefined, emReais = !emPct || d.medida === 'valor';
+    const v = (i) => emReais ? i.valor : i.pct, escolhido = valorDoFiltro(el);
+    const texto = (i) => !emReais ? pct(i.pct, true) : (emPct && i.valor > 0 ? '+' : i.valor < 0 ? '−' : '') + 'R$\u00a0' + semCentavos(Math.abs(i.valor));
+    const nomes = d.itens.map((i) => i.nome), corte = largura < 480 ? 84 : 150;
     const lado = Math.min(corte, larguraTexto(nomes, 14, 600)) + 14, folga = larguraTexto(d.itens.map(texto), 13, 600) + 12;
     const menor = Math.min(0, ...d.itens.map(v)), maior = Math.max(0, ...d.itens.map(v));
     return {
@@ -304,7 +309,7 @@
         ...estiloDica(), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: cor('linha'), opacity: .45 } },
         formatter: (ps) => {
           const i = d.itens[ps[0].dataIndex];
-          return dica(i.nome, [[brl(i.valor, emPct), emPct ? '(' + pct(i.pct, true) + ')' : 'no período', emPct ? (i.valor < 0 ? 'perda' : 'ganho') : 'c1']]);
+          return dica(i.nome, [[brl(i.valor, emPct), emPct ? (i.valor < 0 ? 'de perda' : 'de ganho') + ' (' + pct(i.pct, true) + ')' : 'no período', emPct ? (i.valor < 0 ? 'perda' : 'ganho') : 'c1']]);
         },
       },
       yAxis: {
@@ -317,8 +322,8 @@
         data: d.itens.map((i) => {
           const perda = v(i) < 0;
           return {
-            value: v(i), itemStyle: { color: cor(emPct ? (perda ? 'perda' : 'ganho') : 'c1'), borderRadius: perda ? [4, 0, 0, 4] : [0, 4, 4, 0] },
-            label: { show: true, position: perda ? 'left' : 'right', distance: 7, formatter: !emPct && escondido() ? '••••' : texto(i), color: cor('texto'), fontFamily: FONTE, fontSize: 13, fontWeight: 600 },
+            value: v(i), itemStyle: { color: cor(emPct ? (perda ? 'perda' : 'ganho') : 'c1') + (!escolhido || i.nome === escolhido ? '' : '70'), borderRadius: perda ? [4, 0, 0, 4] : [0, 4, 4, 0] },
+            label: { show: true, position: perda ? 'left' : 'right', distance: 7, formatter: emReais && escondido() ? '••••' : texto(i), color: cor('texto'), fontFamily: FONTE, fontSize: 13, fontWeight: 600 },
           };
         }),
       }],
@@ -376,18 +381,19 @@
     g.desenho = g.desenho || echarts.init(tela, null, { renderer: 'svg' });
     g.desenho.resize();
     g.largura = tela.clientWidth;
-    const opcao = tipo === 'linha' ? opcaoLinha(d, g.largura) : tipo === 'variacao' ? opcaoVariacao(d)
-      : linhas ? opcaoDeitada(el, d) : opcaoBarras(d, g.largura);
+    const opcao = tipo === 'linha' ? opcaoLinha(d, g.largura) : tipo === 'variacao' ? opcaoVariacao(el, d, g.largura)
+      : linhas ? opcaoDeitada(el, d) : opcaoBarras(el, d, g.largura);
     g.desenho.setOption(opcao, true);
     ligarClique(el, g);
     let nota = el.querySelector(':scope > .grafico-nota');
     if (tipo === 'variacao') {
       const emPct = d.itens[0].pct !== null && d.itens[0].pct !== undefined;
+      if (emPct) legenda(el, [{ nome: 'Ganho', cor: 'ganho' }, { nome: 'Perda', cor: 'perda' }]);
       tabelaDobrada(el, () => tabela(emPct ? ['Ativo', 'Variação', 'Ganho ou perda'] : ['Categoria', 'Valor'],
         d.itens.map((i) => emPct ? [i.nome, pct(i.pct, true), dinheiro(i.valor, true)] : [i.nome, dinheiro(i.valor)])));
     } else {
       legenda(el, d.series.filter((s) => !s.so_tabela));
-      tabelaDobrada(el, () => tabela([d.eixo[0].length === 10 ? 'Data' : 'Mês', ...d.series.map((s) => s.nome)],
+      tabelaDobrada(el, () => tabela([{ 10: 'Data', 4: 'Ano' }[d.eixo[0].length] || 'Mês', ...d.series.map((s) => s.nome)],
         d.eixo.map((x, i) => [quando(x), ...d.series.map((s) => dinheiro(s.valores[i]))])));
     }
     if (d.nota) {
@@ -488,12 +494,14 @@
     const nome = el.dataset.clique;
     if (!nome || g.clique) return;
     g.clique = true;
-    const linha = (e) => g.desenho && g.dados.eixo[g.desenho.convertFromPixel({ gridIndex: 0 }, [e.offsetX, e.offsetY])[el.dataset.deitado !== undefined ? 1 : 0]];
+    const emPe = el.dataset.grafico === 'variacao' || el.dataset.deitado !== undefined;     // um item por linha
+    const linha = (e) => g.desenho && (g.dados.eixo || g.dados.itens.map((i) => i.nome))[
+      g.desenho.convertFromPixel({ gridIndex: 0 }, [e.offsetX, e.offsetY])[emPe ? 1 : 0]];
     const tela = g.desenho.getZr();
     tela.on('mousemove', (e) => tela.setCursorStyle(linha(e) ? 'pointer' : 'default'));
     tela.on('click', (e) => {
       const valor = linha(e), form = formulariosDe(el).find((f) => f.elements[nome]);
-      if (valor && form) { form.elements[nome].value = valor; aplicar(form, el); }
+      if (valor && form) { form.elements[nome].value = valor; limpar(form, form.elements[nome]); aplicar(form, el); }
     });
   }
 
@@ -538,6 +546,12 @@
     });
   }
 
+  /** Tipo e ativo, ano e mês: escolher um desfaz o outro, que já não combinaria. */
+  function limpar(form, campo) {
+    const outro = campo.closest?.('[data-limpa]')?.dataset.limpa;
+    if (outro && campo.value !== '') form.elements[outro].value = '';
+  }
+
   function aplicar(form, origem) {
     mostrarOpcionais(form);
     const q = new URLSearchParams(location.search);
@@ -549,7 +563,8 @@
     [...graficos.keys()].filter((el) => el.isConnected && !el.closest('[data-troca]') && dentro.some((a) => a.contains(el)))
       .forEach((el) => el.dataset.fixo === undefined ? carregar(el) : desenhar(el));
     // no celular a lista fica acima do gráfico tocado: leva até ela
-    const lista = origem && dentro.find((a) => a.matches('[data-troca]'));
+    const leva = origem?.closest('[data-leva]')?.dataset.leva;
+    const lista = origem && (leva ? document.querySelector(leva) : dentro.find((a) => a.matches('[data-troca]')));
     if (lista && lista.getBoundingClientRect().top < 0) {
       lista.scrollIntoView({ block: 'start', behavior: semMovimento.matches ? 'auto' : 'smooth' });
     }
@@ -561,6 +576,7 @@
     // "Escolher datas" só filtra com data pronta. Digitar por cima esvazia o campo no meio do caminho e
     // passa por anos como 0002: nada disso é escolha ainda
     mostrarOpcionais(form);
+    limpar(form, e.target);
     const datas = datasDe(form);
     if (datas.length && datas.every((c) => !c.value)) {
       if (e.target.type !== 'date') datas[0].focus();
@@ -608,6 +624,16 @@
     aplicar(e.target);
   });
   document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-escolhe]');
+    if (!b) return;
+    const [nome, valor] = b.dataset.escolhe.split('='), campo = formulariosDe(b).find((f) => f.elements[nome])?.elements[nome];
+    if (!campo) return;
+    // a lista do celular só traz as ordens mais usadas; a da coluna tocada entra na hora
+    if (campo.options && ![...campo.options].some((o) => o.value === valor)) campo.add(new Option('Coluna escolhida', valor));
+    campo.value = valor;
+    aplicar(campo.form);
+  });
+  document.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-filtro]');
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
     const q = new URL(a.href).searchParams, form = formulariosDe(a).find((f) => [...q.keys()].every((n) => f.elements[n]));
@@ -616,7 +642,7 @@
     // bloco ainda esperando o toque anterior: o link dele é velho, então anda a partir do mês já pedido
     const passo = +a.dataset.passo, esperando = passo && a.closest('[data-troca]')?.hasAttribute('aria-busy');
     q.forEach((v, n) => { form.elements[n].value = esperando ? somarMeses(form.elements[n].value, passo) : v; });
-    aplicar(form);
+    aplicar(form, a.dataset.leva ? a : undefined);
   });
 
   // ------------------------------------------------------------ início e redesenho

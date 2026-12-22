@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from cerebro.investimentos import banco, carteira, cotacoes, graficos, resumo
+from cerebro.investimentos import banco, carteira, cotacoes, resumo
 from comum import pessoal_db
 
 
@@ -74,7 +74,7 @@ def test_valor_atual_resultado_e_alocacao(con):
     assert t["resultado"] == 5000
     aloc = {a["tipo"]: round(a["pct"]) for a in carteira.alocacao(pos)}
     assert aloc == {"Ações": 45, "FII": 55}
-    assert "<svg" in graficos.barra_alocacao(carteira.alocacao(pos))
+    assert [round(x, 1) for x in carteira.participacao(pos).values()] == [54.5, 45.5]
 
 
 def test_proventos_12m_e_por_mes(con):
@@ -90,7 +90,6 @@ def test_proventos_12m_e_por_mes(con):
     por_ativo = {a["ticker"]: a["valor"] for a in carteira.proventos_por_ativo(con)}
     assert por_ativo == {"BBAS3": 1500, "HGLG11": 700}
     assert {a["ano"]: a["valor"] for a in carteira.proventos_por_ano(con)} == {"2026": 1500, "2025": 700}
-    assert graficos.barras_mensais(meses).startswith("<svg")
 
 
 def test_resumo_patrimonio(con):
@@ -186,3 +185,65 @@ def test_telegram_registrar_adiciona_comandos():
     cmd.registrar(app, lambda f, com_args=False: f)
     nomes = {c for h in app.h for c in h.commands}
     assert nomes == {"compra", "venda", "provento", "carteira", "proventos", "desfazerinv"}
+
+
+# ---------------------------------------------------------------- desdobramento sem lançamento
+def _desdobrou(con, ticker, dia, fator):
+    con.execute("INSERT INTO inv_eventos_cota VALUES (?, ?, 'desdobramento', ?)", (ticker, dia, fator))
+    con.commit()
+
+
+def _pendentes(con):
+    return [(d["ticker"], d["data"], d["cotas_novas"]) for d in carteira.desdobramentos_pendentes(con)]
+
+
+def test_desdobramento_pendente_ate_ser_lancado(con):
+    _op(con, "2025-01-10", "BBAS3", "compra", 15, 2000)
+    _desdobrou(con, "BBAS3", "2025-01-10", 2)              # no dia da compra o preço já era o novo
+    assert _pendentes(con) == []
+    _desdobrou(con, "BBAS3", "2025-04-16", 2)
+    _op(con, "2025-06-10", "BBAS3", "compra", 5, 1000)     # compra depois não muda o que faltou lançar
+    assert _pendentes(con) == [("BBAS3", "2025-04-16", 15)]
+    _op(con, "2025-06-20", "BBAS3", "compra", 3, 0)        # outra bonificação não serve
+    assert _pendentes(con) == [("BBAS3", "2025-04-16", 15)]
+    _op(con, "2025-12-20", "BBAS3", "compra", 15, 0)       # lançou só meses depois
+    assert _pendentes(con) == []
+
+
+def test_desdobramento_lancado_em_duas_corretoras_e_bonificacao_com_sobra(con):
+    _op(con, "2025-01-10", "BBAS3", "compra", 30, 2000)
+    _desdobrou(con, "BBAS3", "2025-04-16", 2)
+    _op(con, "2025-04-17", "BBAS3", "compra", 20, 0)
+    _op(con, "2025-04-18", "BBAS3", "compra", 10, 0)
+    assert _pendentes(con) == []
+    _op(con, "2025-01-10", "ITSA4", "compra", 57, 1000)
+    _desdobrou(con, "ITSA4", "2025-11-20", 1.1)            # 5,7 cotas: entram 5, a sobra vira dinheiro
+    assert _pendentes(con) == [("ITSA4", "2025-11-20", 5)]
+    _op(con, "2025-11-25", "ITSA4", "compra", 5, 0)
+    assert _pendentes(con) == []
+
+
+def test_cada_lancamento_vale_para_um_desdobramento(con):
+    _op(con, "2025-01-10", "BBAS3", "compra", 10, 2000)
+    _desdobrou(con, "BBAS3", "2025-03-10", 2)
+    _op(con, "2025-03-10", "BBAS3", "compra", 10, 0)
+    _desdobrou(con, "BBAS3", "2025-09-10", 1.5)
+    assert _pendentes(con) == [("BBAS3", "2025-09-10", 10)]
+
+
+def test_desdobramento_que_nao_interessa(con):
+    _op(con, "2025-01-10", "VEND3", "compra", 10, 2000)
+    _op(con, "2025-08-10", "VEND3", "venda", 10, 2000)
+    _desdobrou(con, "VEND3", "2025-04-16", 2)              # já vendeu tudo
+    _op(con, "2025-01-10", "MINI3", "compra", 3, 2000)
+    _desdobrou(con, "MINI3", "2025-04-16", 1.1)            # 0,3 cota: não entra cota nenhuma
+    assert _pendentes(con) == []
+    _op(con, "2025-01-10", "GRUP3", "compra", 100, 100)
+    _desdobrou(con, "GRUP3", "2025-04-16", 0.1)            # grupamento: não há o que lançar, mas avisa
+    assert _pendentes(con) == [("GRUP3", "2025-04-16", None)]
+
+
+def test_total_da_operacao(con):
+    _op(con, "2025-01-10", "BBAS3", "compra", 10, 2000, taxas=50)
+    _op(con, "2025-01-11", "BBAS3", "venda", 5, 2000, taxas=50)
+    assert [carteira.total_da_operacao(o) for o in banco.operacoes(con)] == [9_950, 20_050]

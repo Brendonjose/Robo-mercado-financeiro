@@ -14,7 +14,7 @@ from comum.dinheiro import brl
 
 HOJE = date(2026, 12, 22)
 PAGINAS = ["/", "/financas", "/financas/contas", "/financas/importar", "/investimentos",
-           "/investimentos/lancamentos", "/investimentos/importar", "/robo"]
+           "/investimentos/lancamentos", "/investimentos/importar", "/dividendos", "/robo"]
 
 
 @pytest.fixture

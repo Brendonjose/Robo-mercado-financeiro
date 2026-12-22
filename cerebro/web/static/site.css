@@ -331,6 +331,135 @@ select {
   .fatias-lista { font-size: 15px; }
   .fatias-lista td:last-child { width: 58px; }
 }
+/* ---------- investimentos e dividendos ---------- */
+.bloco-link { position: absolute; top: 28px; right: 28px; font-weight: 600; font-size: 15px; }
+.bloco:has(> .bloco-link) > h2, .bloco:has(> .bloco-link) > .sub { padding-right: 170px; }
+.pilha { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.pilha > .estica, .pilha > .bloco:last-child { flex: 1 0 auto; }
+.pilha > .estica + .bloco:last-child { flex: none; }
+.bloco > [data-leva], .bloco > .frase { margin-top: 20px; }
+.ao-alto { align-self: start; }
+.bloco h3 { font-size: 16px; font-weight: 700; line-height: 1.35; margin-top: 26px; }
+.acao { margin-top: 16px; }
+.abertura { margin-bottom: 20px; }
+.abertura h1 { font-weight: 700; font-size: 30px; line-height: 1.2; letter-spacing: -.02em; margin-top: 6px; }
+.abertura p:first-child { font-weight: 600; font-size: 15px; }
+.filtros-soltos { margin: 0 0 20px; }
+.filtros-soltos .chips span, .filtros-soltos select { background-color: var(--bloco); }
+.filtros-soltos .chips input:checked + span { background: var(--acao); }
+.filtros-listas > span { display: block; min-width: 0; }
+.topo-outros a, .topo .ganho, .topo .perda { color: #fff; }
+.lembrete-alto { margin: 0 0 20px; }
+.formulario .larga { grid-column: 1 / -1; }
+.bloco > .formulario, .bloco > .envio { margin-top: 20px; }
+.envio { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
+.envio .campo { flex: 1 1 260px; }
+.campo input[type="date"] { height: 44px; }
+.campo input[type="file"] { padding: 6px; font-size: 14px; color: var(--apoio); }
+.campo input::file-selector-button { font: inherit; font-weight: 600; min-height: 32px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--acao-suave); color: var(--link); cursor: pointer; }
+.passos { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: passo; display: grid; gap: 14px; }
+.passos li { counter-increment: passo; position: relative; padding-left: 40px; min-height: 28px; line-height: 1.45; padding-top: 2px; }
+.passos li::before { content: counter(passo); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--acao-suave); color: var(--link); font-weight: 700; font-size: 14px; }
+@media (min-width: 960px) { .larga-12 > .passos { grid-template-columns: repeat(4, 1fr); gap: 24px; } }
+.pontos { list-style: disc; padding-left: 20px; margin: 4px 0 14px; color: var(--apoio); font-size: 14px; line-height: 1.5; display: grid; gap: 6px; }
+
+/* ativo escolhido */
+.ficha { display: grid; gap: 18px 24px; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); margin-top: 20px; }
+.ficha dt { color: var(--apoio); font-size: 14px; }
+.ficha dd { font-weight: 700; font-size: 19px; line-height: 1.35; letter-spacing: -.01em; }
+.ficha dd > small { display: block; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--apoio); }
+.dois-lados { display: grid; gap: 0 56px; }
+.dois-lados .contas, .dois-lados .contas + .dobra { margin-top: 14px; }
+@media (min-width: 860px) { .dois-lados { grid-template-columns: 1fr 1fr; } }
+
+/* tabela que vira cartões quando não cabe */
+.tabela small { display: block; font-size: 13px; font-weight: 500; color: var(--apoio); }
+.tabela .valor small { display: inline; font-size: 1em; font-weight: inherit; color: inherit; }
+.cartoes { margin-top: 16px; }
+.cartoes tbody th { font-size: 15px; font-weight: 500; color: var(--texto); white-space: normal; border-bottom: 1px solid var(--linha); padding: 11px 12px; }
+.cartoes tbody tr:last-child > * { border-bottom: 0; }
+.cartoes th:first-child, .cartoes td:first-child { padding-left: 0; }
+.cartoes th:last-child, .cartoes td:last-child { padding-right: 0; }
+.cartoes thead th { vertical-align: bottom; white-space: normal; line-height: 1.3; }
+.cartao-nome a { display: flex; align-items: baseline; color: inherit; text-decoration: none; }
+.cartao-nome a:hover b { text-decoration: underline; }
+.cartao-nome i { flex: none; width: 10px; height: 10px; border-radius: 3px; margin-right: 9px; }
+.cartao-nome i ~ b { font-weight: 700; }
+.ativos .cartao-nome { min-width: 176px; }
+.ativos .cartao-nome small { padding-left: 19px; }
+.ativos thead .num button { max-width: 92px; margin-left: auto; }
+.cartao-valor { font-weight: 700; }
+.escolhida { background: var(--acao-suave); }
+.ordenar { border: 0; background: none; white-space: normal; padding: 6px 0; min-height: 32px; font: inherit; color: inherit; cursor: pointer; text-align: inherit; }
+.ordenar:hover { color: var(--texto); text-decoration: underline; text-underline-offset: 3px; }
+[aria-sort] .ordenar { color: var(--texto); }
+[aria-sort] .ordenar::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+[aria-sort="ascending"] .ordenar::after { transform: translateY(1px) rotate(-135deg); }
+@media (min-width: 1080px) { .so-cartoes { display: none; } .operacoes + .mostrar-todos { border-top: 0; margin-top: 0; } }
+@media (max-width: 1079px) {
+  .cartoes, .cartoes tbody { display: block; }
+  .cartoes thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cartoes tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); column-gap: 40px; }
+  .cartoes tbody tr { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, .95fr) minmax(0, 1.2fr); gap: 0 10px; padding: 15px 0; border-top: 1px solid var(--linha); align-content: start; }
+  .cartoes tbody tr > * { border: 0; padding: 0; text-align: left; }
+  .cartoes tbody td[data-rotulo] { text-align: left; order: 4; font-size: 14px; margin-top: 10px; line-height: 1.35; }
+  .cartoes td[data-rotulo]::before { content: attr(data-rotulo); display: block; font-size: 12px; white-space: normal; color: var(--apoio); }
+  .cartoes td[data-rotulo] > small { display: none; }
+  .cartoes .cartao-nome { grid-column: 1 / 3; grid-row: 1 / span 2; font-size: 16px; line-height: 1.35; }
+  .cartoes .cartao-nome a { min-height: 24px; }
+  .cartoes .cartao-valor { grid-column: 3; grid-row: 1; text-align: right; font-size: 16px; line-height: 1.35; }
+  .cartoes .cartao-resultado { grid-column: 3; grid-row: 2; text-align: right; white-space: nowrap; font-size: 14px; }
+  /* ganho em R$ e em % na mesma linha: o nome do ativo encurta para dar lugar */
+  .ativos .cartao-nome { min-width: 0; }
+  .ativos .cartao-nome small { max-width: calc(100% - 46px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ativos .cartao-resultado { justify-self: end; padding-right: 66px; }
+  .ativos .cartao-pct { grid-column: 3; grid-row: 2; text-align: right; font-size: 14px; }
+  .escolhida { margin: 0 -12px; padding-left: 12px !important; padding-right: 12px !important; border-radius: 12px; }
+  .operacoes .cartao-acao { order: 5; grid-column: 3; text-align: right; align-self: end; }
+  .operacoes .botao-link { min-height: 32px; }
+  .bloco:has(> .mostrar-todos:not([open])) .cartoes tbody tr:nth-child(n+9) { display: none; }
+}
+.bloco:has(> .mostrar-todos:not([open])) .operacoes tbody tr:nth-child(n+13) { display: none; }
+.bloco:has(> .mostrar-todos:not([open])) .por-ativo tbody tr:nth-child(n+11):not(.sem-ativo) { display: none; }
+.mostrar-todos .se-aberto, .mostrar-todos[open] .se-fechado { display: none; }
+.mostrar-todos[open] .se-aberto { display: inline; }
+
+/* somas com a barra embaixo do nome */
+.simples { margin-top: 16px; }
+.simples tbody th, .simples tfoot th { font-size: 15px; font-weight: 600; color: var(--texto); padding: 11px 12px 11px 0; border-bottom: 1px solid var(--linha); white-space: normal; }
+.simples tbody tr:last-child > *, .simples tfoot > tr > * { border-bottom: 0; }
+.simples tfoot th { font-weight: 700; border-top: 1px solid var(--campo); }
+.simples thead th:first-child { padding-left: 0; }
+.simples .num:last-child { padding-right: 0; }
+.simples tbody .num:last-child { font-weight: 700; }
+.simples a { color: inherit; text-decoration: none; }
+.simples a:hover { text-decoration: underline; }
+.faixas tbody th > small { display: inline; margin-left: 8px; }
+.faixas tbody th { width: 64%; }
+.por-ativo tbody th { width: 38%; }
+.por-ativo .so-celular { display: none; }
+.faixa { display: flex; gap: 2px; margin-top: 6px; height: 8px; }
+.faixa i { min-width: 2px; background: var(--c2); border-radius: 0 3px 3px 0; }
+.faixa .listrada { background: repeating-linear-gradient(-45deg, var(--c2) 0 2px, color-mix(in srgb, var(--c2) 22%, transparent) 2px 4.5px); }
+.conta-prevista .conta-valor { font-weight: 600; color: var(--apoio); }
+.conta-prevista .conta-dia b { font-size: 16px; line-height: 1.4; }
+.conta-prevista .conta-detalhe .etiqueta { margin-top: 3px; }
+.filtros-largos { margin-left: 0; }
+@media (max-width: 639px) {
+  .bloco-link { top: 21px; right: 18px; font-size: 14px; }
+  .bloco:has(> .bloco-link) > h2, .bloco:has(> .bloco-link) > .sub { padding-right: 0; }
+  .bloco:has(> .bloco-link) > h2 { padding-right: 128px; }
+  .pilha { gap: 14px; }
+  .filtros-listas { flex-wrap: wrap; }
+  .filtros-listas > * { flex: 1 1 40%; }
+  .formulario { grid-template-columns: 1fr 1fr; }
+  .envio .botao { width: 100%; }
+  .ficha { grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+  .faixas tbody th { width: auto; }
+  .por-ativo .num:not(:last-child) { display: none; }
+  .por-ativo .so-celular { display: block; margin-left: 0; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .andamento i { animation: encher .7s cubic-bezier(.2, .7, .2, 1) both; transform-origin: left; }
   @keyframes encher { from { transform: scaleX(0); } }
@@ -338,8 +467,8 @@ select {
 @media print { .cabecalho, .barra, .filtros, .passador { display: none; } }
 
 /* ==========================================================================================
-   Páginas antigas (Finanças, Investimentos e Robô), só para ficarem legíveis até serem refeitas.
-   Some junto com financas.css, investimentos.css e a classe .antiga.
+   Páginas antigas (Finanças e Robô), só para ficarem legíveis até serem refeitas.
+   Some junto com financas.css e a classe .antiga.
    ========================================================================================== */
 .antiga {
   --tinta: var(--texto); --tinta-2: var(--apoio); --papel: var(--fundo); --folha: var(--bloco); --verde: var(--link); --positivo: var(--ganho); --negativo: var(--perda);
@@ -373,5 +502,5 @@ select {
   .antiga .formulario { padding: 18px; }
 }
 /* o olho também vale aqui: os valores ainda não têm a marca .valor */
-.esconder .antiga :is(.num, dd, strong, .numero, .inv-resultado, .inv-movel, .fin-cel, .fin-nota, .inv-nota, .fin-num, svg text) { filter: blur(9px); user-select: none; }
+.esconder .antiga :is(.num, dd, strong, .numero, .fin-cel, .fin-nota, .fin-num, svg text) { filter: blur(9px); user-select: none; }
 .esconder .antiga :is(dd, .num) strong { filter: none; }

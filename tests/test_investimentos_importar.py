@@ -10,6 +10,7 @@ from cerebro.investimentos import banco, carteira
 from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_planilha import importar_planilha, texto_relatorio
 from comum import pessoal_db
+from tests.test_web import _texto
 
 
 @pytest.fixture
@@ -169,11 +170,11 @@ def test_paginas_investimentos(con, tmp_path):
                                                 "data": banco.agora()[:10]}, follow_redirects=False)
     assert r.status_code == 303
     r = c.get("/investimentos")
-    assert "BBAS3" in r.text and "R$ 255,00" in r.text and "R$ 3,21" in r.text and "<svg" in r.text
+    t = _texto(r.text)
+    assert "BBAS3" in t and "R$ 255,00" in t and "R$ 3,21" in t
     r = c.get("/investimentos/lancamentos")
     assert r.status_code == 200 and "BBAS3" in r.text
     assert c.get("/investimentos/importar").status_code == 200
-    assert c.get("/static/investimentos.css").status_code == 200
     r = c.post("/investimentos/operacao/1/apagar", follow_redirects=False)
     assert "apagada" in r.headers["location"]
     assert con.execute("SELECT COUNT(*) FROM inv_operacoes").fetchone()[0] == 0
@@ -201,5 +202,5 @@ def test_botao_cotacoes(con, monkeypatch):
     banco.registrar_operacao(con, "2025-01-10", "BBAS3", "compra", 10, 2000)
     monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda ts: {"BBAS3": ("2026-12-18", 22.0)})
     r = TestClient(app).post("/investimentos/cotacoes", follow_redirects=False)
-    assert "atualizadas" in r.headers["location"]
-    assert "R$ 220,00" in TestClient(app).get("/investimentos").text
+    assert "atualizados" in r.headers["location"]
+    assert "R$ 220,00" in _texto(TestClient(app).get("/investimentos").text)

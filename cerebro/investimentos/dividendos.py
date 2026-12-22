@@ -141,3 +141,51 @@ def ano(con, ano: int, hoje: date | str | None = None, tipos_ativo=None, tickers
     meses = por_mes(con, ano, hoje, tipos_ativo, tickers)
     recebido, previsto = sum(m["recebido"] for m in meses), sum(m["previsto"] for m in meses)
     return {"recebido": recebido, "previsto": previsto, "total": recebido + previsto}
+
+
+# ---------------------------------------------------------------- resumos
+def do_ano(con, ano: int | None, hoje: date | str | None = None, tipos_ativo=None, tickers=None) -> dict:
+    """{"recebidos", "previstos"}: os itens que somam `ano` (ou, com None, tudo o que `por_mes` cobre)."""
+    if ano is None:
+        return {"recebidos": recebidos(con, tipos_ativo=tipos_ativo, tickers=tickers),
+                "previstos": previstos(con, hoje, 12, tipos_ativo, tickers)}
+    mes_atual = _mes_de(hoje)
+    ate_dezembro = 12 * (ano - int(mes_atual[:4])) + 13 - int(mes_atual[5:7])
+    return {"recebidos": recebidos(con, f"{ano:04d}-01-01", f"{ano:04d}-12-31", tipos_ativo, tickers),
+            "previstos": [p for p in previstos(con, hoje, max(ate_dezembro, 0), tipos_ativo, tickers)
+                          if p["mes"][:4] == f"{ano:04d}"]}
+
+
+def por_ativo(recebidos: list[dict], previstos: list[dict] = ()) -> list[dict]:
+    """Soma por ativo, do maior total ao menor; os sem ativo conhecido (ticker None) ficam por último."""
+    somas: dict = {}
+    for chave, itens in (("recebido", recebidos), ("previsto", previstos)):
+        for i in itens:
+            s = somas.setdefault(i["ticker"], {"ticker": i["ticker"], "tipo_ativo": i["tipo_ativo"], "recebido": 0,
+                                               "previsto": 0, "total": 0})
+            s[chave] += i["valor"]
+            s["total"] += i["valor"]
+    return sorted(somas.values(), key=lambda s: (s["ticker"] is None, -s["total"], s["ticker"] or ""))
+
+
+def por_tipo(recebidos: list[dict]) -> list[dict]:
+    """Soma por tipo de provento (a previsão não sabe o tipo), do maior ao menor."""
+    somas: dict = {}
+    for i in recebidos:
+        s = somas.setdefault(i["tipo"], {"tipo": i["tipo"], "valor": 0, "qtd": 0})
+        s["valor"] += i["valor"]
+        s["qtd"] += 1
+    return sorted(somas.values(), key=lambda s: (-s["valor"], s["tipo"]))
+
+
+def somar(linhas: list[dict]) -> dict:
+    return {k: sum(x[k] for x in linhas) for k in ("recebido", "previsto", "total")}
+
+
+def por_ano(con, hoje: date | str | None = None, tipos_ativo=None, tickers=None) -> list[dict]:
+    """Recebido e previsto por ano, do primeiro provento até o ano que vem. Vazio se não há nada."""
+    este = int(_mes_de(hoje)[:4])
+    lancados = [int(r["data"][:4]) for r in recebidos(con, tipos_ativo=tipos_ativo, tickers=tickers)]
+    saida = [{"ano": str(a), **ano(con, a, hoje, tipos_ativo, tickers)}
+             for a in range(min([este, *lancados]), max([este + 1, *lancados]) + 1)]
+    return saida if any(x["total"] for x in saida) else []

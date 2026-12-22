@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "investimentos/_pecas.html" as inv with context %}
+{% block titulo %}Dividendos{% endblock %}
+{% block classe %}{% endblock %}
+
+{% macro faixa_de(x, maior) %}<span class="faixa" aria-hidden="true">{% if x.recebido %}<i style="width:{{ '%.2f'|format(100 * x.recebido / maior) }}%"></i>{% endif %}{% if x.previsto %}<i class="listrada" style="width:{{ '%.2f'|format(100 * x.previsto / maior) }}%"></i>{% endif %}</span>{% endmacro %}
+
+{% block topo %}
+<section class="topo" aria-label="Resumo dos dividendos">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Recebido em {{ ano_atual }}</h1>
+      <p class="topo-numero">{{ este_ano.recebido|dinheiro }}</p>
+      <p class="topo-nota">{% if em_12m %}{{ em_12m|dinheiro }} nos últimos 12 meses{% else %}Nenhum dividendo nos últimos 12 meses{% endif %}</p>
+    </div>
+    <div class="topo-outros">
+      {% call p.numero('Previsto até dezembro', este_ano.previsto) %}{{ 'Estimativa, ainda não entrou' if este_ano.previsto else 'Nada mais previsto neste ano' }}{% endcall %}
+      {% call p.numero('Total de ' ~ ano_atual, este_ano.total) %}Recebido mais previsto{% endcall %}
+      {% call p.numero('Previsto para ' ~ (ano_atual + 1), proximo_ano.previsto) %}Estimativa com as cotas de hoje{% endcall %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block conteudo %}
+<div class="grade">
+  {% call p.bloco('Mês a mês', 'Toque num mês para ver os pagamentos dele' if tem_dividendo else '', 'larga-7', 'meses') %}
+  {% if tem_dividendo %}
+  <form class="filtros" data-filtros="#meses, #mes, #anos, #por-ativo, #por-tipo" action="/dividendos">
+    <input type="hidden" name="mes" value="{{ mes_pedido }}">
+    <div data-limpa="mes">{{ p.chips('ano', anos, ano, 'Ano') }}</div>
+    <div class="filtros-listas filtros-largos">
+      <span data-limpa="ativo">{{ p.lista('tipo', [('', 'Todos os tipos')] + tipos|map('nome_tipo', nomes_tipo)|list, tipo, 'Tipo de investimento') }}</span>
+      <span data-limpa="tipo">{{ p.lista('ativo', [('', 'Todos os ativos')] + ativos|map('par')|list, ativo, 'Ativo') }}</span>
+    </div>
+  </form>
+  <div class="numeros">
+    {{ p.numero('Recebido', none, chave='recebido') }}
+    {{ p.numero('Previsto', none, chave='previsto') }}
+    {{ p.numero('Total', none, chave='total') }}
+  </div>
+  {% if provento_antigo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ provento_antigo|data }}. O que entrou depois não aparece como recebido. <a href="#importar-b3">Trazer da B3</a></span></p>{% endif %}
+  {{ p.grafico('barras', '/dados/dividendos?ano=' ~ ano, 'grafico-meses', 'Dividendos recebidos e previstos em cada mês', 320, clique='mes') }}
+  {% else %}
+  {{ p.vazio('Nenhum dividendo recebido ou previsto ainda. Traga os que você já recebeu com o arquivo da B3 ou lance um por um.', '/investimentos#lancar-provento', 'Lançar dividendo') }}
+  {% endif %}
+  {% endcall %}
+
+  {% if tem_dividendo %}
+  {% set sub_mes %}{% if do_mes.recebido %}Recebeu {{ do_mes.recebido|dinheiro }}{% endif %}{% if do_mes.recebido and do_mes.previsto %} e {% endif %}{% if do_mes.previsto %}{{ 'tem' if do_mes.recebido else 'Tem' }} {{ do_mes.previsto|dinheiro }} previstos{% endif %}{% endset %}
+  {% call p.bloco((mes|mes)|capitalize, sub_mes, 'larga-5', 'mes', true) %}
+  <nav class="passador" aria-label="Escolher o mês">
+    {% if mes_antes %}<a class="botao-icone" data-filtro data-passo="-1" href="/dividendos?mes={{ mes_antes }}" aria-label="Mês anterior, {{ mes_antes|mes }}" title="{{ mes_antes|mes|capitalize }}">{{ icone('antes') }}</a>{% endif %}
+    {% if mes_depois %}<a class="botao-icone" data-filtro data-passo="1" href="/dividendos?mes={{ mes_depois }}" aria-label="Mês seguinte, {{ mes_depois|mes }}" title="{{ mes_depois|mes|capitalize }}">{{ icone('depois') }}</a>{% endif %}
+  </nav>
+  {% if itens %}{{ inv.dividendos(itens, a_vista) }}
+  {% if do_mes.previsto %}<p class="nota">{{ nota_previsto }}</p>{% endif %}
+  {% else %}<p class="frase">Nada recebido ou previsto em {{ mes|mes }}.</p>{% endif %}
+  {% endcall %}
+
+  <div class="pilha larga-5">
+    {% call p.bloco('Ano a ano', '', '', 'anos') %}
+    {{ p.grafico('barras', '/dados/dividendos?passo=ano', 'grafico-anos', 'Dividendos recebidos e previstos em cada ano', 280) }}
+    {% endcall %}
+
+    {% call p.bloco('Por tipo de pagamento', 'Só o que já entrou' ~ (' em ' ~ ano if ano != 'tudo'), '', 'por-tipo', true) %}
+    {% if por_tipo %}
+    <table class="tabela simples faixas">
+      <thead class="so-leitor"><tr><th scope="col">Tipo</th><th scope="col">Recebido</th></tr></thead>
+      <tbody>{% for x in por_tipo %}<tr><th scope="row">{{ x.tipo }}<small>{{ x.qtd }} {{ 'pagamento' if x.qtd == 1 else 'pagamentos' }}</small>{{ faixa_de({'recebido': x.valor}, por_tipo[0].valor) }}</th><td class="num">{{ x.valor|dinheiro }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><th scope="row">Total</th><td class="num">{{ total.recebido|dinheiro }}</td></tr></tfoot>
+    </table>
+    {% else %}<p class="frase">Nada recebido até agora com este filtro.</p>{% endif %}
+    {% endcall %}
+  </div>
+
+  {% call p.bloco('Por ativo', 'Recebido e previsto' ~ (' em ' ~ ano if ano != 'tudo' else ' em todos os anos'), 'larga-7', 'por-ativo', true) %}
+  {% if por_ativo %}
+  {% set maior = por_ativo|map(attribute='total')|max %}
+  <table class="tabela simples faixas por-ativo">
+    <thead><tr><th scope="col">Ativo</th><th scope="col" class="num">Recebido</th><th scope="col" class="num">Previsto</th><th scope="col" class="num">Total</th></tr></thead>
+    <tbody>{% for x in por_ativo %}<tr{% if not x.ticker %} class="sem-ativo"{% endif %}>
+      <th scope="row">{% if x.ticker %}<a href="/investimentos?ativo={{ x.ticker|urlencode }}">{{ x.ticker }}</a>{% else %}Sem ativo identificado{% endif %}{% if x.previsto %}<small class="so-celular">{{ x.previsto|dinheiro }} previstos</small>{% endif %}{{ faixa_de(x, maior) }}</th>
+      <td class="num">{% if x.recebido %}{{ x.recebido|dinheiro }}{% else %}—{% endif %}</td><td class="num">{% if x.previsto %}{{ x.previsto|dinheiro }}{% else %}—{% endif %}</td><td class="num forte">{{ x.total|dinheiro }}</td>
+    </tr>{% endfor %}</tbody>
+    <tfoot><tr><th scope="row">Total{% if total.previsto %}<small class="so-celular">{{ total.previsto|dinheiro }} previstos</small>{% endif %}</th><td class="num">{{ total.recebido|dinheiro }}</td><td class="num">{{ total.previsto|dinheiro }}</td><td class="num">{{ total.total|dinheiro }}</td></tr></tfoot>
+  </table>
+  {% set escondidos = por_ativo|selectattr('ticker')|list|length - 10 %}
+  {% if escondidos > 0 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">{{ 'Ver o outro ativo' if escondidos == 1 else 'Ver os outros ' ~ escondidos ~ ' ativos' }}</span><span class="se-aberto">Mostrar só os 10 primeiros</span></summary></details>{% endif %}
+  <p class="nota">{% if por_ativo[-1].ticker is none %}Sem ativo identificado são pagamentos importados sem o código. Eles entram no total e somem quando você filtra por tipo ou ativo. {% endif %}{% if total.previsto %}{{ nota_previsto }}{% endif %}</p>
+  {% else %}<p class="frase">Nenhum dividendo recebido ou previsto com este filtro.</p>{% endif %}
+  {% endcall %}
+  {% endif %}
+
+  {% call p.bloco('Trazer dividendos da B3', 'O arquivo Movimentação tem tudo o que caiu na sua conta, de todas as corretoras', 'larga-12' if tem_dividendo else 'larga-5', 'importar-b3') %}
+  {{ inv.importar_b3() }}
+  {% endcall %}
+</div>
+{% endblock %}

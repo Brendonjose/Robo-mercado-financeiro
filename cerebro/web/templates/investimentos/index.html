@@ -1,123 +1,199 @@
 {% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "investimentos/_pecas.html" as inv with context %}
 {% block titulo %}Investimentos{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="{{ estatico('investimentos.css') }}">{% endblock %}
+{% block classe %}{% endblock %}
+
+{% block topo %}
+<section class="topo" aria-label="Resumo da carteira">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Sua carteira vale hoje</h1>
+      <p class="topo-numero">{{ tot.valor_atual|dinheiro }}</p>
+      {% if posicoes %}<p class="topo-nota">{% if tot.resultado > 0 %}Ganho de{% elif tot.resultado < 0 %}Perda de{% else %}Resultado de{% endif %} {{ tot.resultado|dinheiro(true) }} ({{ tot.resultado_pct|pct }}) sobre o que você colocou</p>
+      {% else %}<p class="topo-nota">Nenhum ativo na carteira</p>{% endif %}
+    </div>
+    <div class="topo-outros">
+      {% call p.numero('Você colocou', tot.investido) %}{% if posicoes %}Em {{ posicoes|length }} {{ 'ativo' if posicoes|length == 1 else 'ativos' }}, com as taxas{% else %}Nada lançado ainda{% endif %}{% endcall %}
+      {% call p.numero('Rendeu em ' ~ ano, rendimento_ano.valor, sinal=true) %}{% if rendimento_ano.pct is not none %}{{ rendimento_ano.pct|pct }}, {% if provento_antigo %}sem os dividendos depois de {{ provento_antigo|data }}{% else %}já com os dividendos{% endif %}{% else %}Sem dado neste ano{% endif %}{% endcall %}
+      {% call p.numero('Dividendos em 12 meses', dividendos_12m) %}{% if provento_antigo %}Último lançado em {{ provento_antigo|data }}{% else %}<a href="/dividendos">Ver por mês e por ativo</a>{% endif %}{% endcall %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
 {% block conteudo %}
-<h1>Investimentos</h1>
-<p class="sub">Carteira de longo prazo: ações, FII, ETF e renda fixa. Pelo Telegram: <code>/compra BBAS3 10 25,50 xp</code>, <code>/provento BBAS3 12,34 jcp</code>.</p>
+{% for d in desdobramentos %}
+{% set muda %}{% if d.fator < 1 %}cada {{ (1 / d.fator)|round|int }} cotas viraram 1{% elif d.fator == d.fator|int %}cada cota virou {{ d.fator|int }}{% else %}cada 100 cotas viraram {{ (100 * d.fator)|round(2)|cotas }}{% endif %}{% endset %}
+<p class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
+{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. O site ainda não tem como lançar grupamento, então a quantidade e o valor deste ativo aparecem maiores que o real.{% endif %}</span></p>
+{% endfor %}
+<div class="grade">
 
-{% if not posicoes and not n_ops %}
-<p class="vazio">Nenhuma operação lançada ainda. <a href="/investimentos/importar">Importe a sua planilha ou os arquivos da B3</a>, ou lance a primeira compra <a href="#lancar">aqui embaixo</a>.</p>
-{% endif %}
+  {% call p.bloco('Evolução', '', 'larga-12', 'evolucao') %}
+  {% if tem_operacao %}
+  <form class="filtros" id="filtro-carteira" data-filtros="#evolucao, #ativo, #variacao, #carteira" action="/investimentos">
+    {{ p.periodo(periodos, p_atual, de, ate) }}
+    <div class="filtros-listas">
+      <span data-limpa="ativo">{{ p.lista('tipo', [('', 'Todos os tipos')] + tipos|map('nome_tipo', nomes_tipo)|list, tipo, 'Tipo de investimento') }}</span>
+      <span data-limpa="tipo">{{ p.lista('ativo', [('', 'Todos os ativos')] + ativos, ativo, 'Ativo') }}</span>
+      {{ p.lista('passo', passos.items(), passo, 'Um ponto por dia, mês ou ano') }}
+    </div>
+  </form>
+  <div class="numeros">
+    {{ p.numero('Valor no fim do período', none, chave='valor') }}
+    <div class="indicador" data-se="rendeu"><p class="indicador-rotulo">Rendeu no período</p>
+      <p class="indicador-valor">{{ none|dinheiro(true, 'rendeu') }} <span class="indicador-pct" data-pct="rendeu_pct"></span></p></div>
+  </div>
+  {{ p.aviso_provento(provento_antigo, 'O rendimento e a comparação com o CDI estão sem os proventos depois dessa data.') }}
+  {{ p.grafico('linha', '/dados/evolucao', 'grafico-evolucao', 'Valor da carteira, quanto você colocou e quanto teria no CDI', 320) }}
+  {% else %}
+  {{ p.vazio('Nenhuma operação lançada ainda. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra. Para começar do zero, lance uma compra no fim desta página.', '/investimentos/importar', 'Importar investimentos') }}
+  {% endif %}
+  {% endcall %}
 
-<p class="discreto" style="margin:0">Valor atual da carteira</p>
-<p class="numero" style="margin:2px 0 0">{{ tot.valor_atual|brl }}</p>
-<p class="inv-resultado {{ 'positivo' if tot.resultado >= 0 else 'negativo' }}">{{ tot.resultado|brl_s }} <span>({{ tot.resultado_pct|pct }})</span> sobre o investido</p>
-
-<dl class="indicadores">
-  <div><dt>Investido (custo)</dt><dd>{{ tot.investido|brl }}</dd></div>
-  <div><dt>Resultado</dt><dd class="{{ 'positivo' if tot.resultado >= 0 else 'negativo' }}">{{ tot.resultado|brl_s }}</dd></div>
-  <div><dt>Proventos 12 meses</dt><dd>{{ proventos_12m|brl }}</dd></div>
-  <div><dt>Yield 12 meses (sobre o custo)</dt><dd>{{ yield_12m|pct(false) }}</dd></div>
-</dl>
-
-<div class="linha-acoes">
-  <form method="post" action="/investimentos/cotacoes"><button class="botao">Atualizar cotações</button></form>
-  <a class="botao secundario" href="/investimentos/importar">Importar planilha ou B3</a>
-  <a class="botao secundario" href="/investimentos/lancamentos">Histórico e proventos</a>
-</div>
-{% if cotacao_mais_velha %}<p class="discreto inv-nota">Cotações do Yahoo Finance; a mais antiga é de {{ cotacao_mais_velha|data }}.{% if sem_cotacao %} Sem cotação (vale o custo): {{ sem_cotacao|join(', ') }}.{% endif %}</p>
-{% elif posicoes %}<p class="discreto inv-nota">Ainda sem cotações: o valor atual está igual ao custo. Toque em "Atualizar cotações".</p>{% endif %}
-
-{% if alocacao %}
-<h2>Alocação por tipo</h2>
-{{ grafico_alocacao|safe }}
-<ul class="legenda inv-legenda">
-  {% for a in alocacao %}<li><i style="background:{{ cor(a.tipo) }}"></i>{{ a.tipo }} <strong>{{ a.valor|brl }}</strong> <span class="discreto">{{ a.pct|pct(false) }}</span></li>{% endfor %}
-</ul>
-{% endif %}
-
-{% if posicoes %}
-<h2>Posições</h2>
-<div class="tabela-rolagem"><table class="tabela inv-posicoes">
-  <thead><tr>
-    <th>Ativo</th><th class="num inv-opc">Qtd.</th><th class="num inv-opc">Preço médio</th><th class="num inv-opc">Cotação</th>
-    <th class="num">Valor atual</th><th class="num inv-opc">Resultado</th><th class="num inv-opc">% carteira</th>
-  </tr></thead>
-  <tbody>
-  {% for p in posicoes %}
-    <tr>
-      <td><strong>{{ p.ticker }}</strong> <span class="etiqueta">{{ p.tipo }}</span>
-        {% if p.nome %}<span class="inv-nome">{{ p.nome }}</span>{% endif %}
-        <span class="inv-movel">{{ '%g'|format(p.quantidade)|replace('.', ',') }} × PM {{ p.preco_medio|round|int|brl }}{% if p.cotacao %} · cot. {{ p.cotacao|brl }}{% endif %}</span></td>
-      <td class="num inv-opc">{{ '%g'|format(p.quantidade)|replace('.', ',') }}</td>
-      <td class="num inv-opc">{{ p.preco_medio|round|int|brl }}</td>
-      <td class="num inv-opc">{% if p.cotacao %}{{ p.cotacao|brl }}<span class="inv-data {{ 'inv-velha' if p.erro_cotacao }}">{{ p.data_cotacao|data }}</span>{% else %}<span class="discreto">—</span>{% endif %}</td>
-      <td class="num">{{ p.valor_atual|brl }}<span class="inv-movel {{ 'positivo' if p.resultado > 0 else ('negativo' if p.resultado < 0) }}">{{ p.resultado|brl_s }} ({{ p.resultado_pct|pct }})</span><span class="inv-movel">{{ pct(p.valor_atual)|pct(false) }} da carteira</span></td>
-      <td class="num inv-opc {{ 'positivo' if p.resultado > 0 else ('negativo' if p.resultado < 0) }}">{{ p.resultado|brl_s }}<span class="inv-data">{{ p.resultado_pct|pct }}</span></td>
-      <td class="num inv-opc">{{ pct(p.valor_atual)|pct(false) }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-  <tfoot><tr>
-    <td>Total ({{ posicoes|length }} ativos)<span class="inv-movel">custo {{ tot.investido|brl }}</span></td>
-    <td class="inv-opc"></td><td class="num inv-opc">{{ tot.investido|brl }}<span class="inv-data">custo total</span></td><td class="inv-opc"></td>
-    <td class="num">{{ tot.valor_atual|brl }}<span class="inv-movel {{ 'positivo' if tot.resultado >= 0 else 'negativo' }}">{{ tot.resultado|brl_s }}</span></td>
-    <td class="num inv-opc {{ 'positivo' if tot.resultado >= 0 else 'negativo' }}">{{ tot.resultado|brl_s }}</td><td class="num inv-opc">100%</td>
-  </tr></tfoot>
-</table></div>
-<p class="discreto inv-nota">Preço médio inclui taxas; vendas não mudam o preço médio. Desdobramentos e grupamentos ainda não são ajustados sozinhos.</p>
-{% endif %}
-
-<h2>Proventos por mês</h2>
-{% if grafico_meses %}
-{{ grafico_meses|safe }}
-<p class="discreto inv-nota">Últimos 12 meses: {{ total_meses|brl }}. Detalhe por ano e por ativo em <a href="/investimentos/lancamentos#proventos">histórico</a>.</p>
-{% else %}
-<p class="vazio">Nenhum provento nos últimos 12 meses.</p>
-{% endif %}
-
-<h2 id="lancar">Lançar</h2>
-<div class="dois">
-  <section>
-    <h3>Compra ou venda</h3>
-    <form method="post" action="/investimentos/operacao" class="formulario">
-      <label class="campo"><span>Operação</span>
-        <select name="operacao"><option value="compra">Compra</option><option value="venda">Venda</option></select></label>
-      <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" required autocapitalize="characters"></label>
-      <label class="campo"><span>Quantidade</span><input name="quantidade" inputmode="decimal" placeholder="10" required></label>
-      <label class="campo"><span>Preço (R$)</span><input name="preco" inputmode="decimal" placeholder="25,50" required></label>
-      <label class="campo"><span>Taxas (R$)</span><input name="taxas" inputmode="decimal" placeholder="0,00"></label>
-      <label class="campo"><span>Corretora</span>
-        <select name="corretora"><option value="">—</option>{% for c in corretoras %}<option>{{ c }}</option>{% endfor %}</select></label>
-      <label class="campo"><span>Tipo</span>
-        <select name="tipo"><option value="">Automático</option>{% for t in tipos_ativo %}<option>{{ t }}</option>{% endfor %}</select></label>
-      <label class="campo"><span>Data</span><input type="date" name="data" value="{{ hoje }}" required></label>
-      <button class="botao">Gravar operação</button>
-    </form>
-    <p class="discreto inv-nota">Renda fixa/Tesouro: escolha o tipo "Renda fixa", use o nome como ativo (ex.: TESOURO IPCA 2035), quantidade 1 e o valor aplicado como preço.</p>
+  {# bloco do ativo escolhido: fica escondido até alguém escolher um #}
+  <section class="bloco larga-12" data-bloco id="ativo" data-troca{% if not detalhe %} hidden{% endif %}>
+  {% if detalhe %}{% set a = detalhe.p %}
+    <h2>{{ a.ticker }}</h2>
+    <p class="sub">{% if a.nome and a.nome != a.ticker %}{{ a.nome }}, {% endif %}{{ nomes_tipo.get(a.tipo, a.tipo) }}</p>
+    <p class="bloco-link"><a data-filtro href="/investimentos?ativo=">Ver todos os ativos</a></p>
+    <dl class="ficha">
+      {% if a.quantidade %}
+      <div><dt>Quantidade</dt><dd>{{ a.quantidade|cotas }}</dd></div>
+      <div><dt>Preço médio</dt><dd>{{ a.preco_medio|round|int|dinheiro }}</dd></div>
+      <div><dt>Preço atual</dt><dd>{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço, vale o custo</small>{% endif %}</dd></div>
+      <div><dt>Você colocou</dt><dd>{{ a.custo|dinheiro }}</dd></div>
+      <div><dt>Vale hoje</dt><dd>{{ a.valor_atual|dinheiro }}</dd></div>
+      <div><dt>{{ 'Perda' if a.resultado < 0 else 'Ganho' }}</dt><dd>{{ a.resultado|dinheiro(true) }}<small>{{ a.resultado_pct|pct }}</small></dd></div>
+      {% endif %}
+      {% if a.lucro_realizado %}<div><dt>{{ 'Perda' if a.lucro_realizado < 0 else 'Ganho' }} nas vendas</dt><dd>{{ a.lucro_realizado|dinheiro(true) }}</dd></div>{% endif %}
+      <div><dt>Dividendos em 12 meses</dt><dd>{{ detalhe.em_12m|dinheiro }}<small>{{ detalhe.total|dinheiro }} no total</small></dd></div>
+    </dl>
+    <div class="dois-lados">
+      <div>
+        <h3>Compras e vendas</h3>
+        <ul class="contas">{% for o in detalhe.operacoes[:a_vista] %}{{ inv.operacao(o) }}{% endfor %}</ul>
+        {% if detalhe.operacoes|length > a_vista %}<details class="dobra"><summary>{{ 'Ver a outra' if detalhe.operacoes|length == a_vista + 1 else 'Ver as outras ' ~ (detalhe.operacoes|length - a_vista) }}</summary>
+          <ul class="contas">{% for o in detalhe.operacoes[a_vista:] %}{{ inv.operacao(o) }}{% endfor %}</ul></details>{% endif %}
+        {% if detalhe.previstos %}<h3>Previsto para os próximos 12 meses</h3>
+        {{ inv.dividendos(detalhe.previstos, 3, false) }}
+        <p class="nota">{{ nota_previsto }}</p>{% endif %}
+      </div>
+      <div>
+        <h3>Dividendos recebidos</h3>
+        {% if detalhe.recebidos %}{{ inv.dividendos(detalhe.recebidos, a_vista, false) }}{% else %}<p class="nota">Nenhum dividendo lançado para {{ a.ticker }}.</p>{% endif %}
+        <p class="nota"><a href="/dividendos?ano=tudo&amp;ativo={{ a.ticker|urlencode }}">Ver os dividendos de {{ a.ticker }} mês a mês</a></p>
+      </div>
+    </div>
+  {% endif %}
   </section>
-  <section>
-    <h3 id="lancar-provento">Provento recebido</h3>
-    <form method="post" action="/investimentos/provento" class="formulario">
-      <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" required autocapitalize="characters"></label>
-      <label class="campo"><span>Valor líquido (R$)</span><input name="valor" inputmode="decimal" placeholder="12,34" required></label>
-      <label class="campo"><span>Tipo</span>
-        <select name="tipo">{% for t in tipos_provento %}<option>{{ t }}</option>{% endfor %}</select></label>
-      <label class="campo"><span>Corretora</span>
-        <select name="corretora"><option value="">—</option>{% for c in corretoras %}<option>{{ c }}</option>{% endfor %}</select></label>
-      <label class="campo"><span>Data do pagamento</span><input type="date" name="data" value="{{ hoje }}" required></label>
-      <button class="botao">Gravar provento</button>
-    </form>
+
+  {% if posicoes %}
+  <div class="pilha larga-5">
+    {% call p.bloco('Onde está investido', '', 'estica', 'alocacao') %}
+    {{ p.grafico('alocacao', '/dados/alocacao', 'grafico-alocacao', 'Quanto há em cada tipo de investimento') }}
+    {% endcall %}
+
+    {% call p.bloco('Preços', '', '', 'precos') %}
+    <p class="nota">{% if not preco_mais_novo %}Os preços ainda não foram buscados, e por isso cada ativo vale o que custou.
+      {%- elif precos_parados %}Sem preço novo desde {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. Vale o último preço conhecido.
+      {%- elif preco_mais_velho == preco_mais_novo %}Fechamento de {{ preco_mais_novo|data }}, do Yahoo Finance.
+      {%- else %}Fechamentos de {{ preco_mais_velho|data }} a {{ preco_mais_novo|data }}, do Yahoo Finance.{% endif %} O site busca sozinho toda noite.
+      {%- if sem_preco and preco_mais_novo %} Sem preço, valendo o custo: {{ sem_preco|join(', ') }}.{% endif %}</p>
+    <form method="post" action="/investimentos/cotacoes" class="acao"><button class="botao secundario">Atualizar preços agora</button></form>
     {% if renda_fixa %}
-    <h3>Valor atual da renda fixa</h3>
+    <h3>Valor da renda fixa</h3>
+    <p class="nota">Copie do aplicativo da corretora quanto cada aplicação vale hoje.</p>
     <form method="post" action="/investimentos/cotacao-manual" class="formulario">
-      <label class="campo"><span>Aplicação</span>
-        <select name="ticker">{% for p in renda_fixa %}<option>{{ p.ticker }}</option>{% endfor %}</select></label>
-      <label class="campo"><span>Valor total hoje (R$)</span><input name="valor" inputmode="decimal" required></label>
-      <button class="botao secundario">Atualizar valor</button>
+      <label class="campo larga"><span>Aplicação</span>
+        <select name="ticker">{% for x in renda_fixa %}<option>{{ x.ticker }}</option>{% endfor %}</select></label>
+      <label class="campo larga"><span>Valor total hoje (R$)</span><input name="valor" inputmode="decimal" placeholder="1.234,56" required></label>
+      <button class="botao secundario larga">Atualizar valor</button>
     </form>
     {% endif %}
-  </section>
+    {% endcall %}
+  </div>
+
+  {% call p.bloco('Quanto cada ativo variou', 'Preço de hoje comparado com o seu preço médio, sem contar dividendos. Toque num ativo para ver só ele.', 'larga-7', 'variacao') %}
+  <form class="filtros" data-filtros="#variacao" action="/investimentos">{{ p.chips('medida', medidas.items(), medida, 'Mostrar em') }}</form>
+  <div data-leva="#evolucao">{{ p.grafico('variacao', '/dados/variacao', 'grafico-variacao', 'Ganho ou perda de cada ativo da carteira', 720, clique='ativo') }}</div>
+  {% endcall %}
+  {% endif %}
+
+  {% if tem_operacao %}
+  {% set sub_carteira %}{% if tabela.linhas %}{{ tabela.linhas|length }} {{ 'ativo' if tabela.linhas|length == 1 else 'ativos' }}{% if tipo %} em {{ nomes_tipo.get(tipo, tipo) }}{% endif %}, valendo {{ tabela.tot.valor_atual|dinheiro }}{% endif %}{% endset %}
+  {% call p.bloco('Seus ativos', sub_carteira, 'larga-12', 'carteira', true) %}
+  <p class="bloco-link"><a href="/investimentos/lancamentos">Ver compras e vendas</a></p>
+  {% if tabela.linhas %}
+  {% set coluna_atual, sentido = ordem.rsplit('-', 1) %}
+  <form class="filtros so-cartoes" data-filtros="#carteira" action="/investimentos">{{ p.lista('ordem', ordens, ordem, 'Ordem da lista') }}</form>
+  <table class="tabela cartoes ativos">
+    <thead><tr>{% for chave, titulo, comeco in colunas %}
+      {% set proximo = ('asc' if sentido == 'desc' else 'desc') if chave == coluna_atual else comeco %}
+      <th scope="col"{% if not loop.first %} class="num"{% endif %}{% if chave == coluna_atual %} aria-sort="{{ 'ascending' if sentido == 'asc' else 'descending' }}"{% endif %}><button type="button" class="ordenar" data-escolhe="ordem={{ chave }}-{{ proximo }}" aria-label="{{ titulo }}, ordenar">{{ titulo }}</button></th>{% endfor %}
+    </tr></thead>
+    <tbody>{% for x in tabela.linhas %}{% set a = x.p %}
+    <tr{% if a.ticker == ativo %} class="escolhida"{% endif %}>
+      <th scope="row" class="cartao-nome"><a data-filtro data-leva="#evolucao" href="/investimentos?tipo=&amp;ativo={{ a.ticker|urlencode }}" aria-label="{{ a.ticker }}, ver só este ativo"><i style="background:var(--{{ cores_tipo[a.tipo] }})"></i><b class="ativo-codigo">{{ a.ticker }}</b></a>{% if a.nome and a.nome != a.ticker %}<small>{{ a.nome }}</small>{% endif %}</th>
+      <td class="num" data-rotulo="Quantidade">{{ a.quantidade|cotas }}</td>
+      <td class="num" data-rotulo="Preço médio">{{ a.preco_medio|round|int|dinheiro }}</td>
+      <td class="num" data-rotulo="Preço atual">{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço</small>{% endif %}</td>
+      <td class="num" data-rotulo="Você colocou">{{ a.custo|dinheiro }}</td>
+      <td class="num cartao-valor">{{ a.valor_atual|dinheiro }}</td>
+      <td class="num cartao-resultado">{{ a.resultado|dinheiro(true) }}</td>
+      <td class="num cartao-pct{{ ' ganho' if a.resultado > 0 else ' perda' if a.resultado < 0 }}">{{ a.resultado_pct|pct }}</td>
+      <td class="num" data-rotulo="Parte da carteira">{{ x.parte|pct(false) }}</td>
+      <td class="num" data-rotulo="Dividendos 12 meses">{{ x.dividendos|dinheiro }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% if tabela.linhas|length > 8 %}<details class="dobra mostrar-todos so-cartoes"><summary><span class="se-fechado">{{ 'Ver o outro ativo' if tabela.linhas|length == 9 else 'Ver os outros ' ~ (tabela.linhas|length - 8) ~ ' ativos' }}</span><span class="se-aberto">Mostrar só os 8 primeiros</span></summary></details>{% endif %}
+  {% elif tipo %}<p class="frase">Nenhum ativo de {{ nomes_tipo.get(tipo, tipo) }} na carteira hoje.</p>
+  {% else %}<p class="frase">Você já vendeu tudo o que tinha.</p>{% endif %}
+  {% endcall %}
+  {% endif %}
+
+  {% set r = registrar %}
+  {% call p.bloco('Lançar compra ou venda', '', 'larga-7', 'lancar') %}
+  {% if r %}<p class="lembrete">{{ icone('alerta') }}<span>Confira as cotas novas de {{ r.ticker }} no extrato da corretora e grave. O preço fica em zero porque elas não custaram nada.</span></p>{% endif %}
+  <form method="post" action="/investimentos/operacao" class="formulario">
+    <label class="campo"><span>Operação</span>
+      <select name="operacao"><option value="compra">Compra</option><option value="venda">Venda</option></select></label>
+    <label class="campo"><span>Data</span><input type="date" name="data" value="{{ r.data if r else hoje }}" required></label>
+    <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" value="{{ r.ticker if r }}" required autocapitalize="characters" autocomplete="off"></label>
+    <label class="campo"><span>Tipo</span>
+      <select name="tipo"><option value="">Automático</option>{% for t in tipos_ativo %}<option>{{ t }}</option>{% endfor %}</select></label>
+    <label class="campo"><span>Quantidade</span><input name="quantidade" inputmode="decimal" placeholder="10" value="{{ r.cotas_novas if r }}" required></label>
+    <label class="campo"><span>Preço de cada (R$)</span><input name="preco" inputmode="decimal" placeholder="25,50" value="{{ '0,00' if r }}" required></label>
+    <label class="campo"><span>Taxas (R$, opcional)</span><input name="taxas" inputmode="decimal" placeholder="0,00"></label>
+    {{ inv.corretora(corretoras) }}
+    {{ inv.conta_do_dinheiro(contas, 'Tirar o dinheiro de (na venda, pôr em)') }}
+    <button class="botao larga">Gravar operação</button>
+  </form>
+  <details class="dobra"><summary>Como lançar renda fixa e cotas de graça</summary>
+    <p class="nota">Renda fixa: escolha o tipo Renda fixa, escreva o nome no lugar do ativo (Tesouro IPCA 2035), quantidade 1 e o valor aplicado como preço. Bonificação ou desdobramento: compra com preço 0,00 e só as cotas novas.</p></details>
+  {% endcall %}
+
+  <div class="pilha larga-5">
+  {% call p.bloco('Lançar dividendo', '', '', 'lancar-provento') %}
+  <form method="post" action="/investimentos/provento" class="formulario">
+    <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" required autocapitalize="characters" autocomplete="off"></label>
+    <label class="campo"><span>Valor que caiu (R$)</span><input name="valor" inputmode="decimal" placeholder="12,34" required></label>
+    <label class="campo"><span>Tipo</span>
+      <select name="tipo">{% for t in tipos_provento %}<option>{{ t }}</option>{% endfor %}</select></label>
+    <label class="campo"><span>Data do pagamento</span><input type="date" name="data" value="{{ hoje }}" required></label>
+    {{ inv.corretora(corretoras, 'larga') }}
+    {{ inv.conta_do_dinheiro(contas, 'Pôr o dinheiro em') }}
+    <button class="botao larga">Gravar dividendo</button>
+  </form>
+  {% endcall %}
+  {% if tem_operacao %}
+  {% call p.bloco('Trazer de um arquivo', '', '', 'importar') %}
+  <p class="nota">Sua planilha ou os arquivos da B3 trazem várias compras, vendas e dividendos de uma vez.</p>
+  <p class="acao"><a class="botao secundario" href="/investimentos/importar">Importar arquivo</a></p>
+  {% endcall %}
+  {% endif %}
+  </div>
 </div>
-<datalist id="lista-ativos">{% for a in ativos %}<option value="{{ a }}">{% endfor %}</datalist>
+<datalist id="lista-ativos">{% for t, _ in ativos %}<option value="{{ t }}">{% endfor %}</datalist>
 {% endblock %}

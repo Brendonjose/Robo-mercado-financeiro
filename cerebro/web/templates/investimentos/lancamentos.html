@@ -1,71 +1,67 @@
 {% extends "base.html" %}
-{% block titulo %}Histórico de investimentos{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="{{ estatico('investimentos.css') }}">{% endblock %}
+{% import "_pecas.html" as p with context %}
+{% import "investimentos/_pecas.html" as inv with context %}
+{% block titulo %}Compras, vendas e dividendos{% endblock %}
+{% block classe %}{% endblock %}
 {% block conteudo %}
-<p class="inv-voltar"><a href="/investimentos">‹ Investimentos</a></p>
-<h1>Histórico</h1>
-<p class="sub">Todas as compras, vendas e proventos. Apagar aqui não tem volta (se foi importado, importar de novo traz de volta).</p>
-
-{% if realizados %}
-<h2>Lucro realizado nas vendas</h2>
-<div class="tabela-rolagem"><table class="tabela">
-  <thead><tr><th>Ativo</th><th class="num">Lucro realizado</th></tr></thead>
-  <tbody>{% for p in realizados %}<tr><td>{{ p.ticker }}</td><td class="num {{ 'positivo' if p.lucro_realizado > 0 else 'negativo' }}">{{ p.lucro_realizado|brl_s }}</td></tr>{% endfor %}</tbody>
-  <tfoot><tr><td>Total</td><td class="num">{{ total_realizado|brl_s }}</td></tr></tfoot>
-</table></div>
-{% endif %}
-
-<h2 id="proventos">Proventos</h2>
-{% if por_ano %}
-<div class="dois">
-  <section>
-    <h3>Por ano</h3>
-    <div class="tabela-rolagem"><table class="tabela">
-      <thead><tr><th>Ano</th><th class="num">Pagamentos</th><th class="num">Total</th></tr></thead>
-      <tbody>{% for a in por_ano %}<tr><td>{{ a.ano }}</td><td class="num">{{ a.qtd }}</td><td class="num">{{ a.valor|brl }}</td></tr>{% endfor %}</tbody>
-      <tfoot><tr><td>Total</td><td></td><td class="num">{{ total_proventos|brl }}</td></tr></tfoot>
-    </table></div>
-  </section>
-  <section>
-    <h3>Por ativo</h3>
-    <div class="tabela-rolagem"><table class="tabela">
-      <thead><tr><th>Ativo</th><th class="num">Pagamentos</th><th class="num">Total</th></tr></thead>
-      <tbody>{% for a in por_ativo %}<tr><td>{{ a.ticker or 'Sem ativo identificado' }}</td><td class="num">{{ a.qtd }}</td><td class="num">{{ a.valor|brl }}</td></tr>{% endfor %}</tbody>
-    </table></div>
-  </section>
+<div class="abertura">
+  <p><a href="/investimentos">Voltar para Investimentos</a></p>
+  <h1>Compras, vendas e dividendos</h1>
 </div>
+<form class="filtros filtros-soltos" data-filtros="#operacoes, #proventos" action="/investimentos/lancamentos">
+  {{ p.periodo(periodos, p_atual, de, ate) }}
+  {% if corretoras %}<div class="filtros-listas">{{ p.lista('corretora', [('', 'Todas as corretoras')] + corretoras|map('par')|list, corretora, 'Corretora') }}</div>{% endif %}
+</form>
+<div class="grade">
+  {% set sub_ops %}{% if operacoes %}{{ operacoes|length }} {{ 'operação' if operacoes|length == 1 else 'operações' }} no período{% endif %}{% endset %}
+  {% call p.bloco('Compras e vendas', sub_ops, 'larga-12', 'operacoes', true) %}
+  {% if operacoes %}
+  <table class="tabela cartoes operacoes">
+    <thead><tr><th scope="col">Data</th><th scope="col">Ativo</th><th scope="col">Operação</th><th scope="col">Corretora</th><th scope="col" class="num">Quantidade</th><th scope="col" class="num">Preço</th><th scope="col" class="num">Total com taxas</th><th><span class="so-leitor">Apagar</span></th></tr></thead>
+    <tbody>{% for o in operacoes %}<tr>
+      <td data-rotulo="Data">{{ o.data|data }}</td>
+      <th scope="row" class="cartao-nome"><a href="/investimentos?p=tudo&amp;ativo={{ o.ticker|urlencode }}"><b class="ativo-codigo">{{ o.ticker }}</b></a></th>
+      <td class="cartao-resultado">{{ inv.nome_operacao(o) }}</td>
+      <td data-rotulo="Corretora">{{ o.corretora or '—' }}</td>
+      <td class="num" data-rotulo="Quantidade">{{ o.quantidade|cotas }}</td>
+      <td class="num" data-rotulo="Preço">{{ o.preco|dinheiro }}</td>
+      <td class="num cartao-valor">{{ o.total|dinheiro }}</td>
+      <td class="num cartao-acao"><form method="post" action="/investimentos/operacao/{{ o.id }}/apagar" onsubmit="return confirm('Apagar esta operação? Se ela mexeu no saldo de uma conta, o dinheiro volta.')"><button class="botao-link" aria-label="Apagar operação de {{ o.ticker }} em {{ o.data|data }}">Apagar</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% if operacoes|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ operacoes|length - 12 }}</span><span class="se-aberto">Mostrar só os 12 mais novos</span></summary></details>{% endif %}
+  {% elif ha_operacoes %}<p class="frase">Nenhuma operação com este filtro. Escolha um período maior ou outra corretora.</p>
+  {% else %}{{ p.vazio('Nenhuma operação lançada ainda.', '/investimentos/importar', 'Importar investimentos') }}{% endif %}
+  {% endcall %}
 
-<details>
-  <summary>Todos os proventos ({{ proventos|length }})</summary>
-  <div class="tabela-rolagem"><table class="tabela">
-    <thead><tr><th>Pagamento</th><th>Ativo</th><th>Tipo</th><th class="num">Valor</th><th></th></tr></thead>
-    <tbody>{% for p in proventos %}
-      <tr><td>{{ p.data|data }}</td><td>{{ p.ticker or '—' }}</td><td>{{ p.tipo }}</td><td class="num">{{ p.valor|brl }}</td>
-        <td class="num"><form method="post" action="/investimentos/provento/{{ p.id }}/apagar"><button class="botao-link" aria-label="Apagar provento {{ p.id }}">apagar</button></form></td></tr>
-    {% endfor %}</tbody>
-  </table></div>
-</details>
-{% else %}
-<p class="vazio">Nenhum provento lançado.</p>
-{% endif %}
+  {% set sub_provs %}{% if proventos %}{{ proventos|length }} {{ 'pagamento' if proventos|length == 1 else 'pagamentos' }} no período{% endif %}{% endset %}
+  {% call p.bloco('Dividendos recebidos', sub_provs, 'larga-7' if realizados else 'larga-12', 'proventos', true) %}
+  <p class="bloco-link"><a href="/dividendos">Ver por mês</a></p>
+  {% if proventos %}
+  <table class="tabela cartoes operacoes">
+    <thead><tr><th scope="col">Data</th><th scope="col">Ativo</th><th scope="col">Tipo</th><th scope="col">Corretora</th><th scope="col" class="num">Valor</th><th><span class="so-leitor">Apagar</span></th></tr></thead>
+    <tbody>{% for x in proventos %}<tr>
+      <td data-rotulo="Data">{{ x.data|data }}</td>
+      <th scope="row" class="cartao-nome"><b class="ativo-codigo">{{ x.ticker or 'Sem ativo' }}</b></th>
+      <td class="cartao-resultado">{{ x.tipo }}</td>
+      <td data-rotulo="Corretora">{{ x.corretora or '—' }}</td>
+      <td class="num cartao-valor">{{ x.valor|dinheiro }}</td>
+      <td class="num cartao-acao"><form method="post" action="/investimentos/provento/{{ x.id }}/apagar" onsubmit="return confirm('Apagar este dividendo? Se ele mexeu no saldo de uma conta, o dinheiro sai de lá.')"><button class="botao-link" aria-label="Apagar dividendo de {{ x.ticker or 'ativo não identificado' }} em {{ x.data|data }}">Apagar</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% if proventos|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ proventos|length - 12 }}</span><span class="se-aberto">Mostrar só os 12 mais novos</span></summary></details>{% endif %}
+  {% elif ha_proventos %}<p class="frase">Nenhum dividendo com este filtro. Escolha um período maior ou outra corretora.</p>
+  {% else %}{{ p.vazio('Nenhum dividendo lançado ainda.', '/dividendos#importar-b3', 'Trazer da B3') }}{% endif %}
+  {% endcall %}
 
-<h2>Operações</h2>
-{% if operacoes %}
-<div class="tabela-rolagem"><table class="tabela">
-  <thead><tr><th>Data</th><th>Ativo</th><th></th><th class="num">Qtd.</th><th class="num">Preço</th><th class="num">Total</th><th></th></tr></thead>
-  <tbody>{% for o in operacoes %}
-    <tr>
-      <td>{{ o.data|data }}</td>
-      <td><strong>{{ o.ticker }}</strong><span class="inv-nome">nº {{ o.id }}{% if o.corretora %} · {{ o.corretora }}{% endif %} · {{ o.origem }}</span></td>
-      <td><span class="etiqueta {{ 'alerta' if o.operacao == 'venda' }}">{{ o.operacao }}</span></td>
-      <td class="num">{{ '%g'|format(o.quantidade)|replace('.', ',') }}</td>
-      <td class="num">{{ o.preco|brl }}</td>
-      <td class="num">{{ (o.valor + o.taxas)|brl }}</td>
-      <td class="num"><form method="post" action="/investimentos/operacao/{{ o.id }}/apagar"><button class="botao-link" aria-label="Apagar operação {{ o.id }}">apagar</button></form></td>
-    </tr>
-  {% endfor %}</tbody>
-</table></div>
-{% else %}
-<p class="vazio">Nenhuma operação lançada.</p>
-{% endif %}
+  {% if realizados %}
+  {% call p.bloco('Ganhos e perdas nas vendas', 'Desde o começo, sobre o preço médio de cada ativo', 'larga-5 ao-alto') %}
+  <table class="tabela simples">
+    <thead class="so-leitor"><tr><th scope="col">Ativo</th><th scope="col">Resultado</th></tr></thead>
+    <tbody>{% for x in realizados %}<tr><th scope="row">{{ x.ticker }}</th><td class="num">{{ x.lucro_realizado|dinheiro(true) }}</td></tr>{% endfor %}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td class="num">{{ total_realizado|dinheiro(true) }}</td></tr></tfoot>
+  </table>
+  {% endcall %}
+  {% endif %}
+</div>
 {% endblock %}

@@ -1,0 +1,63 @@
+{# Peças de Investimentos e Dividendos. Usar com:  {% import "investimentos/_pecas.html" as inv with context %} #}
+
+{# Linha de dividendo. Aceita o recebido (com data) e o previsto (só com mês), que vem sempre com a palavra "Previsto". #}
+{% macro dividendo(i, com_ativo=true) %}
+{% set previsto = not i.data %}
+<li class="conta{{ ' conta-prevista previsto' if previsto }}">
+  <span class="conta-dia">{% if previsto %}<b>{{ i.mes|mes_curto }}</b>{{ i.mes[:4] }}{% else %}<b>{{ i.data[8:10] }}</b>{{ i.data|mes_curto }}{% endif %}</span>
+  <span class="conta-texto">
+    {% if com_ativo and i.ticker %}<a href="/investimentos?ativo={{ i.ticker|urlencode }}"><span class="conta-nome">{{ i.ticker }}</span></a>{% else %}<span class="conta-nome">{% if com_ativo %}Sem ativo identificado{% else %}{{ i.tipo or 'Pagamento' }}{% endif %}</span>{% endif %}
+    <span class="conta-detalhe">{% if previsto %}<span class="etiqueta">Previsto</span>{% elif com_ativo %}{{ i.tipo }}{% else %}{{ i.data|data }}{% endif %}</span>
+  </span>
+  <span class="conta-valor">{{ i.valor|dinheiro }}</span>
+</li>
+{% endmacro %}
+
+{# Lista com as primeiras `a_vista` linhas e o resto dobrado. #}
+{% macro dividendos(itens, a_vista, com_ativo=true) %}
+<ul class="contas">{% for i in itens[:a_vista] %}{{ dividendo(i, com_ativo) }}{% endfor %}</ul>
+{% if itens|length > a_vista %}
+<details class="dobra"><summary>{{ 'Ver o outro' if itens|length == a_vista + 1 else 'Ver os outros ' ~ (itens|length - a_vista) }}</summary>
+  <ul class="contas">{% for i in itens[a_vista:] %}{{ dividendo(i, com_ativo) }}{% endfor %}</ul></details>
+{% endif %}
+{% endmacro %}
+
+{# Compra ou venda. Bonificação e desdobramento são compras sem custo. #}
+{% macro operacao(o) %}
+<li class="conta">
+  <span class="conta-dia"><b>{{ o.data[8:10] }}</b>{{ o.data|mes_curto }}</span>
+  <span class="conta-texto"><span class="conta-nome">{{ nome_operacao(o) }}</span>
+    <span class="conta-detalhe">{{ o.data|data }}, {{ o.quantidade|cotas }} {{ 'cota' if o.quantidade == 1 else 'cotas' }}{% if o.preco %} a {{ o.preco|dinheiro }}{% endif %}{% if o.corretora %}, {{ o.corretora }}{% endif %}</span></span>
+  <span class="conta-valor">{% if o.valor %}{{ o.total|dinheiro }}{% else %}Sem custo{% endif %}</span>
+</li>
+{% endmacro %}
+{% macro nome_operacao(o) %}{% if o.operacao == 'venda' %}Venda{% elif o.valor %}Compra{% else %}Cotas novas{% endif %}{% endmacro %}
+
+{# Onde o dinheiro da operação ou do dividendo entra ou sai. #}
+{% macro conta_do_dinheiro(contas, rotulo) %}
+<label class="campo larga"><span>{{ rotulo }}</span>
+  <select name="conta_id"><option value="">Não mexer no saldo</option>{% for c in contas %}<option value="{{ c.id }}">{{ c.nome }}</option>{% endfor %}</select></label>
+{% endmacro %}
+
+{% macro corretora(corretoras, classe='') %}
+<label class="campo {{ classe }}"><span>Corretora (opcional)</span>
+  <select name="corretora"><option value="">Não informar</option>{% for c in corretoras %}<option>{{ c }}</option>{% endfor %}</select></label>
+{% endmacro %}
+
+{# Arquivo da B3: onde baixar e o envio. #}
+{% macro importar_b3() %}
+<ol class="passos">
+  <li>Entre na <a href="https://www.investidor.b3.com.br" rel="noopener">Área do Investidor da B3</a> com o seu CPF. É de graça.</li>
+  <li>Abra Extratos e depois Movimentação.</li>
+  <li>Escolha o período e baixe em Excel.</li>
+  <li>Envie o arquivo aqui. O que já está lançado não entra de novo.</li>
+</ol>
+{{ envio('b3', 'Importar da B3') }}
+{% endmacro %}
+
+{% macro envio(fonte, botao) %}
+<form method="post" action="/investimentos/importar/{{ fonte }}" enctype="multipart/form-data" class="envio">
+  <label class="campo"><span>Arquivo em Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx" required></label>
+  <button class="botao">{{ botao }}</button>
+</form>
+{% endmacro %}

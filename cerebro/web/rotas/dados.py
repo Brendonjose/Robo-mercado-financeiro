@@ -30,6 +30,7 @@ ORIGENS = {"parcela": "Parcelas", "fixa": "Contas fixas", "fatura": "Faturas de 
 SITUACOES = {"atrasada": "Atrasadas", "a pagar": "A pagar", "paga": "Pagas"}
 PASSOS = {"dia": "Por dia", "mes": "Por mês", "ano": "Por ano"}
 SERIES = {"investido": "Investimentos", "total": "Investimentos + saldo", "liquido": "Total menos dívidas"}
+MEDIDAS = {"pct": "Em %", "valor": "Em R$"}
 NOMES_TIPO = {"FII": "Fundos imobiliários"}
 CORES_TIPO = {tipo: f"c{n}" for n, tipo in enumerate(inv.TIPOS_ATIVO, start=1)}
 NOTA_PREVISTO = "Estimativa, valor bruto. O mês é aproximado."
@@ -109,18 +110,22 @@ def evolucao_(p: str = "", de: str = "", ate: str = "", passo: str = "", tipo: s
             return _evolucao_total(con, serie, inicio, fim, passo)
         pontos = evolucao.serie(con, inicio, fim, passo, tipos, tickers)
         r = evolucao.rendimento(con, inicio, fim, tipos, tickers)
+    cdi = evolucao.ler_cdi() if pontos and pontos[0]["cdi"] is not None else None
     series = [{"nome": "Valor da carteira", "cor": "c1", "estilo": "area", "valores": [x["valor"] for x in pontos]},
               {"nome": "Quanto você colocou", "cor": "apoio", "estilo": "tracejada",
                "valores": [x["colocado"] for x in pontos]}]
     if pontos and pontos[0]["cdi"] is not None:
         series.append({"nome": "Se estivesse no CDI", "cor": "c3", "estilo": "linha",
                        "valores": [x["cdi"] for x in pontos]})
-    frase = None
+    nota = frase = None
+    if cdi is not None and len(cdi):
+        ultimo = str(cdi.index.max())[:10]
+        nota = f"Taxa do CDI publicada até {data_br(ultimo)}{'; depois dela, repete a última' if ultimo < pontos[-1]['data'] else ''}."
     if len(pontos) < 2:
         frase = ("Só há um ponto neste período. Escolha um período maior ou veja por dia." if pontos
-                 else "Nenhum investimento neste período.")
+                 else "Nenhum investimento com este filtro no período escolhido.")
     return _resposta({"valor": pontos[-1]["valor"] if pontos else None, "rendeu": r["valor"], "rendeu_pct": r["pct"]},
-                     frase, passo=passo, eixo=[x["data"] for x in pontos], series=series)
+                     frase, nota=nota, passo=passo, eixo=[x["data"] for x in pontos], series=series)
 
 
 @router.get("/alocacao")
@@ -134,8 +139,10 @@ def alocacao():
 
 
 @router.get("/variacao")
-def variacao(tipo: str = ""):
-    """Quanto cada ativo da carteira variou sobre o que custou, do maior ganho à maior perda."""
+def variacao(tipo: str = "", medida: str = ""):
+    """Quanto cada ativo da carteira variou sobre o que custou, do maior ganho à maior perda.
+    `medida`: pct (padrão) ou valor, o que a barra mostra e a ordem segue."""
+    medida = filtros.escolha(medida, MEDIDAS, "pct")
     with abrir() as con:
         posicoes = [x for x in carteira.calcular(con) if not (tipo in inv.TIPOS_ATIVO and x.tipo != tipo)]
     itens = [{"nome": x.ticker, "tipo": x.tipo, "pct": x.resultado_pct, "valor": x.resultado}
@@ -143,18 +150,23 @@ def variacao(tipo: str = ""):
     t = carteira.totais(posicoes)
     return _resposta({"resultado": t["resultado"], "resultado_pct": t["resultado_pct"]},
                      None if itens else "Nenhum investimento na carteira.",
-                     itens=sorted(itens, key=lambda i: (-i["pct"], i["nome"])))
+                     itens=sorted(itens, key=lambda i: (-i[medida], i["nome"])), medida=medida)
 
 
 @router.get("/dividendos")
-def dividendos_(ano: str = "", mes: str = "", tipo: str = "", ativo: str = ""):
+def dividendos_(ano: str = "", mes: str = "", tipo: str = "", ativo: str = "", passo: str = ""):
     """Recebido e previsto por mês. Sem `ano`: 5 meses antes do atual e 6 depois. `ano=tudo`: do primeiro
-    provento até o fim da previsão. `mes` (1 a 12, com `ano`): só aquele mês, com a lista do que o compõe."""
+    provento até o fim da previsão. `mes` (1 a 12, com `ano`): só aquele mês, com a lista do que o compõe.
+    `passo=ano`: uma barra por ano, sem olhar `ano` nem `mes`."""
     hoje = fin.hoje()
     n_ano, n_mes = filtros.inteiro(ano, 2000, 2100), filtros.inteiro(mes, 1, 12)
     filtro = {"tipos_ativo": [tipo] if tipo in inv.TIPOS_ATIVO else None,
               "tickers": [ativo.strip()] if ativo.strip() else None}
     itens = None
+    if passo == "ano":
+        with abrir() as con:
+            anos = dividendos.por_ano(con, hoje, **filtro)
+        return _barras_dividendos(dividendos.somar(anos), [a["ano"] for a in anos], anos, passo="ano")
     with abrir() as con:
         if n_ano:
             meses = dividendos.por_mes(con, n_ano, hoje, **filtro)
@@ -169,20 +181,24 @@ def dividendos_(ano: str = "", mes: str = "", tipo: str = "", ativo: str = ""):
         if n_ano and n_mes:
             alvo = f"{n_ano}-{n_mes:02d}"
             meses, numeros = [m for m in meses if m["mes"] == alvo], None
-            itens = _itens_do_mes(con, alvo, hoje, filtro)
+            itens = itens_do_mes(con, alvo, hoje, filtro)
     if numeros is None:
         recebido, previsto = sum(m["recebido"] for m in meses), sum(m["previsto"] for m in meses)
         numeros = {"recebido": recebido, "previsto": previsto, "total": recebido + previsto}
     extra = {} if itens is None else {"itens": itens}
+    return _barras_dividendos(numeros, [m["mes"] for m in meses], meses, **extra)
+
+
+def _barras_dividendos(numeros: dict, eixo: list[str], pontos: list[dict], **extra) -> dict:
     return _resposta(numeros, None if numeros["total"] else "Nenhum dividendo recebido ou previsto aqui.",
-                     nota=NOTA_PREVISTO if numeros["previsto"] else None, eixo=[m["mes"] for m in meses],
+                     nota=NOTA_PREVISTO if numeros["previsto"] else None, eixo=eixo,
                      series=[{"nome": nome, "cor": "c2", "estilo": estilo, "pilha": "dividendos",
-                              "valores": [m[chave] for m in meses]}
+                              "valores": [x[chave] for x in pontos]}
                              for nome, chave, estilo in (("Recebido", "recebido", "cheia"),
                                                          ("Previsto", "previsto", "previsto"))], **extra)
 
 
-def _itens_do_mes(con, mes: str, hoje: date, filtro: dict) -> list[dict]:
+def itens_do_mes(con, mes: str, hoje: date, filtro: dict) -> list[dict]:
     recebidos = [{**r, "situacao": "recebido"} for r in dividendos.recebidos(con, f"{mes}-01", f"{mes}-31", **filtro)]
     faltam = 12 * (int(mes[:4]) - hoje.year) + int(mes[5:]) - hoje.month + 1
     previstos = [{**r, "situacao": "previsto"} for r in dividendos.previstos(con, hoje, max(faltam, 0), **filtro)

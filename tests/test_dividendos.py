@@ -134,3 +134,29 @@ def test_ano_seguinte_inteiro(con):
     _eventos(con, "BBAS3", {"2025-08-21": 0.50, "2026-03-10": 0.10})
     assert dividendos.ano(con, 2027, hoje=HOJE) == {"recebido": 0, "previsto": 600, "total": 600}
     assert dividendos.ano(con, 2025, hoje=HOJE)["previsto"] == 0
+
+
+# ---------------------------------------------------------------- resumos da tela Dividendos
+def test_resumos_fecham_com_o_ano(con):
+    banco.registrar_operacao(con, "2025-01-10", "BBAS3", "compra", 100, 2000)
+    banco.registrar_operacao(con, "2025-01-10", "HGLG11", "compra", 10, 15000, tipo="FII")
+    con.execute("INSERT INTO inv_eventos_cota VALUES ('BBAS3', '2025-12-10', 'dividendo', 0.4)")
+    con.commit()
+    banco.registrar_provento(con, "2026-03-10", "BBAS3", "JCP", 1_000)
+    banco.registrar_provento(con, "2026-04-10", None, "Dividendo", 5_000)
+    banco.registrar_provento(con, "2026-05-10", "HGLG11", "Rendimento", 2_000)
+    banco.registrar_provento(con, "2025-05-10", "HGLG11", "Rendimento", 300)
+    hoje = "2026-12-22"
+    r = dividendos.do_ano(con, 2026, hoje)
+    linhas = dividendos.por_ativo(r["recebidos"], r["previstos"])
+    assert [(x["ticker"], x["recebido"], x["previsto"], x["total"]) for x in linhas] == [
+        ("BBAS3", 1_000, 4_000, 5_000), ("HGLG11", 2_000, 0, 2_000), (None, 5_000, 0, 5_000)]   # sem ativo por último
+    assert dividendos.somar(linhas) == dividendos.ano(con, 2026, hoje) == {"recebido": 8_000, "previsto": 4_000, "total": 12_000}
+    assert [(x["tipo"], x["valor"], x["qtd"]) for x in dividendos.por_tipo(r["recebidos"])] == [
+        ("Dividendo", 5_000, 1), ("Rendimento", 2_000, 1), ("JCP", 1_000, 1)]
+    assert [x["ano"] for x in dividendos.por_ano(con, hoje)] == ["2025", "2026", "2027"]
+    assert dividendos.por_ano(con, hoje)[1] == {"ano": "2026", **dividendos.ano(con, 2026, hoje)}
+    tudo = dividendos.do_ano(con, None, hoje)
+    meses = dividendos.por_mes(con, None, hoje)
+    assert dividendos.somar(dividendos.por_ativo(**tudo))["total"] == sum(m["recebido"] + m["previsto"] for m in meses)
+    assert dividendos.por_ano(con, hoje, tickers=["XXXX3"]) == []

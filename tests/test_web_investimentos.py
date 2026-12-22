@@ -1,0 +1,277 @@
+"""Telas Investimentos e Dividendos: mesmos números dos cálculos, filtros, avisos e formulários."""
+
+import re
+
+import pytest
+
+from cerebro.financas import banco as fin
+from cerebro.investimentos import banco as inv, carteira, dividendos, evolucao
+from cerebro.web.rotas import investimentos as rota
+from comum.dinheiro import brl
+from tests.test_web import HOJE, _investir, _texto, con, site  # noqa: F401  (con e site são fixtures)
+
+FIXO = "Estimativa, valor bruto. O mês é aproximado."
+PAGINAS = ["/investimentos", "/investimentos/lancamentos", "/investimentos/importar", "/dividendos"]
+
+
+def _bloco(html: str, id_: str) -> str:
+    return re.search(rf'<section[^>]*id="{id_}".*?</section>', html, re.S)[0]
+
+
+def _evento(con, ticker, dia, valor, tipo="dividendo"):  # noqa: F811
+    con.execute("INSERT INTO inv_eventos_cota (ticker, data, tipo, valor) VALUES (?, ?, ?, ?)", (ticker, dia, tipo, valor))
+    con.commit()
+
+
+@pytest.fixture
+def cheia(con):  # noqa: F811
+    """Uma ação que ganha, um FII que perde, dividendos com e sem ativo, e previsão para dezembro."""
+    _investir(con)                                                      # ALFA3: 100 x 20 -> 25
+    _investir(con, "OMIC11", preco=10_000, hoje=9_000, qtd=10, tipo="FII")
+    _evento(con, "ALFA3", "2025-12-28", 0.5)
+    _evento(con, "OMIC11", "2026-03-10", 1)
+    inv.registrar_provento(con, "2026-03-20", "OMIC11", "Rendimento", 1_000)
+    inv.registrar_provento(con, "2026-11-20", "ALFA3", "JCP", 7_000)
+    inv.registrar_provento(con, "2026-11-25", None, "Dividendo", 900)
+    inv.registrar_provento(con, "2025-06-20", "ALFA3", "Dividendo", 3_300)
+    return con
+
+
+# ---------------------------------------------------------------- abrir
+def test_paginas_vazias(site):  # noqa: F811
+    for url in PAGINAS + ["/investimentos?ativo=NADA3&tipo=xx&p=yy&ordem=zz", "/dividendos?ano=xx&mes=99&tipo=zz&ativo=NADA3",
+                          "/dividendos?ano=2024&mes=2024-13", "/dividendos?ano=0", "/investimentos/lancamentos?corretora=zz&p=datas&de=xx",
+                          "/investimentos?registrar=ALFA3&dia=zz"]:
+        r = site.get(url)
+        assert r.status_code == 200, url
+        assert 'class="largura conteudo antiga"' not in r.text, url     # visual novo
+    assert "Nenhuma operação lançada" in _texto(site.get("/investimentos").text)
+    assert "/investimentos/importar" in site.get("/investimentos").text
+    t = _texto(site.get("/dividendos").text)
+    assert "Nenhum dividendo" in t and "Movimentação" in t
+
+
+def test_menu_e_inicio_levam_as_paginas(site, cheia):  # noqa: F811
+    html = site.get("/").text
+    nav = re.search(r'<nav class="menu".*?</nav>', html, re.S)[0]
+    assert 'href="/dividendos"' in nav
+    assert 'href="/dividendos"' in _bloco(html, "dividendos") and 'href="/investimentos"' in _bloco(html, "alocacao")
+
+
+# ---------------------------------------------------------------- Investimentos
+def test_topo_e_tabela_iguais_ao_calculo(site, cheia):  # noqa: F811
+    html = site.get("/investimentos").text
+    pos = carteira.calcular(cheia)
+    tot = carteira.totais(pos)
+    assert _texto(re.search(r'<p class="topo-numero">(.*?)</p>', html, re.S)[1]).strip() == brl(tot["valor_atual"])
+    t = _texto(_bloco(html, "carteira"))
+    for p in pos:
+        for v in (p.valor_atual, p.custo, p.cotacao, round(p.preco_medio)):
+            assert brl(v) in t, (p.ticker, v)
+        assert brl(p.resultado, sinal=True) in t
+    assert "+25,0%" in t and "−10,0%" in t and "73,5%" in t and "26,5%" in t
+    assert brl(7_000) in t and brl(1_000) in t                          # dividendos em 12 meses de cada um
+    assert "22/12/2026" in t                                            # data do preço
+
+
+def test_tabela_ordenada_pelo_endereco(site, cheia):  # noqa: F811
+    def ordem(q):
+        html = _bloco(site.get(f"/investimentos?{q}").text, "carteira")
+        corpo = re.search(r"<tbody>.*?</tbody>", html, re.S)[0]
+        return re.findall(r'<b class="ativo-codigo">(\w+)</b>', corpo), html
+    assert ordem("")[0] == ["ALFA3", "OMIC11"]                          # maior valor primeiro
+    assert ordem("ordem=valor-asc")[0] == ["OMIC11", "ALFA3"]
+    assert ordem("ordem=ativo-desc")[0] == ["OMIC11", "ALFA3"]
+    assert ordem("ordem=pct-asc")[0] == ["OMIC11", "ALFA3"]
+    lista, html = ordem("ordem=quantidade-asc")
+    assert lista == ["OMIC11", "ALFA3"]
+    assert re.findall(r'aria-sort="(\w+)"', html) == ["ascending"]
+    assert 'data-escolhe="ordem=quantidade-desc"' in html               # tocar de novo inverte
+    assert ordem("tipo=FII")[0] == ["OMIC11"]
+
+
+def test_ativo_sem_preco_fica_no_fim_da_ordem(site, con):  # noqa: F811
+    _investir(con)
+    inv.registrar_operacao(con, "2026-01-05", "BETA4", "compra", 1, 100)
+    for sentido in ("asc", "desc"):
+        html = _bloco(site.get(f"/investimentos?ordem=preco-{sentido}").text, "carteira")
+        assert re.findall(r'<b class="ativo-codigo">(\w+)</b>', html)[-1] == "BETA4", sentido
+
+
+def test_ativo_escolhido_mostra_o_que_e_dele(site, cheia):  # noqa: F811
+    inv.registrar_operacao(cheia, "2026-02-10", "OMIC11", "compra", 1, 9_800)
+    html = site.get("/investimentos?ativo=OMIC11").text
+    assert re.search(r'<option value="OMIC11" selected', html)
+    t = _texto(_bloco(html, "ativo"))
+    assert "OMIC11" in t and "10/02/2026" in t and brl(9_800) in t and brl(1_000) in t
+    assert "ALFA3" not in t and brl(7_000) not in t
+    assert "Previsto" in t                                              # março de 2027
+    assert "hidden" in re.search(r'<section[^>]*id="ativo"[^>]*>', site.get("/investimentos").text)[0]
+    # vendido por inteiro continua com histórico
+    inv.registrar_operacao(cheia, "2026-06-10", "ALFA3", "venda", 100, 2_600)
+    html = site.get("/investimentos?ativo=ALFA3").text
+    assert "ALFA3 (vendido)" in _texto(html) and brl(2_600) in _texto(_bloco(html, "ativo"))
+
+
+def test_evolucao_diz_ate_quando_vai_o_cdi(site, cheia, monkeypatch):  # noqa: F811
+    import pandas as pd
+    monkeypatch.setattr(evolucao, "ler_cdi", lambda: pd.Series([.0005], index=pd.to_datetime(["2026-12-03"])))
+    d = site.get("/dados/evolucao?ativo=ALFA3").json()
+    assert "CDI" in d["nota"] and "03/12/2026" in d["nota"] and "repete" in d["nota"]
+    assert [s["nome"] for s in d["series"]] == ["Valor da carteira", "Quanto você colocou", "Se estivesse no CDI"]
+    monkeypatch.setattr(evolucao, "ler_cdi", lambda: None)
+    assert site.get("/dados/evolucao").json()["nota"] is None
+
+
+def test_variacao_em_reais_ou_porcentagem(site, cheia):  # noqa: F811
+    _investir(cheia, "MINI3", preco=100, hoje=200, qtd=1)
+    d = site.get("/dados/variacao").json()
+    assert d["medida"] == "pct" and [i["nome"] for i in d["itens"]] == ["MINI3", "ALFA3", "OMIC11"]
+    d = site.get("/dados/variacao?medida=valor").json()
+    assert d["medida"] == "valor" and [i["nome"] for i in d["itens"]] == ["ALFA3", "MINI3", "OMIC11"]
+    assert site.get("/dados/variacao?medida=xx&tipo=FII").json()["medida"] == "pct"
+
+
+def test_texto_do_usuario_escapado(site, con):  # noqa: F811
+    ruim = '<img src=x onerror=alert(1)>'
+    inv.registrar_operacao(con, "2026-01-05", ruim, "compra", 1, 1_000, tipo="Renda fixa", nome=ruim, corretora=ruim)
+    fin.salvar_conta(con, "<b>Conta</b>", "corrente", 0)
+    for url in PAGINAS + ["/investimentos?ativo=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E"]:
+        html = site.get(url).text
+        assert "<img" not in html.lower() and "<b>Conta" not in html, url
+
+
+# ---------------------------------------------------------------- desdobramento
+def test_aviso_de_desdobramento(site, con):  # noqa: F811
+    _investir(con)
+    assert "Desdobramento" not in _texto(site.get("/investimentos").text)
+    _evento(con, "ALFA3", "2026-05-12", 2, "desdobramento")
+    html = site.get("/investimentos").text
+    assert "Desdobramento de ALFA3 em 12/05/2026" in _texto(html)
+    link = re.search(r'href="(/investimentos\?registrar=[^"]+)"', html)[1].replace("&amp;", "&")
+    form = _bloco(site.get(link).text, "lancar")
+    assert 'value="ALFA3"' in form and 'value="100"' in form and 'value="2026-05-12"' in form and 'value="0,00"' in form
+    r = site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "100", "preco": "0,00",
+                                                   "data": "2026-05-12"}, follow_redirects=False)
+    assert "erro" not in r.headers["location"]
+    assert "Desdobramento de" not in _texto(site.get("/investimentos").text)
+
+
+# ---------------------------------------------------------------- formulários com conta
+def test_operacao_com_conta_mexe_no_saldo(site, con):  # noqa: F811
+    corrente = fin.salvar_conta(con, "Banco Azul", "corrente", 100_000)
+    corretora = fin.salvar_conta(con, "Corretora Um", "carteira", 0)
+    cartao = fin.salvar_conta(con, "Cartão Roxo", "cartao", 0)
+    saldo = lambda i: fin.conta(con, i)["saldo"] if "saldo" in fin.conta(con, i) else \
+        next(c["saldo"] for c in fin.contas(con) if c["id"] == i)       # noqa: E731
+    html = site.get("/investimentos").text
+    form, prov = _bloco(html, "lancar"), _bloco(html, "lancar-provento")
+    assert "Tirar o dinheiro de" in _texto(form) and "Pôr o dinheiro em" in _texto(prov)
+    for f in (form, prov):
+        opcoes = re.search(r'<select name="conta_id".*?</select>', f, re.S)[0]
+        assert re.search(r'<option value="">Não mexer no saldo', opcoes)
+        assert "Banco Azul" in opcoes and "Corretora Um" in opcoes and "Cartão Roxo" not in opcoes
+    op = {"operacao": "compra", "ticker": "ALFA3", "quantidade": "10", "preco": "20,00", "taxas": "1,00", "data": "2026-12-01"}
+    site.post("/investimentos/operacao", data=op)
+    assert saldo(corrente) == 100_000                                   # padrão: não mexe
+    r = site.post("/investimentos/operacao", data={**op, "conta_id": corrente}, follow_redirects=False)
+    assert "erro" not in r.headers["location"] and saldo(corrente) == 79_900
+    r = site.post("/investimentos/provento", data={"ticker": "ALFA3", "valor": "12,34", "tipo": "JCP", "data": "2026-12-02",
+                                                   "conta_id": corretora}, follow_redirects=False)
+    assert "erro" not in r.headers["location"] and saldo(corretora) == 1_234
+    antes = len(inv.operacoes(con))
+    for ruim in (cartao, "999", "abc", "-1"):
+        r = site.post("/investimentos/operacao", data={**op, "conta_id": ruim}, follow_redirects=False)
+        assert "erro=1" in r.headers["location"], ruim
+    assert len(inv.operacoes(con)) == antes
+
+
+# ---------------------------------------------------------------- lançamentos
+def test_lancamentos_por_corretora_e_periodo(site, con):  # noqa: F811
+    inv.registrar_operacao(con, "2024-06-03", "ALFA3", "compra", 10, 2_000, corretora="XP")
+    inv.registrar_operacao(con, "2026-11-03", "BETA4", "compra", 10, 1_000, taxas=50, corretora="Rico")
+    inv.registrar_operacao(con, "2026-11-04", "BETA4", "venda", 5, 1_000, taxas=50, corretora="Rico")
+    inv.registrar_provento(con, "2026-11-10", "BETA4", "JCP", 777, corretora="Rico")
+    linhas = lambda q: _texto(_bloco(site.get(f"/investimentos/lancamentos?{q}").text, "operacoes"))    # noqa: E731
+    assert "BETA4" in linhas("") and "ALFA3" not in linhas("")          # padrão: 1 ano
+    assert "ALFA3" in linhas("p=tudo") and "BETA4" in linhas("p=tudo")
+    t = linhas("p=tudo&corretora=XP")
+    assert "ALFA3" in t and "BETA4" not in t
+    assert "Nenhuma operação" in linhas("corretora=XP")
+    assert brl(10_050) in linhas("") and brl(4_950) in linhas("")       # taxa soma na compra e sai da venda
+    html = site.get("/investimentos/lancamentos").text
+    assert brl(777) in _texto(_bloco(html, "proventos"))
+    assert "/investimentos/operacao/2/apagar" in html and "/investimentos/provento/1/apagar" in html
+
+
+# ---------------------------------------------------------------- Dividendos
+def test_total_do_ano_igual_ao_calculo(site, cheia):  # noqa: F811
+    r = dividendos.ano(cheia, 2026, HOJE)
+    assert r == {"recebido": 8_900, "previsto": 5_000, "total": 13_900}
+    html = site.get("/dividendos").text
+    topo = _texto(re.search(r'<section class="topo".*?</section>', html, re.S)[0])
+    for v in r.values():
+        assert brl(v) in topo
+    assert "Recebido em 2026" in topo and "Previsto até dezembro" in topo
+    assert site.get("/dados/dividendos?ano=2026").json()["numeros"] == r
+    t = _texto(_bloco(html, "por-ativo"))
+    assert brl(8_900) in t and brl(5_000) in t and brl(13_900) in t     # o rodapé fecha com o ano
+    anos = site.get("/dados/dividendos?passo=ano").json()
+    assert anos["passo"] == "ano" and anos["eixo"] == ["2025", "2026", "2027"]
+    assert [s["valores"][1] for s in anos["series"]] == [8_900, 5_000]
+
+
+def test_aviso_e_linha_sem_ativo(site, con):  # noqa: F811
+    _investir(con)
+    inv.registrar_provento(con, "2026-02-14", "ALFA3", "Dividendo", 1_000)
+    inv.registrar_provento(con, "2026-02-10", None, "JCP", 900)
+    html = site.get("/dividendos").text
+    t = _texto(html)
+    assert "Último provento lançado em 14/02/2026" in t
+    assert 'href="#importar-b3"' in html and "Área do Investidor" in t and "Extratos" in t and "Movimentação" in t
+    assert 'action="/investimentos/importar/b3"' in html
+    linha = _texto(_bloco(html, "por-ativo"))
+    assert "Sem ativo identificado" in linha and brl(900) in linha and brl(1_900) in linha
+    assert "Sem ativo identificado" not in _texto(_bloco(site.get("/dividendos?ativo=ALFA3").text, "por-ativo"))
+    inv.registrar_provento(con, "2026-12-14", "ALFA3", "Dividendo", 1_000)
+    assert "Último provento lançado" not in _texto(site.get("/dividendos").text)
+
+
+def test_previsto_tem_rotulo_e_texto_fixo(site, cheia):  # noqa: F811
+    html = site.get("/dividendos").text
+    assert FIXO in _texto(html)
+    item = re.search(r'<li class="conta[^"]*previsto.*?</li>', _bloco(html, "mes"), re.S)[0]
+    assert "Previsto" in _texto(item) and "ALFA3" in item and brl(5_000) in _texto(item)
+    d = site.get("/dados/dividendos?ano=2026").json()
+    assert d["series"][1]["nome"] == "Previsto" and d["series"][1]["estilo"] == "previsto" and d["nota"] == FIXO
+
+
+def test_mes_escolhido(site, cheia):  # noqa: F811
+    for q in ("ano=2026&mes=11", "ano=2026&mes=2026-11"):
+        b = _bloco(site.get(f"/dividendos?{q}").text, "mes")
+        t = _texto(b)
+        assert "novembro" in t.lower() and brl(7_000) in t and brl(900) in t and brl(1_000) not in t, q
+        assert 'data-passo="-1"' in b and 'data-passo="1"' in b
+    assert "dezembro de 2025" in _texto(_bloco(site.get("/dividendos?ano=2025").text, "mes")).lower()
+
+
+def test_filtros_combinados(site, cheia):  # noqa: F811
+    def blocos(q):
+        html = site.get(f"/dividendos?{q}").text
+        return _texto(_bloco(html, "por-ativo")), _texto(_bloco(html, "por-tipo"))
+    ativo, tipo = blocos("ano=2026&tipo=FII")
+    assert "OMIC11" in ativo and "ALFA3" not in ativo and "Rendimento" in tipo and "JCP" not in tipo
+    ativo, tipo = blocos("ano=2025&ativo=ALFA3")
+    assert brl(3_300) in ativo and brl(7_000) not in ativo and "Dividendo" in tipo
+    assert "Nenhum dividendo" in blocos("ano=2025&tipo=FII")[0]
+    ativo, _ = blocos("ano=tudo")
+    assert brl(7_000 + 3_300) in ativo and "OMIC11" in ativo
+    n = site.get("/dados/dividendos?ano=2026&tipo=Ações&ativo=ALFA3&mes=2026-11").json()
+    assert n["numeros"] == dividendos.ano(cheia, 2026, HOJE, ["Ações"], ["ALFA3"]) and len(n["eixo"]) == 12
+    v = site.get("/investimentos?tipo=FII&ordem=ativo-asc&p=30d").text
+    assert re.search(r'<option value="FII" selected', v) and re.search(r'value="30d"[^>]*checked', v)
+    assert "ALFA3" not in _texto(_bloco(v, "carteira"))
+
+
+def test_quantidade_por_extenso():
+    assert [rota.cotas(q) for q in (10, 1234567, 0.5, 12.345678)] == ["10", "1.234.567", "0,5", "12,345678"]

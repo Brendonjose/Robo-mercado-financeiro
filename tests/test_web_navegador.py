@@ -21,7 +21,7 @@ from tests.test_web import HOJE, con, site  # noqa: F401  (fixtures)
 
 NODE = shutil.which("node")
 ESTATICOS = Path(__file__).parents[1] / "cerebro" / "web" / "static"
-ROTEIRO = Path(__file__).with_name("navegador_inicio.js")
+ROTEIROS = Path(__file__).parent
 
 pytestmark = pytest.mark.skipif(not NODE, reason="Node não instalado")
 
@@ -66,11 +66,28 @@ def _semear(con):  # noqa: F811
     con.commit()
 
 
-def test_inicio_no_navegador(con, endereco):  # noqa: F811
+def _rodar(roteiro: Path, endereco: str):
     if subprocess.run([NODE, "-e", "require('playwright')"], env=_ambiente(), capture_output=True).returncode:
         pytest.skip("Playwright não instalado")
-    _semear(con)
-    r = subprocess.run([NODE, str(ROTEIRO), endereco], env=_ambiente(), capture_output=True, text=True, timeout=90)
+    r = subprocess.run([NODE, str(roteiro), endereco], env=_ambiente(), capture_output=True, text=True, timeout=90)
     if r.returncode == 77:
         pytest.skip("navegador não abriu: " + r.stdout[:200])
     assert r.returncode == 0, "\n" + r.stdout + r.stderr
+
+
+def test_inicio_no_navegador(con, endereco):  # noqa: F811
+    _semear(con)
+    _rodar(ROTEIROS / "navegador_inicio.js", endereco)
+
+
+def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
+    for n in range(10):                             # AAAA3 rende mais, JJJJ3 perde; os dois últimos são FII
+        ticker, tipo = f"{chr(65 + n) * 4}{'11' if n > 7 else '3'}", "FII" if n > 7 else "Ações"
+        inv.registrar_operacao(con, "2025-02-03", ticker, "compra", 10 + n, 2_000, tipo=tipo, corretora="Rico")
+        con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte) VALUES (?, ?, ?, 'yahoo')",
+                    (ticker, HOJE.isoformat(), 2_900 - 150 * n))
+        for mes in range(1, 12):
+            con.execute("INSERT INTO inv_eventos_cota VALUES (?, ?, 'dividendo', 0.2)", (ticker, f"2026-{mes:02d}-05"))
+            inv.registrar_provento(con, f"2026-{mes:02d}-10", ticker, "Dividendo", 100 * (n + 1) + mes)
+    con.commit()
+    _rodar(ROTEIROS / "navegador_investimentos.js", endereco)

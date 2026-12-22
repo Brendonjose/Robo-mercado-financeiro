@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Iterator
 
 from cerebro.investimentos import banco
@@ -130,6 +130,65 @@ def alocacao(posicoes: list[Posicao]) -> list[dict]:
         v = sum(p.valor_atual for p in posicoes if p.quantidade > 0 and p.tipo == tipo)
         if v:
             saida.append({"tipo": tipo, "valor": v, "pct": 100 * v / total})
+    return saida
+
+
+def participacao(posicoes: list[Posicao]) -> dict[str, float]:
+    """{ticker: quanto ele pesa, em %, no valor atual das posições dadas}."""
+    total = sum(p.valor_atual for p in posicoes) or 1
+    return {p.ticker: 100 * p.valor_atual / total for p in posicoes}
+
+
+def total_da_operacao(op) -> int:
+    """Dinheiro que saiu na compra (com taxas) ou que entrou na venda (já sem elas)."""
+    taxas = int(op["taxas"] or 0)
+    return op["valor"] + taxas if op["operacao"] == "compra" else op["valor"] - taxas
+
+
+# ---------------------------------------------------------------- desdobramentos
+DIAS_ANTES = 10         # a cota nova pode ter sido lançada um pouco antes da data que o Yahoo informa
+DIAS_JUNTAS = 45        # cotas que entraram em partes (uma por corretora) contam somadas até aqui
+
+
+def desdobramentos_pendentes(con) -> list[dict]:
+    """Desdobramentos e bonificações que o Yahoo mostra e a pessoa não lançou, em ativos que ela ainda tem.
+
+    Lançar = compra a preço zero com as cotas novas; cada uma vale para um evento só.
+    [{"ticker", "data", "fator" (2 = uma cota virou duas), "cotas_novas"}]. No grupamento (fator menor
+    que 1) `cotas_novas` é None: ainda não há como lançar."""
+    pos: dict[str, Posicao] = {}
+    gratis: dict[str, list] = {}
+    for op, p in percorrer(con, pos):
+        if op["operacao"] == "compra" and op["valor"] == 0:
+            gratis.setdefault(p.ticker, []).append((op["data"], float(op["quantidade"])))
+    saida = []
+    for r in con.execute("SELECT ticker, data, valor FROM inv_eventos_cota WHERE tipo = 'desdobramento' "
+                         "ORDER BY data, ticker"):
+        p, fator = pos.get(r["ticker"]), r["valor"]
+        if p is None or p.quantidade <= 0 or fator == 1:
+            continue
+        dia = date.fromisoformat(r["data"])
+        vespera, inicio, fim = ((dia + timedelta(days=n)).isoformat() for n in (-1, -DIAS_ANTES, DIAS_JUNTAS))
+        livres = [g for g in gratis.get(p.ticker, []) if g[0] >= inicio]
+        antes = p.quantidade_em(vespera) - sum(q for d, q in livres if d <= vespera)
+        esperado = antes * (fator - 1)
+        evento = {"ticker": p.ticker, "data": r["data"], "fator": fator, "cotas_novas": None}
+        if fator < 1:
+            if antes > 0:
+                saida.append(evento)
+            continue
+        if int(esperado + 1e-6) < 1:        # não tinha cotas no dia, ou só daria uma fração
+            continue
+
+        def serve(q: float) -> bool:        # a sobra de cota vira dinheiro, por isso a folga
+            return abs(q - esperado) < max(1, .02 * esperado)
+
+        juntas = [g for g in livres if g[0] <= fim]
+        usadas = next(([g] for g in livres if serve(g[1])), None) or (juntas if serve(sum(q for _, q in juntas)) else [])
+        for g in usadas:
+            gratis[p.ticker].remove(g)
+        if not usadas:
+            saida.append({**evento, "cotas_novas": int(esperado + 1e-6)})
     return saida
 
 

@@ -89,6 +89,7 @@
   {% set sub_dividendos %}{% if dividendos_12m or dividendos_proximo.previsto %}Recebeu {{ dividendos_12m|dinheiro }} em 12 meses. Previsto para {{ ano + 1 }}: {{ dividendos_proximo.previsto|dinheiro }}{% endif %}{% endset %}
   {% call p.bloco('Dividendos', sub_dividendos, 'larga-7', 'dividendos') %}
   {% if sub_dividendos %}
+  <p class="bloco-link"><a href="/dividendos">Ver dividendos</a></p>
   {{ p.aviso_provento(provento_antigo, 'O que entrou depois não aparece aqui.') }}
   {{ p.grafico('barras', '/dados/dividendos', 'grafico-dividendos', 'Dividendos recebidos e previstos por mês', 260) }}
   {% else %}
@@ -98,7 +99,8 @@
 
   {% set sub_alocacao %}{% if tem_carteira %}Total de {{ investido.valor_atual|dinheiro }}{% endif %}{% endset %}
   {% call p.bloco('Onde está investido', sub_alocacao, 'larga-5 estica', 'alocacao') %}
-  {% if tem_carteira %}{{ p.grafico('alocacao', '/dados/alocacao', 'grafico-alocacao', 'Quanto há em cada tipo de investimento') }}
+  {% if tem_carteira %}<p class="bloco-link"><a href="/investimentos">Ver carteira</a></p>
+  {{ p.grafico('alocacao', '/dados/alocacao', 'grafico-alocacao', 'Quanto há em cada tipo de investimento') }}
   {% else %}{{ p.vazio('A divisão entre ações, fundos e renda fixa aparece depois da primeira compra.', '/investimentos#lancar', 'Lançar uma compra') }}{% endif %}
   {% endcall %}
 
