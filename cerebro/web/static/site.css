@@ -238,6 +238,7 @@ select {
 .dica b { font-weight: 700; }
 .nota { color: var(--apoio); font-size: 14px; line-height: 1.45; margin-top: 12px; max-width: 75ch; }
 .frase { color: var(--apoio); padding: 22px 20px; border-radius: 14px; background: var(--fundo); }
+.frase-troca { margin-top: 14px; padding: 12px 16px; }
 .botao-texto { border: 0; background: none; padding: 0; color: var(--link); font-weight: 600; cursor: pointer; text-decoration: underline; }
 .lembrete { display: flex; gap: 10px; margin-top: 16px; padding: 12px 16px; border-radius: 14px; background: var(--atencao-suave); font-size: 14px; line-height: 1.45; }
 .lembrete .icone { width: 20px; height: 20px; color: var(--atencao); }

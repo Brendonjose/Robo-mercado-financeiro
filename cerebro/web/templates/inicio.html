@@ -24,7 +24,7 @@
         {%- if contas_com_saldo %}Em {{ contas_com_saldo }} {{ 'conta' if contas_com_saldo == 1 else 'contas' }}, sem os cartões{% else %}Nenhum saldo informado{% endif -%}
       {% endcall %}
       {% call p.numero('Dividendos de ' ~ mes_atual|mes, dividendos_mes.recebido) %}
-        {%- if dividendos_mes.previsto %}Previsto: mais {{ dividendos_mes.previsto|dinheiro }}{% elif dividendos_mes.recebido %}Já recebidos{% else %}Nada recebido até agora{% endif -%}
+        {%- if dividendos_mes.previsto %}Previsto: mais {{ dividendos_mes.previsto|dinheiro }} (estimativa){% elif dividendos_mes.recebido %}Já recebidos{% else %}Nada recebido até agora{% endif %}{% if provento_antigo %}. Último provento lançado em {{ provento_antigo|data }}{% endif -%}
       {% endcall %}
     </div>
   </div>
@@ -37,8 +37,8 @@
   {% set nota_lista %}{% set n = lista.a_vista|length + lista.restante|length %}{% if n %}{{ n }} {{ 'conta, faltam' if n == 1 else 'contas, faltam' }} {{ lista_total.falta|dinheiro }}{% elif lista.pagas %}Total de {{ lista_total.total|dinheiro }}{% endif %}{% endset %}
   {% call p.bloco('A pagar em ' ~ mes|mes, nota_lista, 'larga-7', 'a-pagar', true) %}
   <nav class="passador" aria-label="Escolher o mês">
-    <a class="botao-icone" data-filtro href="/?mes={{ mes_antes }}" aria-label="Mês anterior, {{ mes_antes|mes }}" title="{{ mes_antes|mes|capitalize }}">{{ icone('antes') }}</a>
-    <a class="botao-icone" data-filtro href="/?mes={{ mes_depois }}" aria-label="Mês seguinte, {{ mes_depois|mes }}" title="{{ mes_depois|mes|capitalize }}">{{ icone('depois') }}</a>
+    <a class="botao-icone" data-filtro data-passo="-1" href="/?mes={{ mes_antes }}" aria-label="Mês anterior, {{ mes_antes|mes }}" title="{{ mes_antes|mes|capitalize }}">{{ icone('antes') }}</a>
+    <a class="botao-icone" data-filtro data-passo="1" href="/?mes={{ mes_depois }}" aria-label="Mês seguinte, {{ mes_depois|mes }}" title="{{ mes_depois|mes|capitalize }}">{{ icone('depois') }}</a>
   </nav>
   {% if mes != mes_atual %}<p class="passador-hoje"><a data-filtro href="/?mes={{ mes_atual }}">Voltar para {{ mes_atual|mes }}</a></p>{% endif %}
   {% if lista.a_vista or lista.pagas %}

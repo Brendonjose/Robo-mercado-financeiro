@@ -37,10 +37,10 @@
 </label>
 {% endmacro %}
 
-{# Período: os botões e, em "Escolher datas", os dois campos de data. #}
-{% macro periodo(periodos, p, de='', ate='') %}
+{# Período: os botões e, em "Escolher datas", os dois campos de data. Datas apagadas voltam ao `padrao`. #}
+{% macro periodo(periodos, p, de='', ate='', padrao='1a') %}
 {{ chips('p', periodos, p, 'Período') }}
-<div class="datas" data-so-se="p=datas"{% if p != 'datas' %} hidden{% endif %}>
+<div class="datas" data-so-se="p=datas" data-padrao="{{ padrao }}"{% if p != 'datas' %} hidden{% endif %}>
   <label>De <input type="date" name="de" value="{{ de }}"></label>
   <label>Até <input type="date" name="ate" value="{{ ate }}"></label>
 </div>

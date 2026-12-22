@@ -7,7 +7,8 @@
      data-fixo      o filtro não busca de novo (só redesenha)
    <form data-filtros="#a, #b"> filtra o que está nesses blocos (sem valor: a página toda): atualiza o
      endereço, os gráficos, os números e os blocos com data-troca, sem recarregar.
-   <a data-filtro href="?mes=2027-01"> dentro do alvo aplica no formulário os campos do link.
+   <a data-filtro href="?mes=2027-01"> dentro do alvo aplica no formulário os campos do link. Com
+     data-passo="1" (ou -1) um toque antes da resposta anterior anda mais um mês, em vez de se perder.
    data-valor="chave" e data-pct="chave" recebem `numeros[chave]` do gráfico do mesmo data-bloco,
      ou do gráfico cujo caminho está em data-de="/dados/...".
    data-se="chave" some quando o número não existe; data-so-se="p=datas" aparece só com esse filtro.
@@ -53,6 +54,11 @@
   }
   const mesCurto = (d, emDuasLinhas) => MESES[+d.slice(5, 7) - 1]
     + (d.slice(5, 7) !== '01' ? '' : emDuasLinhas ? '\n' + d.slice(0, 4) : '/' + d.slice(2, 4));
+
+  function somarMeses(mes, quantos) {         // AAAA-MM
+    const total = +mes.slice(0, 4) * 12 + +mes.slice(5, 7) - 1 + quantos;
+    return Math.floor(total / 12) + '-' + String(total % 12 + 1).padStart(2, '0');
+  }
 
   // ------------------------------------------------------------ pedaços de página
   function no(tag, classe, texto) {
@@ -149,10 +155,13 @@
   const rotulo = (extra) => ({ color: cor('apoio'), fontFamily: FONTE, fontSize: 13, ...extra });
 
   /** Posições do eixo que ganham rótulo, sem deixar um encostar no outro. */
-  function escolherRotulos(eixo, largura, emDuasLinhas) {
-    const porDia = eixo[0].length === 10;
-    let pontos = eixo.map((_, i) => i), texto = (i) => mesCurto(eixo[i], emDuasLinhas), folga = 58;
-    if (eixo[0].length === 4 || (porDia && new Set(eixo.map((d) => d.slice(5))).size === 1)) texto = (i) => eixo[i].slice(0, 4);
+  function escolherRotulos(eixo, largura, emDuasLinhas, passoDoEixo) {
+    const porDia = eixo[0].length === 10 && passoDoEixo !== 'mes';
+    // o ECharts mede só alguns rótulos: com a segunda linha em todos, ele reserva a altura do ano
+    const duas = emDuasLinhas && eixo.some((d) => d.slice(5, 7) === '01');
+    const mes = (d) => { const t = mesCurto(d, duas); return duas && !t.includes('\n') ? t + '\n ' : t; };
+    let pontos = eixo.map((_, i) => i), texto = (i) => mes(eixo[i]), folga = 58;
+    if (passoDoEixo === 'ano') texto = (i) => eixo[i].slice(0, 4);
     else if (porDia && (new Date(eixo[eixo.length - 1]) - new Date(eixo[0])) / 864e5 <= 70) {
       texto = (i) => +eixo[i].slice(8) + ' ' + MESES[+eixo[i].slice(5, 7) - 1];
       folga = 64;
@@ -172,7 +181,8 @@
     const visiveis = d.series.filter((s) => !s.so_tabela), n = d.eixo.length;
     return {
       ...base(),
-      grid: { left: 4, right: 14, top: 12, bottom: 4, containLabel: true },
+      grid: { left: 4, right: d.passo === 'ano' ? 22 : 14,   // o último ano fica centrado na borda
+              top: 12, bottom: 4, containLabel: true },
       tooltip: {
         ...estiloDica(), trigger: 'axis',
         axisPointer: { type: 'line', lineStyle: { color: cor('apoio'), width: 1, type: 'solid' } },
@@ -181,7 +191,7 @@
       },
       xAxis: {
         type: 'category', data: d.eixo, boundaryGap: false, axisTick: { show: false },
-        axisLine: { lineStyle: { color: cor('linha') } }, axisLabel: rotulo({ margin: 12, ...escolherRotulos(d.eixo, largura - 60) }),
+        axisLine: { lineStyle: { color: cor('linha') } }, axisLabel: rotulo({ margin: 12, ...escolherRotulos(d.eixo, largura - 60, false, d.passo) }),
       },
       yAxis: {
         type: 'value', scale: true, splitNumber: 4, splitLine: { lineStyle: { color: cor('linha') } },
@@ -253,8 +263,9 @@
 
   function opcaoDeitada(el, d, largura) {
     const s = d.series.find((x) => !x.so_tabela), escolhido = valorDoFiltro(el);
-    const textos = s.valores.map((v) => 'R$\u00a0' + semCentavos(v));
     const forte = (i) => d.eixo[i] === escolhido;
+    // o mês escolhido vem com centavos, igual ao total da lista dele
+    const textos = s.valores.map((v, i) => forte(i) ? brl(v) : 'R$\u00a0' + semCentavos(v));
     return {
       ...base(),
       grid: { left: 58, right: larguraTexto(textos, 15, 700) + 14, top: 0, bottom: 0 },
@@ -337,18 +348,23 @@
     tela.replaceChildren(barra, t);
   }
 
+  /** Tira desenho, legenda, nota e tabela; no lugar fica uma frase. */
+  function trocarPorFrase(el, frase) {
+    const g = graficos.get(el), tela = el.querySelector('.grafico-tela');
+    g.desenho?.dispose();
+    g.desenho = null;
+    g.clique = false;
+    if (el.dataset.grafico === 'alocacao') tela.replaceChildren();
+    tela.hidden = true;
+    el.querySelectorAll(':scope > .frase, :scope > .legenda, :scope > details.dobra, :scope > .grafico-nota').forEach((x) => x.remove());
+    el.append(frase);
+  }
+
   async function desenhar(el) {
     const g = graficos.get(el), d = g && g.dados, tela = el.querySelector('.grafico-tela'), tipo = el.dataset.grafico;
     if (!d) return;
+    if (d.frase) { trocarPorFrase(el, no('p', 'frase', d.frase)); return; }
     el.querySelector(':scope > .frase')?.remove();
-    if (d.frase) {
-      g.desenho?.dispose();
-      g.desenho = null;
-      tela.hidden = true;
-      el.querySelectorAll(':scope > .legenda, :scope > details.dobra, :scope > .grafico-nota').forEach((x) => x.remove());
-      el.append(no('p', 'frase', d.frase));
-      return;
-    }
     tela.hidden = false;
     if (tipo === 'alocacao') { desenharAlocacao(tela, d); return; }
     const echarts = await echartsPronto();
@@ -398,10 +414,23 @@
     return u.pathname + u.search;
   }
 
-  function preencherNumeros(el, d) {
+  /** Os elementos com `atributo` que recebem número deste gráfico. */
+  function numerosDe(el, atributo) {
     const caminho = new URL(el.dataset.url, location.href).pathname, bloco = el.closest('[data-bloco]');
-    const meus = (atributo) => [...document.querySelectorAll(`[${atributo}]`)].filter((x) =>
+    return [...document.querySelectorAll(`[${atributo}]`)].filter((x) =>
       x.dataset.de ? x.dataset.de === caminho : bloco && x.closest('[data-bloco]') === bloco);
+  }
+  /** O filtro mudou e o dado novo não veio: o número velho não pode ficar como se fosse dele. */
+  function apagarNumeros(el, numeros) {
+    numerosDe(el, 'data-valor').filter((x) => x.dataset.valor in numeros).forEach((x) => {
+      x.replaceChildren(...dinheiro(null).childNodes);
+      pintarSinal(x, 0);
+    });
+    numerosDe(el, 'data-pct').filter((x) => x.dataset.pct in numeros).forEach((x) => { x.textContent = '—'; });
+  }
+
+  function preencherNumeros(el, d) {
+    const meus = (atributo) => numerosDe(el, atributo);
     meus('data-valor').forEach((x) => {
       if (!(x.dataset.valor in d.numeros)) return;
       const n = d.numeros[x.dataset.valor], sinal = x.dataset.sinal !== undefined;
@@ -440,13 +469,19 @@
       if (g.pedido === vez) el.removeAttribute('aria-busy');
     }
   }
-  function falhou(el) {
-    el.querySelector(':scope > .frase')?.remove();
-    const p = no('p', 'frase', 'O gráfico não carregou. '), b = no('button', 'botao-texto', 'Tentar de novo');
+  function avisoDeFalha(texto, repetir) {
+    const p = no('p', 'frase', texto + ' '), b = no('button', 'botao-texto', 'Tentar de novo');
+    p.setAttribute('role', 'status');
     b.type = 'button';
-    b.addEventListener('click', () => carregar(el));
+    b.addEventListener('click', repetir);
     p.append(b);
-    el.append(p);
+    return p;
+  }
+  function falhou(el) {
+    const g = graficos.get(el);
+    if (g.dados) apagarNumeros(el, g.dados.numeros);
+    g.dados = null;
+    trocarPorFrase(el, avisoDeFalha('O gráfico não carregou.', () => carregar(el)));
   }
 
   function ligarClique(el, g) {
@@ -462,20 +497,21 @@
     });
   }
 
-  let vezDaTroca = 0;
+  const vezDaTroca = new Map();               // id do bloco -> número do último pedido
   /** Refaz no servidor os blocos com data-troca (listas e tabelas) e põe no lugar dos velhos. */
   async function trocarBlocos(blocos) {
     if (!blocos.length) return;
-    const vez = ++vezDaTroca;
+    const vezes = new Map(blocos.map((b) => [b.id, (vezDaTroca.get(b.id) || 0) + 1]));
+    vezes.forEach((vez, id) => vezDaTroca.set(id, vez));
+    const doPedido = () => blocos.filter((b) => b.isConnected && vezDaTroca.get(b.id) === vezes.get(b.id));
     blocos.forEach((b) => b.setAttribute('aria-busy', 'true'));
     try {
       const r = await fetch(location.pathname + location.search);
       if (!r.ok) throw new Error(r.status);
       const pagina = new DOMParser().parseFromString(await r.text(), 'text/html');
-      if (vez !== vezDaTroca) return;
-      blocos.forEach((velho) => {
+      doPedido().forEach((velho) => {
         const novo = pagina.getElementById(velho.id);
-        if (!novo) return;
+        if (!novo) { velho.removeAttribute('aria-busy'); return; }
         const foco = velho.contains(document.activeElement) && document.activeElement.getAttribute('aria-label')?.split(',')[0];
         velho.replaceWith(document.importNode(novo, true));
         const posto = document.getElementById(velho.id);
@@ -483,7 +519,14 @@
         iniciar(posto);
       });
     } catch (e) {
-      location.reload();                      // o endereço já está certo: a página inteira resolve
+      // o bloco fica como estava: o título dele diz de quando é
+      doPedido().forEach((b) => {
+        b.removeAttribute('aria-busy');
+        b.querySelector(':scope > .frase-troca')?.remove();
+        const p = avisoDeFalha('Não deu para atualizar esta lista.', () => trocarBlocos([b]));
+        p.classList.add('frase-troca');
+        (b.querySelector(':scope > .sub') || b.querySelector(':scope > h2')).after(p);
+      });
     }
   }
 
@@ -518,7 +561,13 @@
     // "Escolher datas" só filtra depois que uma data foi escolhida
     mostrarOpcionais(form);
     const datas = [...form.querySelectorAll('input[type="date"]')].filter((c) => !c.disabled);
-    if (datas.length && datas.every((c) => !c.value)) { datas[0].focus(); return; }
+    if (datas.length && datas.every((c) => !c.value)) {
+      const caixa = datas[0].closest('[data-padrao]');
+      if (e.target.type !== 'date' || !caixa) { datas[0].focus(); return; }
+      const [nome] = caixa.dataset.soSe.split('=');   // as duas foram apagadas: volta ao período padrão
+      form.elements[nome].value = caixa.dataset.padrao;
+      form.querySelector(`[name="${nome}"]:checked`)?.focus();
+    }
     aplicar(form);
   });
   let espera;
@@ -538,7 +587,9 @@
     const q = new URL(a.href).searchParams, form = formulariosDe(a).find((f) => [...q.keys()].every((n) => f.elements[n]));
     if (!form) return;
     e.preventDefault();
-    q.forEach((v, n) => { form.elements[n].value = v; });
+    // bloco ainda esperando o toque anterior: o link dele é velho, então anda a partir do mês já pedido
+    const passo = +a.dataset.passo, esperando = passo && a.closest('[data-troca]')?.hasAttribute('aria-busy');
+    q.forEach((v, n) => { form.elements[n].value = esperando ? somarMeses(form.elements[n].value, passo) : v; });
     aplicar(form);
   });
 

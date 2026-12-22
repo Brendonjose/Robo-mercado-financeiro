@@ -168,9 +168,18 @@ def test_aviso_de_provento_antigo(site, con):
     inv.registrar_provento(con, "2026-02-14", "ALFA3", "Dividendo", 1_000)
     t = _texto(site.get("/").text)
     assert t.count("Último provento lançado em 14/02/2026") >= 2       # rendimento e dividendos
+    topo = _texto(re.search(r'<section class="topo".*?</section>', site.get("/").text, re.S)[0])
+    assert "Último provento lançado em 14/02/2026" in topo
+    assert "Previsto: mais" not in topo or "(estimativa)" in topo
     assert "/investimentos/importar" in site.get("/").text
     inv.registrar_provento(con, (HOJE - timedelta(days=45)).isoformat(), "ALFA3", "Dividendo", 1_000)
     assert "Último provento lançado" not in _texto(site.get("/").text)
+
+
+def test_previsao_do_topo_diz_que_e_estimativa(site, con):
+    _investir(con, dia="2025-01-06")
+    inv.registrar_provento(con, "2025-12-28", "ALFA3", "Dividendo", 1_000)
+    assert "Previsto: mais R$ 10,00 (estimativa)" in _texto(site.get("/").text)
 
 
 def test_aviso_de_preco_parado(site, con):

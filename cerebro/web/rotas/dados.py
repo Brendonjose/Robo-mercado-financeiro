@@ -1,6 +1,7 @@
 """Dados dos gráficos em JSON (/dados/*). O navegador só desenha: toda conta vem dos módulos de cálculo.
 
 Dinheiro sempre em centavos. Formato comum das respostas:
+- `passo` (dia, mes ou ano): o que cada ponto da linha representa; decide o texto do eixo;
 - `eixo` (AAAA-MM-DD ou AAAA-MM) e `series` [{nome, cor, estilo, valores}] para linha e barras;
 - `itens` para lista, alocação e variação;
 - `numeros`: totais que a página mostra ao lado do gráfico (data-valor);
@@ -90,7 +91,7 @@ def _evolucao_total(con, serie: str, de: str | None, ate: str, passo: str) -> di
             f"Há dado desde {data_br(primeira['data'])}; escolha um período com pelo menos dois dias."
             if primeira else "O gráfico aparece depois de dois dias."))
     return _resposta({"valor": pontos[-1][serie] if pontos else None, "rendeu": None, "rendeu_pct": None}, frase,
-                     nota=nota, eixo=[x["data"] for x in pontos],
+                     nota=nota, passo=passo, eixo=[x["data"] for x in pontos],
                      series=[{"nome": SERIES[serie], "cor": "c1", "estilo": "area",
                               "valores": [x[serie] for x in pontos]}])
 
@@ -119,7 +120,7 @@ def evolucao_(p: str = "", de: str = "", ate: str = "", passo: str = "", tipo: s
         frase = ("Só há um ponto neste período. Escolha um período maior ou veja por dia." if pontos
                  else "Nenhum investimento neste período.")
     return _resposta({"valor": pontos[-1]["valor"] if pontos else None, "rendeu": r["valor"], "rendeu_pct": r["pct"]},
-                     frase, eixo=[x["data"] for x in pontos], series=series)
+                     frase, passo=passo, eixo=[x["data"] for x in pontos], series=series)
 
 
 @router.get("/alocacao")
