@@ -128,14 +128,15 @@ def test_resumo_patrimonio(con):
     banco.lancar(con, "2026-12-07", "", 50_00, "transferencia", itau, conta_destino_id=nu)
     dividas.salvar(con, "Carro", "2026-12-01", 1000_00, 12, 10, itau)
     p = resumo.patrimonio(con)
-    assert p == {"contas": 5000_00 - 400_00 - 100_00, "dividas": 12000_00,
+    assert p == {"contas": 5000_00 - 400_00 - 100_00, "dividas": 12000_00, "falta_mes": 1000_00,
                  "receitas_mes": 5000_00, "despesas_mes": 400_00}
 
 
 def test_resumo_banco_vazio(tmp_path):
     from comum import pessoal_db
     c = pessoal_db.conectar(tmp_path / "v.db")
-    assert resumo.patrimonio(c) == {"contas": 0, "dividas": 0, "receitas_mes": 0, "despesas_mes": 0}
+    assert resumo.patrimonio(c) == {"contas": 0, "dividas": 0, "falta_mes": 0,
+                                    "receitas_mes": 0, "despesas_mes": 0}
 
 
 # ---------------------------------------------------------------- importação

@@ -7,17 +7,9 @@
 
 from __future__ import annotations
 
-import calendar
-from datetime import date
-
 from cerebro.financas import banco
 
 CATEGORIA = "Dívidas e parcelas"
-
-
-def _vencimento(mes: str, dia: int) -> str:
-    a, m = int(mes[:4]), int(mes[5:7])
-    return date(a, m, min(max(int(dia), 1), calendar.monthrange(a, m)[1])).isoformat()
 
 
 def _montar(r: dict, mes_ref: str) -> dict:
@@ -31,7 +23,7 @@ def _montar(r: dict, mes_ref: str) -> dict:
         d["status"], d["proxima_mes"], d["proximo_vencimento"] = "QUITADA", None, None
     else:
         d["proxima_mes"] = banco.somar_meses(inicio, d["pagas"])
-        d["proximo_vencimento"] = _vencimento(d["proxima_mes"], d["dia_vencimento"])
+        d["proximo_vencimento"] = banco.dia_no_mes(d["proxima_mes"], d["dia_vencimento"])
         if d["proxima_mes"] < mes_ref:
             d["status"] = "ATRASADA"
         elif d["proxima_mes"] == mes_ref:
@@ -101,15 +93,17 @@ def excluir(con, divida_id: int) -> None:
 
 
 def pagar(con, divida_id: int, data: str | None = None, conta_id: int | None = None) -> tuple[int, dict]:
-    """Paga a próxima parcela: grava uma despesa na conta da dívida. Devolve (id do lançamento, dívida)."""
+    """Paga a parcela aberta mais antiga (por `apagar.pagar`). Devolve (id do lançamento, dívida)."""
+    from cerebro.financas import apagar              # aqui dentro: apagar também importa este módulo
     d = obter(con, divida_id)
     if not d:
         raise ValueError(f"Dívida {divida_id} não encontrada.")
     if d["restantes"] == 0:
         raise ValueError(f"A dívida \"{d['descricao']}\" já está quitada.")
-    conta_id = conta_id or d["conta_id"] or banco.conta_padrao(con)["id"]
-    n = d["pagas"] + 1
-    lid = banco.lancar(con, data or banco.hoje().isoformat(),
-                       f"{d['descricao']} (parcela {n}/{d['qtd_parcelas']})", d["valor_parcela"],
-                       "despesa", conta_id, categoria=CATEGORIA, divida_id=d["id"], origem="divida")
+    conta = banco.conta(con, d["conta_id"]) if d["conta_id"] else None
+    if conta and conta["tipo"] == "cartao":
+        raise ValueError(f"A parcela de \"{d['descricao']}\" entra na fatura do cartão {conta['nome']}. "
+                         "Pague a fatura.")
+    pagamento_id = apagar.pagar(con, apagar.proxima_parcela(con, d["id"]), conta_id, data)
+    lid = con.execute("SELECT lancamento_id FROM fin_pagamentos WHERE id = ?", (pagamento_id,)).fetchone()[0]
     return lid, obter(con, divida_id)

@@ -3,16 +3,16 @@
 /gasto 50 mercado nubank   despesa (valor, descrição/categoria, conta opcional pelo nome)
 /receita 3000 salario itau receita
 /saldo                     saldo por conta e resumo do mês
-/dividas                   o que vence no mês e total restante
+/dividas                   contas do mês (parcelas, fixas e faturas) e total devido
 /pagar 3                   paga a próxima parcela da dívida 3
-/desfazer 12               apaga o lançamento 12
+/desfazer 12               apaga o lançamento 12 (se for um pagamento, desfaz ele inteiro)
 
 Cada função texto_* recebe a lista de palavras e devolve o texto da resposta;
 o banco é aberto na hora (caminho padrão, ou `caminho` nos testes).
 """
 from __future__ import annotations
 
-from cerebro.financas import banco, dividas
+from cerebro.financas import apagar, banco, dividas, resumo
 from comum.dinheiro import brl, centavos
 
 AJUDA_GASTO = "Use assim: /gasto 50 mercado nubank  (valor, o que foi, conta opcional)"
@@ -76,31 +76,51 @@ def texto_saldo(palavras: list[str] | None = None, caminho=None) -> str:
     with banco.sessao(caminho) as con:
         cs = banco.contas(con)
         t = banco.totais_mes(con, banco.mes_atual())
+        total = resumo.saldo_contas(con)
     linhas = ["Saldo das contas"]
-    linhas += [f"{c['nome']}: {brl(c['saldo'])}" for c in cs]
-    linhas.append(f"Total: {brl(sum(c['saldo'] for c in cs))}")
+    linhas += [f"{c['nome']}: {brl(c['saldo'])}" for c in cs if c["tipo"] != "cartao"]
+    linhas.append(f"Total: {brl(total)}")
+    cartoes = [f"{c['nome']}: {brl(c['saldo'])}" for c in cs if c["tipo"] == "cartao"]
+    if cartoes:
+        linhas += ["", "Cartões (fora do total)", *cartoes]
     linhas += ["", f"Mês {banco.mes_atual()[5:7]}/{banco.mes_atual()[:4]}",
                f"Receitas: {brl(t['receitas'])}", f"Despesas: {brl(t['despesas'])}",
                f"Sobra: {brl(t['sobra'], sinal=True)}"]
     return "\n".join(linhas)
 
 
+def _linha_item(i: dict, atrasada_de_outro_mes: bool = False) -> str:
+    nome = f"#{i['ref_id']} {i['descricao']}" if i["origem"] == "parcela" else i["descricao"]
+    vence = f"venceu {_d(i['vencimento'])}/{i['vencimento'][:4]}" if atrasada_de_outro_mes else \
+        "mês pago" if i["situacao"] == "paga" else \
+        f"vence {_d(i['vencimento'])}" + (", atrasada" if i["situacao"] == "atrasada" else "")
+    return f"{nome} ({i['detalhe']}): {brl(i['falta'] or i['valor'])} · {vence}"
+
+
 def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
+    """Os mesmos números da tela "A pagar" do site. Os totais vêm primeiro: resposta longa é cortada."""
+    mes = banco.mes_atual()
     with banco.sessao(caminho) as con:
+        r = apagar.do_mes(con, mes)
+        total = apagar.divida_total(con)
         abertas = dividas.listar(con, incluir_quitadas=False)
-    if not abertas:
-        return "Nenhuma dívida em aberto."
-    linhas = ["Dívidas em aberto"]
-    for d in abertas:
-        situacao = {"PAGAR": f"vence {_d(d['proximo_vencimento'])}",
-                    "ATRASADA": f"ATRASADA desde {_d(d['proximo_vencimento'])}",
-                    "PAGO": "mês pago"}[d["status"]]
-        linhas.append(f"#{d['id']} {d['descricao']}: {brl(d['valor_parcela'])} "
-                      f"({d['pagas']}/{d['qtd_parcelas']}) · {situacao}")
-    falta_mes = sum(d["valor_parcela"] for d in abertas if d["status"] in ("PAGAR", "ATRASADA"))
-    linhas += ["", f"A pagar este mês: {brl(falta_mes)}",
-               f"Total restante: {brl(sum(d['total_restante'] for d in abertas))}",
-               "Pagar uma parcela: /pagar <número>"]
+        cartoes = {c["id"] for c in banco.contas(con, so_ativas=False) if c["tipo"] == "cartao"}
+    if not (r["itens"] or r["atrasadas"] or abertas or total["total"]):
+        return "Nenhuma dívida em aberto e nenhuma conta a pagar neste mês."
+    linhas = [f"A pagar em {mes[5:7]}/{mes[:4]}: {brl(r['falta'])}",
+              f"Total do mês: {brl(r['total'])} · já pago: {brl(r['pago'])}",
+              f"Total restante: {brl(total['total'])} "
+              f"(parcelas {brl(total['parcelas'])}, cartões {brl(total['cartoes'])})",
+              "Pagar uma parcela: /pagar <número>"]
+    if r["atrasadas"]:
+        linhas += ["", "Atrasadas de meses anteriores"] + [_linha_item(i, True) for i in r["atrasadas"]]
+    if r["itens"]:
+        linhas += ["", "Neste mês"] + [_linha_item(i) for i in r["itens"]]
+    if abertas:
+        linhas += ["", "Dívidas em aberto"]
+        linhas += [f"#{d['id']} {d['descricao']}: faltam {d['restantes']} de {d['qtd_parcelas']}, "
+                   f"{brl(d['total_restante'])}"
+                   + (f" · na fatura do cartão {d['conta']}" if d["conta_id"] in cartoes else "") for d in abertas]
     return "\n".join(linhas)
 
 
@@ -126,7 +146,8 @@ def texto_desfazer(palavras: list[str], caminho=None) -> str:
         l = banco.excluir(con, int(palavras[0].lstrip("#")))
     if not l:
         return f"Lançamento #{palavras[0].lstrip('#')} não existe."
-    return f"Apagado #{l['id']}: {brl(l['valor'])} · {l['descricao']} · {l['conta']}."
+    fim = "\nO pagamento da fatura foi desfeito: ela voltou a ficar em aberto." if l["pagamento"] == "fatura" else ""
+    return f"Apagado #{l['id']}: {brl(l['valor'])} · {l['descricao']} · {l['conta']}.{fim}"
 
 
 def registrar(app, protegido) -> None:
