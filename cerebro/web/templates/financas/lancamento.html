@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block titulo %}Editar lançamento{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="/static/financas.css">{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="{{ estatico('financas.css') }}">{% endblock %}
 {% block conteudo %}
 <p class="fin-voltar"><a href="/financas?mes={{ l.data[:7] }}#mes">‹ Lançamentos de {{ l.data[5:7] }}/{{ l.data[:4] }}</a></p>
 <h1>Lançamento #{{ l.id }}</h1>

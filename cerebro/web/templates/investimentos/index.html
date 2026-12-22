@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block titulo %}Investimentos{% endblock %}
-{% block cabeca %}<link rel="stylesheet" href="/static/investimentos.css">{% endblock %}
+{% block cabeca %}<link rel="stylesheet" href="{{ estatico('investimentos.css') }}">{% endblock %}
 {% block conteudo %}
 <h1>Investimentos</h1>
 <p class="sub">Carteira de longo prazo: ações, FII, ETF e renda fixa. Pelo Telegram: <code>/compra BBAS3 10 25,50 xp</code>, <code>/provento BBAS3 12,34 jcp</code>.</p>
@@ -97,7 +97,7 @@
     <p class="discreto inv-nota">Renda fixa/Tesouro: escolha o tipo "Renda fixa", use o nome como ativo (ex.: TESOURO IPCA 2035), quantidade 1 e o valor aplicado como preço.</p>
   </section>
   <section>
-    <h3>Provento recebido</h3>
+    <h3 id="lancar-provento">Provento recebido</h3>
     <form method="post" action="/investimentos/provento" class="formulario">
       <label class="campo"><span>Ativo</span><input name="ticker" list="lista-ativos" placeholder="BBAS3" required autocapitalize="characters"></label>
       <label class="campo"><span>Valor líquido (R$)</span><input name="valor" inputmode="decimal" placeholder="12,34" required></label>

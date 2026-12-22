@@ -2,37 +2,60 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#17231f">
-  <title>{% block titulo %}Patrimônio{% endblock %} · Brendon</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/site.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2440E0">
+  <title>{% block titulo %}Início{% endblock %} | Meu patrimônio</title>
+  <script>
+    // antes de pintar a tela: modo noturno e valores escondidos, como ele deixou da última vez
+    (function (d) {
+      try {
+        if (localStorage.getItem('tema') === 'escuro') d.dataset.tema = 'escuro';
+        if (localStorage.getItem('valores') === 'escondidos') d.classList.add('esconder');
+      } catch (e) {}
+    })(document.documentElement);
+  </script>
+  <link rel="preload" href="/static/vendor/figtree-5.3.1-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="{{ estatico('icone.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ estatico('site.css') }}">
   {% block cabeca %}{% endblock %}
+  <script defer src="{{ estatico('site.js') }}"></script>
+  <script defer src="{{ estatico('graficos.js') }}" data-echarts="/static/vendor/echarts-5.6.0-recorte.min.js"></script>
 </head>
 <body>
-<div class="moldura">
-  <nav class="trilho" aria-label="Menu principal">
-    <a class="marca" href="/">Patrimônio<small>finanças, investimentos e robô</small></a>
-    <div class="menu">
-      {% set itens = [
-        ("/", "geral", "Visão geral", '<path d="M3 12h4v8H3zM10 6h4v14h-4zM17 9h4v11h-4z"/>'),
-        ("/financas", "financas", "Finanças", '<path d="M3 6h18v12H3zM3 10h18M7 15h4"/>'),
-        ("/investimentos", "investimentos", "Investimentos", '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>'),
-        ("/robo", "robo", "Robô", '<path d="M7 8h10v10H7zM12 4v4M9 12h.01M15 12h.01M10 15h4"/>'),
-      ] %}
-      {% for href, chave, nome, icone in itens %}
-      <a href="{{ href }}" {% if ativo == chave %}aria-current="page"{% endif %}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icone|safe }}</svg>{{ nome }}
-      </a>
-      {% endfor %}
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+<header class="cabecalho">
+  <div class="largura">
+    <a class="marca" href="/">Meu patrimônio</a>
+    <nav class="menu" aria-label="Menu principal">
+      {% for m in menu %}<a href="{{ m.href }}"{% if m.atual %} aria-current="page"{% endif %}>{{ m.nome }}</a>{% endfor %}
+    </nav>
+    <div class="ferramentas">
+      <details class="suspenso">
+        <summary class="botao-lancar">{{ icone('lancar') }}Lançar</summary>
+        <div class="suspenso-lista">
+          {% for m in menu if m.chave == 'gastos' %}<a href="{{ m.href }}#lancar">Gasto, receita ou transferência</a>{% endfor %}
+          <a href="/investimentos#lancar">Compra ou venda de ativo</a>
+          <a href="/investimentos#lancar-provento">Dividendo recebido</a>
+        </div>
+      </details>
+      <button type="button" class="botao-icone" data-esconder aria-pressed="false" aria-label="Esconder valores" title="Esconder valores"><span class="se-visivel">{{ icone('olho') }}</span><span class="se-escondido">{{ icone('olho-fechado') }}</span></button>
+      <button type="button" class="botao-icone" data-noturno aria-pressed="false" aria-label="Modo noturno" title="Modo noturno"><span class="se-claro">{{ icone('lua') }}</span><span class="se-escuro">{{ icone('sol') }}</span></button>
     </div>
-  </nav>
-  <main class="conteudo">
-    {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso }}</p>{% endif %}
-    {% block conteudo %}{% endblock %}
-  </main>
-</div>
+  </div>
+</header>
+{% block topo %}{% endblock %}
+<main class="largura conteudo {% block classe %}antiga{% endblock %}" id="conteudo">
+  {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso }}</p>{% endif %}
+  {% block conteudo %}{% endblock %}
+</main>
+<nav class="barra" aria-label="Menu do celular">
+  {% for m in barra %}<a href="{{ m.href }}"{% if m.atual %} aria-current="page"{% endif %}>{{ icone(m.icone) }}{{ m.nome }}</a>{% endfor %}
+  {% if mais %}
+  <details class="suspenso mais">
+    <summary{% if mais|selectattr('atual')|list %} aria-current="true"{% endif %}>{{ icone('mais') }}Mais</summary>
+    <div class="suspenso-lista">{% for m in mais %}<a href="{{ m.href }}"{% if m.atual %} aria-current="page"{% endif %}>{{ icone(m.icone) }}{{ m.nome }}</a>{% endfor %}</div>
+  </details>
+  {% endif %}
+</nav>
 </body>
 </html>
