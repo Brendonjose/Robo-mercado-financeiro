@@ -7,11 +7,13 @@ Cada valor aparece em UM item só. A regra que garante isso:
   senão é um item próprio (cartão não configurado não esconde dívida);
 - conta fixa sem lançamento é sempre um item próprio.
 
-Aqui só se calcula: nada é gravado e nada depende da internet. Valores em centavos.
+As consultas só calculam. Quem grava é `pagar`, `desfazer` e `registrar_transferencia`: tudo numa
+transação só, e cada lançamento criado fica anotado para o desfazer tirar só ele. Valores em centavos.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, timedelta
 
 from cerebro.financas import banco, dividas, fixas
@@ -261,3 +263,173 @@ def divida_total(con) -> dict:
         cartoes += max(lancado, 0)
         parcelas += max(a_lancar + min(lancado, 0), 0)   # sobra de pagamento ou estorno abate a parcela
     return {"parcelas": parcelas, "cartoes": cartoes, "total": parcelas + cartoes}
+
+
+# ---------------------------------------------------------------- pagar e desfazer
+@contextmanager
+def _transacao(con):
+    """Grava tudo ou nada. Trava antes de ler: dois cliques juntos não pagam duas vezes."""
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    with con:
+        yield
+
+
+def _mes_br(mes: str) -> str:
+    return f"{mes[5:7]}/{mes[:4]}"
+
+
+def _separar_id(item_id: str) -> tuple[str, int, str]:
+    partes = str(item_id or "").split(":")
+    if len(partes) != 3 or partes[0] not in ("parcela", "fixa", "fatura") or not partes[1].isdigit():
+        raise ValueError("Conta a pagar inválida.")
+    return partes[0], int(partes[1]), banco.validar_mes(partes[2])
+
+
+def _achar_item(base: dict, item_id: str) -> dict:
+    """Item que ainda pode ser pago; senão ValueError dizendo por quê."""
+    origem, ref_id, mes = _separar_id(item_id)
+    chave = f"{origem}:{ref_id}:{mes}"
+    item = next((i for i in _itens(base, mes, banco.hoje().isoformat()) if i["id"] == chave), None)
+    if not item:
+        for (_, m), fat in base["faturas"].items():
+            if origem == "parcela" and m == mes and any(x["divida_id"] == ref_id for x in fat["partes"]):
+                raise ValueError(f"Essa parcela está na fatura do cartão {fat['conta']['nome']} de "
+                                 f"{_mes_br(mes)}. Pague a fatura.")
+        if origem == "fixa" and any(f["id"] == ref_id and f["lancs"].get(mes) for f in base["fixas"]):
+            raise ValueError("Essa conta já foi lançada no cartão e está na fatura dele.")
+        raise ValueError("Conta a pagar não encontrada.")
+    if item["valor"] == 0:
+        raise ValueError(f"{item['descricao']} de {_mes_br(mes)} não tem valor a pagar.")
+    if item["falta"] == 0:
+        raise ValueError(f"{item['descricao']} de {_mes_br(mes)} já está paga.")
+    if origem == "parcela":
+        antes = min((p for p in base["parcelas"]
+                     if p["divida"]["id"] == ref_id and not p["lanc"] and p["mes"] < mes),
+                    key=lambda p: p["mes"], default=None)
+        if antes:
+            raise ValueError(f"Pague primeiro a parcela de {_mes_br(antes['mes'])} ({_numero(antes)}).")
+    return item
+
+
+def _conta_do_pagamento(con, base: dict, item: dict, conta_id: int | None) -> int:
+    """Conta escolhida, ou a do item, ou a padrão. Só conta fixa pode ser paga com cartão."""
+    if conta_id is None and item["origem"] != "fatura":
+        do_item = base["contas"].get(item["conta_id"])
+        # parcela de cartão sem fatura: pagar é tirar dinheiro da conta, não comprar de novo no cartão
+        if do_item and (item["origem"] == "fixa" or do_item["tipo"] != "cartao"):
+            conta_id = do_item["id"]
+    conta = base["contas"].get(int(conta_id)) if conta_id is not None else banco.conta_padrao(con)
+    if not conta:
+        raise ValueError("Conta inexistente.")
+    if conta["tipo"] == "cartao" and item["origem"] != "fixa":
+        raise ValueError("Escolha uma conta corrente ou carteira para fazer este pagamento.")
+    return conta["id"]
+
+
+def _anotar(con, item: dict, lancamento_id: int) -> int:
+    return con.execute("INSERT INTO fin_pagamentos (origem, ref_id, mes, lancamento_id) VALUES (?, ?, ?, ?)",
+                       (item["origem"], item["ref_id"], item["mes"], lancamento_id)).lastrowid
+
+
+def _anotar_criado(con, pagamento_id: int, lancamento_id: int) -> None:
+    con.execute("INSERT INTO fin_pagamento_criados (pagamento_id, lancamento_id) VALUES (?, ?)",
+                (pagamento_id, lancamento_id))
+
+
+def _lancar_parcelas_da_fatura(con, base: dict, item: dict, pagamento_id: int, data: str) -> None:
+    """Cria a despesa de cada parcela da fatura que ainda não tem, com data dentro do período dela."""
+    _, fim = ciclo(base["contas"][item["ref_id"]], item["mes"])
+    ultimo = (date.fromisoformat(fim) - timedelta(days=1)).isoformat()
+    for parte in item["partes"]:
+        if parte["lancamento_id"] is None:
+            _anotar_criado(con, pagamento_id, banco.lancar(
+                con, min(data, ultimo), parte["descricao"], parte["valor"], "despesa", item["ref_id"],
+                categoria=dividas.CATEGORIA, divida_id=parte["divida_id"], origem="divida",
+                ref_mes=item["mes"], commit=False))
+
+
+def pagar(con, item_id: str, conta_id: int | None = None, data: str | None = None) -> int:
+    """Paga o que falta do item (`id` de `do_mes`) e devolve o id do pagamento.
+
+    Parcela e conta fixa viram despesa. Fatura vira transferência para o cartão, porque as compras
+    dela já são despesas; as parcelas que ainda não têm despesa ganham uma.
+    """
+    data = banco.validar_data(data) if data else banco.hoje().isoformat()
+    with _transacao(con):
+        base = _carregar(con)
+        item = _achar_item(base, item_id)
+        origem, ref_id, mes = item["origem"], item["ref_id"], item["mes"]
+        conta_id = _conta_do_pagamento(con, base, item, conta_id)
+        if origem == "fatura":
+            lid = banco.lancar(con, data, f"Pagamento {item['descricao']} {_mes_br(mes)}", item["falta"],
+                               "transferencia", conta_id, conta_destino_id=ref_id, origem="fatura",
+                               ref_mes=mes, commit=False)
+        elif origem == "parcela":
+            p = next(p for p in base["parcelas"] if p["divida"]["id"] == ref_id and p["mes"] == mes)
+            lid = banco.lancar(con, data, f"{item['descricao']} (parcela {p['n']}/{p['divida']['qtd_parcelas']})",
+                               item["falta"], "despesa", conta_id, categoria=dividas.CATEGORIA,
+                               divida_id=ref_id, origem="divida", ref_mes=mes, commit=False)
+        else:
+            fixa = next(f for f in base["fixas"] if f["id"] == ref_id)
+            lid = banco.lancar(con, data, item["descricao"], item["falta"], "despesa", conta_id,
+                               categoria=fixa["categoria"], fixa_id=ref_id, origem="fixa", ref_mes=mes,
+                               commit=False)
+        pagamento_id = _anotar(con, item, lid)
+        _anotar_criado(con, pagamento_id, lid)
+        if origem == "fatura":
+            _lancar_parcelas_da_fatura(con, base, item, pagamento_id, data)
+    return pagamento_id
+
+
+def desfazer(con, pagamento_id: int) -> None:
+    """Tira o pagamento e só os lançamentos que ele criou. Transferência digitada à mão fica."""
+    with _transacao(con):
+        if not con.execute("SELECT 1 FROM fin_pagamentos WHERE id = ?", (pagamento_id,)).fetchone():
+            raise ValueError("Pagamento não encontrado.")
+        remover(con, pagamento_id)
+
+
+def remover(con, pagamento_id: int) -> None:
+    """O miolo do desfazer, sem fechar a transação (usado também por `banco.excluir`)."""
+    criados = [r[0] for r in con.execute(
+        "SELECT lancamento_id FROM fin_pagamento_criados WHERE pagamento_id = ?", (pagamento_id,))]
+    con.execute("DELETE FROM fin_pagamentos WHERE id = ?", (pagamento_id,))
+    con.executemany("DELETE FROM fin_lancamentos WHERE id = ?", [(lid,) for lid in criados])
+
+
+def pagamento_do_lancamento(con, lancamento_id: int) -> dict | None:
+    """Pagamento a que o lançamento pertence: o principal ou uma parcela criada junto com a fatura."""
+    r = con.execute("SELECT * FROM fin_pagamentos WHERE lancamento_id = ? OR id IN "
+                    "(SELECT pagamento_id FROM fin_pagamento_criados WHERE lancamento_id = ?)",
+                    (lancamento_id, lancamento_id)).fetchone()
+    return dict(r) if r else None
+
+
+def registrar_transferencia(con, lancamento_id: int) -> int | None:
+    """Transferência digitada à mão para um cartão paga a fatura mais antiga que ainda tem falta.
+
+    Só anota: a transferência continua sendo dele. Se ela quita a fatura, as parcelas sem despesa são
+    lançadas, como no `pagar`. Devolve o id do pagamento, ou None se é só uma transferência.
+    Não fecha a transação: quem chama é `banco.lancar` ou `banco.editar`.
+    """
+    lanc = banco.lancamento(con, lancamento_id)
+    cartao = banco.conta(con, lanc["conta_destino_id"])
+    if not _configurado(cartao) or banco.conta(con, lanc["conta_id"])["tipo"] == "cartao":
+        return None
+    base = _carregar(con)
+    for mes in sorted(m for conta_id, m in base["faturas"] if conta_id == cartao["id"]):
+        item = next(i for i in _itens(base, mes, banco.hoje().isoformat())
+                    if i["id"] == f"fatura:{cartao['id']}:{mes}")
+        if item["falta"] > 0:
+            pagamento_id = _anotar(con, item, lancamento_id)
+            if lanc["valor"] >= item["falta"]:
+                _lancar_parcelas_da_fatura(con, base, item, pagamento_id, lanc["data"])
+            return pagamento_id
+    return None
+
+
+def proxima_parcela(con, divida_id: int) -> str | None:
+    """`id` do item da parcela aberta mais antiga da dívida (fora de fatura de cartão)."""
+    meses = [p["mes"] for p in _carregar(con)["parcelas"] if p["divida"]["id"] == divida_id and not p["lanc"]]
+    return f"parcela:{divida_id}:{min(meses)}" if meses else None

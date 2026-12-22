@@ -58,9 +58,9 @@ def _resumo(r):
 
 def _pagar_fatura(con, cartao, mes, valor, corrente):
     lid = banco.lancar(con, "2026-12-20", "Fatura", valor, "transferencia", corrente, conta_destino_id=cartao)
-    con.execute("INSERT INTO fin_pagamentos (origem, ref_id, mes, lancamento_id) VALUES ('fatura', ?, ?, ?)",
-                (cartao, mes, lid))
-    con.commit()
+    # a transferência digitada já conta como pagamento da fatura aberta mais antiga
+    pagos = con.execute("SELECT ref_id, mes FROM fin_pagamentos WHERE lancamento_id = ?", (lid,)).fetchall()
+    assert [tuple(p) for p in pagos] == [(cartao, mes)]
     return lid
 
 

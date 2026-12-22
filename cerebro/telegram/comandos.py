@@ -23,7 +23,7 @@ AJUDA = (
     "/gasto 50 mercado nubank — lança uma despesa\n"
     "/receita 3000 salario itau — lança uma receita\n"
     "/saldo — saldo das contas e do mês\n"
-    "/dividas — parcelas do mês e total devido\n"
+    "/dividas — contas do mês (parcelas, fixas e faturas) e total devido\n"
     "/pagar 3 — paga a próxima parcela da dívida nº 3\n"
     "/desfazer 12 — apaga o lançamento nº 12\n"
     "\nInvestimentos:\n"

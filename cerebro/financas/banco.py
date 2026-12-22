@@ -347,7 +347,10 @@ def lancar(con, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
            divida_id: int | None = None, origem: str = "manual",
            chave_importacao: str | None = None, commit: bool = True,
            fixa_id: int | None = None, ref_mes: str | None = None) -> int:
-    """`ref_mes` (AAAA-MM) diz de qual mês é a parcela, conta fixa ou fatura que este lançamento paga."""
+    """`ref_mes` (AAAA-MM) diz de qual mês é a parcela, conta fixa ou fatura que este lançamento paga.
+
+    Transferência digitada à mão (site ou Telegram) para um cartão conta como pagamento da fatura.
+    """
     if tipo not in TIPOS_LANC:
         raise ValueError("Tipo inválido: use receita, despesa ou transferência.")
     valor = int(valor)
@@ -369,6 +372,9 @@ def lancar(con, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
         (validar_data(data), (descricao or "").strip(), valor, tipo, categoria, conta_id,
          conta_destino_id, divida_id, origem, chave_importacao, fixa_id,
          validar_mes(ref_mes) if ref_mes else None)).lastrowid
+    if tipo == "transferencia" and origem in ("manual", "telegram"):
+        from cerebro.financas import apagar          # aqui dentro: apagar também importa este módulo
+        apagar.registrar_transferencia(con, lid)
     if commit:
         con.commit()
     return lid
@@ -383,6 +389,11 @@ def lancamento(con, lid: int) -> dict | None:
 
 def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
            categoria: str | None, conta_destino_id: int | None = None) -> None:
+    """`ref_mes`, dívida e conta fixa não mudam: a parcela paga continua sendo a mesma.
+
+    Num pagamento de fatura, valor, tipo e contas não podem mudar, senão a fatura ficaria errada.
+    """
+    from cerebro.financas import apagar              # aqui dentro: apagar também importa este módulo
     atual = lancamento(con, lid)
     if not atual:
         raise ValueError("Lançamento não encontrado.")
@@ -397,20 +408,38 @@ def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, cont
     else:
         conta_destino_id = None
         categoria = categoria or categorizar(con, descricao, tipo)
+    mudou_tipo = tipo != atual["tipo"]
+    mudou_contas = (int(conta_id), int(conta_destino_id or 0)) != (atual["conta_id"],
+                                                                   atual["conta_destino_id"] or 0)
+    pagamento = apagar.pagamento_do_lancamento(con, lid)
+    if pagamento and (mudou_tipo or (pagamento["origem"] == "fatura"
+                                     and (mudou_contas or int(valor) != atual["valor"]))):
+        raise ValueError("Este lançamento é de um pagamento. Para mudar valor, tipo ou conta, desfaça o "
+                         "pagamento primeiro (apague o lançamento) e pague de novo.")
     con.execute("UPDATE fin_lancamentos SET data=?, descricao=?, valor=?, tipo=?, categoria=?, "
                 "conta_id=?, conta_destino_id=? WHERE id=?",
                 (validar_data(data), (descricao or "").strip(), int(valor), tipo, categoria,
                  conta_id, conta_destino_id, lid))
+    if tipo == "transferencia" and not pagamento and (mudou_tipo or mudou_contas):
+        apagar.registrar_transferencia(con, lid)     # corrigiu para uma transferência ao cartão
     con.commit()
 
 
 def excluir(con, lid: int) -> dict | None:
-    """Apaga o lançamento e devolve o que foi apagado (None se não existia)."""
+    """Apaga o lançamento e devolve o que foi apagado (None se não existia).
+
+    Se ele é de um pagamento, desfaz o pagamento inteiro; `pagamento` diz de quê (parcela, fixa, fatura).
+    """
+    from cerebro.financas import apagar              # aqui dentro: apagar também importa este módulo
     atual = lancamento(con, lid)
-    if atual:
+    if not atual:
+        return None
+    pagamento = apagar.pagamento_do_lancamento(con, lid)
+    with con:
+        if pagamento:
+            apagar.remover(con, pagamento["id"])
         con.execute("DELETE FROM fin_lancamentos WHERE id = ?", (lid,))
-        con.commit()
-    return atual
+    return {**atual, "pagamento": pagamento["origem"] if pagamento else None}
 
 
 def lancamentos_mes(con, mes: str) -> list[dict]:
