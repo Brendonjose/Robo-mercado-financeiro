@@ -60,7 +60,7 @@
     <h2>{{ a.ticker }}</h2>
     <p class="sub">{% if a.nome and a.nome != a.ticker %}{{ a.nome }}, {% endif %}{{ nomes_tipo.get(a.tipo, a.tipo) }}</p>
     <p class="bloco-link"><a data-filtro href="/investimentos?ativo=">Ver todos os ativos</a></p>
-    <dl class="ficha">
+    <dl class="ficha-ativo">
       {% if a.quantidade %}
       <div><dt>Quantidade</dt><dd>{{ a.quantidade|cotas }}</dd></div>
       <div><dt>Preço médio</dt><dd>{{ a.preco_medio|round|int|dinheiro }}</dd></div>
@@ -163,7 +163,7 @@
   <form method="post" action="/investimentos/operacao" class="formulario"{{ {'data-recusado': '/investimentos?' ~ volta if f}|xmlattr }}>
     {{ inv.filtros_da_tela(volta) }}
     {{ inv.opcoes(f, 'operacao', 'Operação', [('compra', 'Compra'), ('venda', 'Venda')]) }}
-    {{ inv.entrada(f, 'data', 'Data', r.data if r else hoje, type='date', required='') }}
+    {{ inv.entrada(f, 'data', 'Data', r.data if r else hoje, type='date', max='2100-12-31', required='') }}
     {{ inv.entrada(f, 'ticker', 'Ativo', r.ticker if r else '', list='lista-ativos', placeholder='BBAS3', required='', autocapitalize='characters', autocomplete='off') }}
     {{ inv.opcoes(f, 'tipo', 'Tipo', [('', 'Automático')] + tipos_ativo|map('par')|list) }}
     {{ inv.entrada(f, 'quantidade', 'Quantidade', r.cotas_novas if r else '', inputmode='decimal', placeholder='10', required='') }}
@@ -185,7 +185,7 @@
     {{ inv.entrada(f, 'ticker', 'Ativo', list='lista-ativos', placeholder='BBAS3', required='', autocapitalize='characters', autocomplete='off') }}
     {{ inv.entrada(f, 'valor', 'Valor que caiu (R$)', inputmode='decimal', placeholder='12,34', required='') }}
     {{ inv.opcoes(f, 'tipo', 'Tipo', tipos_provento|map('par')) }}
-    {{ inv.entrada(f, 'data', 'Data do pagamento', hoje, type='date', required='') }}
+    {{ inv.entrada(f, 'data', 'Data do pagamento', hoje, type='date', max='2100-12-31', required='') }}
     {{ inv.opcoes(f, 'corretora', 'Corretora (opcional)', [('', 'Não informar')] + corretoras|map('par')|list, 'larga') }}
     {{ inv.opcoes(f, 'conta_id', 'Pôr o dinheiro em', contas_opcoes, 'larga') }}
     <button class="botao larga">Gravar dividendo</button>

@@ -459,3 +459,12 @@ def test_robo_nao_entra(cheio):
     tudo = " ".join(str(c.value) for aba in livro for linha in aba.iter_rows() for c in linha).lower()
     assert "robô" not in tudo and "demo" not in tudo
     assert date.fromisoformat("2026-12-22") == HOJE
+
+
+def test_foto_sem_investido_ainda_mostra_saldo_e_divida(con):  # noqa: F811
+    evolucao.total(con, None, None)                 # cria as tabelas
+    _foto(con, "2026-10-31", 1000, 300, 200, 0)
+    con.execute("INSERT INTO pat_diario_faltou (data, parte) VALUES ('2026-10-31', 'investido')")
+    con.commit()
+    r = pessoal.montar(con, "2026-10-01", "2026-10-31")["resumo"]
+    assert (r["saldo"], r["divida"]) == (1000, 500)

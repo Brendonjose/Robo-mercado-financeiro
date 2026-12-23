@@ -215,6 +215,23 @@ def test_desfazer_so_na_fatura_paga_mais_nova(site, con, corrente, cartao):  # n
     assert apagar.do_mes(con, "2026-12")["falta"] == 30_00
 
 
+def test_desfazer_quando_a_seguinte_foi_paga_por_transferencia(site, con, corrente, cartao):  # noqa: F811
+    """A seguinte não tem "Desfazer": o que sai é a transferência digitada."""
+    fin.lancar(con, "2026-11-20", "Loja", 30_00, "despesa", cartao)
+    fin.lancar(con, "2026-12-20", "Loja", 40_00, "despesa", cartao)
+    dez = f"fatura:{cartao}:2026-12"
+    apagar.pagar(con, dez, corrente, "2026-12-05")
+    lid = fin.lancar(con, "2026-12-21", "Cartão", 25_00, "transferencia", corrente, conta_destino_id=cartao)
+    linha = _texto(_linha(site.get("/apagar?mes=2026-12").text, dez))
+    assert "Desfazer" not in linha
+    assert "apague antes a transferência de 21/12 que pagou a fatura de 01/2027 deste cartão" in linha
+    fin.lancar(con, "2026-12-22", "Cartão", 15_00, "transferencia", corrente, conta_destino_id=cartao)
+    assert "apague antes as transferências de 21/12 e 22/12" in _texto(_linha(site.get("/apagar?mes=2026-12").text, dez))
+    for r in con.execute("SELECT id FROM fin_lancamentos WHERE id >= ? AND tipo = 'transferencia'", (lid,)).fetchall():
+        fin.excluir(con, r["id"])
+    assert "Desfazer" in _linha(site.get("/apagar?mes=2026-12").text, dez)
+
+
 # ---------------------------------------------------------------- 8 a 15
 def test_planilha_com_xml_cortado(site):  # noqa: F811
     from datetime import datetime

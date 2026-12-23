@@ -182,3 +182,20 @@ def test_dispensar_desdobramento(con):
     assert dias() == ["2026-06-02", "2026-08-02"]
     banco.dispensar_desdobramento(con, "ALFA3", "2026-08-02")
     assert dias() == ["2026-06-02"]
+
+
+# ---------------------------------------------------------------- código colado com o nome da empresa
+@pytest.mark.parametrize("escrito, tipo, codigo", [
+    ("BBAS3 - BANCO DO BRASIL S/A", "", "BBAS3"), ("bbas3f - Banco do Brasil", "Ações", "BBAS3"), ("B3SA3 – B3 S.A.", "", "B3SA3"),
+    ("M1TA34 - META", "", "M1TA34"), ("TESOURO IPCA+ 2035 - NTN-B", "", "TESOURO IPCA+ 2035 - NTN-B"),
+    ("CDB108 - BANCO ALFA", "", "CDB108 - BANCO ALFA"), ("CDB13 - BANCO ALFA", "", "CDB13 - BANCO ALFA"), ("LCI - BANCO ALFA", "", "LCI - BANCO ALFA"),
+    ("BBAS3 - LETRA", "Renda fixa", "BBAS3 - LETRA"), ("BANCO DO BRASIL", "", "BANCO DO BRASIL")])
+def test_codigo_com_o_nome_da_empresa(escrito, tipo, codigo):
+    assert banco.limpar_codigo(escrito, tipo) == codigo
+
+
+def test_codigo_colado_da_b3_entra_como_acao(con):
+    _op(con, "2026-01-05", "compra", 10, 2_500, ticker="BBAS3")
+    _op(con, "2026-01-06", "compra", 5, 2_600, ticker="BBAS3 - BANCO DO BRASIL S/A")
+    (p,) = carteira.calcular(con)
+    assert (p.ticker, p.quantidade, p.tipo) == ("BBAS3", 15, "Ações")

@@ -21,7 +21,7 @@
         {%- if tem_carteira %}Rendeu {{ rendimento_ano.valor|dinheiro(true) }} ({{ rendimento_ano.pct|pct }}) em {{ ano }}{% if provento_antigo %}, sem os proventos depois de {{ provento_antigo|data }}{% endif %}{% else %}Nada lançado ainda{% endif -%}
       {% endcall %}
       {% call p.numero('Saldo nas contas', saldo) %}
-        {%- if contas_com_saldo %}Em {{ contas_com_saldo }} {{ 'conta' if contas_com_saldo == 1 else 'contas' }}, sem os cartões{% else %}Nenhum saldo informado{% endif -%}
+        {%- if contas_com_saldo %}Em {{ contas_com_saldo }} {{ 'conta' if contas_com_saldo == 1 else 'contas' }}, sem os cartões{% if tem_futuro %}, já com os lançamentos futuros{% endif %}{% else %}Nenhum saldo informado{% endif -%}
       {% endcall %}
       {% call p.numero('Dividendos de ' ~ mes_atual|mes, dividendos_mes.recebido) %}
         {%- if dividendos_mes.previsto %}Previsto: mais {{ dividendos_mes.previsto|dinheiro }} (estimativa){% elif dividendos_mes.recebido %}Já recebidos{% else %}Nada recebido até agora{% endif %}{% if provento_antigo %}. Último provento lançado em {{ provento_antigo|data }}{% endif -%}
@@ -80,7 +80,7 @@
       <p class="indicador-valor">{{ none|dinheiro(true, 'rendeu') }} <span class="indicador-pct" data-pct="rendeu_pct"></span></p></div>
   </div>
   {{ p.aviso_provento(provento_antigo, 'O rendimento e a comparação com o CDI estão sem os proventos depois dessa data.') }}
-  {% if precos_parados %}<p class="lembrete">{{ icone('alerta') }}<span>Preços parados em {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. A tela usa o último preço conhecido. <a href="/investimentos">Atualizar cotações</a></span></p>{% endif %}
+  {% if precos_parados %}<p class="lembrete">{{ icone('alerta') }}<span>Preços parados em {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. A tela usa o último preço conhecido. <a href="/investimentos">Atualizar preços</a></span></p>{% endif %}
   {{ p.grafico('linha', '/dados/evolucao', 'grafico-evolucao', 'Evolução do patrimônio no período escolhido', 320) }}
   {% else %}
   {{ p.vazio('Você ainda não lançou investimentos. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra.', '/investimentos/importar', 'Importar investimentos') }}

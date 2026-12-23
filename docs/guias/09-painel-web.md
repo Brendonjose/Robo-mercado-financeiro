@@ -2,6 +2,8 @@
 
 Tempo estimado: 20 minutos. Você vai usar o **site do DuckDNS**, o **console da AWS** e a **janela do `ssh`** (servidor).
 
+> O que há em cada tela e como começar a usar está no [guia 14](14-site-pessoal.md). Este guia é só para **instalar**.
+
 Como funciona, em uma frase: o painel roda escondido dentro do servidor e o **Caddy** (programa gratuito)
 fica na porta da frente, pedindo **usuário e senha** e criptografando a conexão (**HTTPS**, o cadeado
 no navegador) com um certificado gratuito que ele mesmo renova.
@@ -34,11 +36,11 @@ o certificado ser emitido e para redirecionar quem digitar `http://` para `https
 
 ## 3. Atualizar o robô no servidor
 
-Conecte com `ssh` como sempre. Este comando baixa o código novo, instala o Streamlit e roda os testes:
+Conecte com `ssh` como sempre. Este comando baixa o código novo, instala o que for preciso e roda os testes:
 ```
 cd ~/robo-trader && bash deploy/atualizar.sh
 ```
-✅ Esperado: `110 passed` e `Atualizado.`
+✅ Esperado: uma linha terminando em `passed` e, no fim, `Atualizado.`
 
 ## 4. Instalar o painel
 
@@ -54,23 +56,24 @@ Ele vai perguntar:
 
 ✅ No fim aparece: `PRONTO! Abra no celular: https://...`
 
-> Esqueceu a senha ou quer trocar? Rode `bash deploy/instalar_painel.sh` de novo.
+> Esqueceu a senha ou quer trocar? Rode `bash deploy/instalar_painel.sh` de novo. Para reinstalar com a mesma senha,
+> rode `bash deploy/instalar_painel.sh --manter-senha`.
 
 ## 5. Abrir no celular
 
 1. No navegador do celular, abra `https://SEU-ENDERECO.duckdns.org`
 2. Vai aparecer uma janela pedindo **usuário e senha**. Digite os do passo 4.
-3. O painel abre com: status (ligado/parado), patrimônio, resultado do dia/semana/mês, curva de capital,
-   posições, compras previstas, histórico, versão do modelo e o relatório do backtest.
+3. O site abre no **Início**. O robô (situação, posições, compras previstas, curva, histórico e modelo) fica em
+   **Robô**; no celular, em **Mais**, na barra de baixo.
 4. Dica: no menu do navegador, **"Adicionar à tela inicial"** cria um ícone como se fosse um aplicativo.
 
 > A curva de capital aparece a partir do segundo pregão simulado.
 
 ## 6. Testar o botão parar/retomar
 
-1. No painel, abra **Parar / retomar o robô**, marque a confirmação e toque em **Parar**.
-2. No Telegram, envie `/status`: deve aparecer 🔴 PARADO ("parado pelo painel").
-3. Volte ao painel e use **Retomar** (ou `/retomar` no Telegram).
+1. Em **Robô**, marque **Quero parar as compras novas** e toque em **Parar compras novas**.
+2. No Telegram, envie `/status`: deve aparecer 🔴 PARADO ("parado pelo site").
+3. Volte ao site, marque a confirmação e toque em **Retomar compras** (ou `/retomar` no Telegram).
 
 Me mande um **print do painel no celular** (pode cobrir o endereço, se quiser).
 

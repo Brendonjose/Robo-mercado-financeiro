@@ -78,8 +78,9 @@ def _resumir(con, p: dict) -> tuple[dict, dict, list, list, list, dict | None]:
 def _saldo_e_divida(con, p: dict) -> dict:
     if p["em_aberto"]:
         return {"saldo": res_fin.saldo_contas(con), "divida": apagar.divida_total(con)["total"]}
-    foto = next(iter(evolucao.total(con, p["ate"], p["ate"])), None)
-    return {"saldo": foto["contas"] if foto else None, "divida": foto["dividas"] if foto else None}
+    def da_foto(parte):               # uma parte que faltou na foto não apaga a outra
+        return next((f[parte] for f in evolucao.total(con, p["ate"], p["ate"], serie=parte)), None)
+    return {"saldo": da_foto("contas"), "divida": da_foto("dividas")}
 
 
 def _sem_preco(posicoes) -> list[str]:

@@ -14,6 +14,10 @@ __DOMINIO__ {
 		reverse_proxy 127.0.0.1:8000
 	}
 	handle {
+		# maior que o maior arquivo aceito pelo site (15 MB, em Investimentos)
+		request_body {
+			max_size 16MB
+		}
 		basicauth {
 			__USUARIO__ __HASH__
 		}

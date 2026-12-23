@@ -51,3 +51,43 @@ def test_posicao_sem_foto_e_com_posicoes(tmp_path):
     e.salvar_carteira_real(750.0, 750.0, [])
     assert "Nenhuma posição aberta" in comandos.texto_posicao(e)
     assert "/posicao" in comandos.AJUDA
+
+
+def test_ajuda_bate_com_os_comandos_que_existem(tmp_path, monkeypatch):
+    """O que está na ajuda existe, e tudo o que existe está na ajuda."""
+    import re
+
+    from cerebro.telegram import bot
+    e = EstadoRobo(tmp_path / "robo.db")
+    monkeypatch.setattr(bot, "EstadoRobo", lambda: e)
+    app = bot.criar_app("123:teste", "1")
+    grupos = [h.commands for hs in app.handlers.values() for h in hs]
+    na_ajuda = set(re.findall(r"^/([a-z]+)", comandos.AJUDA, re.M))
+    assert na_ajuda <= {c for g in grupos for c in g}
+    assert [g for g in grupos if not g & na_ajuda] == []
+
+
+def test_exemplos_da_ajuda_funcionam(tmp_path, monkeypatch):
+    """Cada exemplo, copiado como está, é entendido."""
+    import re
+
+    from cerebro.telegram import cmd_financas, cmd_investimentos
+    from comum import pessoal_db
+    monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
+    exemplos = dict(re.findall(r"^/([a-z]+) (.+?) —", comandos.AJUDA, re.M))
+    funcoes = {"gasto": cmd_financas.texto_gasto, "receita": cmd_financas.texto_receita, "compra": cmd_investimentos.texto_compra,
+               "venda": cmd_investimentos.texto_venda, "provento": cmd_investimentos.texto_provento}
+    for nome, fazer in funcoes.items():
+        resposta = fazer(exemplos[nome].split())
+        assert "gravado" in resposta or "✅" in resposta, (nome, resposta)
+    assert "Saldo em XP" in cmd_investimentos.texto_compra(exemplos["compra"].split())
+    for nome, fazer in (("pagar", cmd_financas.texto_pagar), ("desfazer", cmd_financas.texto_desfazer),
+                        ("desfazerinv", cmd_investimentos.texto_desfazer)):
+        assert "Use" not in fazer(exemplos[nome].split()), nome
+
+
+def test_parar_diz_o_que_acontece_de_verdade(tmp_path):
+    e = EstadoRobo(tmp_path / "robo.db")
+    comandos.executar_retomar(e)
+    t = comandos.executar_parar(e)
+    assert "zeradas" not in t and "stop" in t and "/retomar" in t

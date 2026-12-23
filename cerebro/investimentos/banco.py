@@ -130,6 +130,12 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         investido INTEGER NOT NULL,   -- valor de MERCADO (em carteira.totais, 'investido' é o custo)
         criado_em TEXT NOT NULL
     );
+    -- partes da foto que não puderam ser calculadas ou guardadas: em pat_diario elas ficam com 0
+    CREATE TABLE IF NOT EXISTS pat_diario_faltou (
+        data  TEXT NOT NULL,
+        parte TEXT NOT NULL CHECK (parte IN ('contas', 'parcelas', 'cartoes', 'investido')),
+        PRIMARY KEY (data, parte)
+    );
     """)
 
 
@@ -143,9 +149,15 @@ def normalizar_ticker(texto) -> str:
     return t
 
 
+# "BBAS3 - BANCO DO BRASIL S/A", como a B3 escreve. Só os finais de ação, BDR e fundo: "CDB108 - BANCO" é renda fixa
+CODIGO_E_NOME = re.compile(r"([A-Z][A-Z0-9][A-Z]{2}(?:[3-8]|11|3[1-9])F?) [-–—] .+")
+
+
 def limpar_codigo(texto, tipo: str = "") -> str:
     """Ações/FII/ETF/BDR: código normalizado. Renda fixa: o nome escrito (ex.: TESOURO IPCA+ 2035)."""
     t = " ".join(str(texto or "").split()).upper()
+    if tipo != "Renda fixa" and (junto := CODIGO_E_NOME.fullmatch(t)):
+        return normalizar_ticker(junto[1])
     if tipo == "Renda fixa" or t.startswith("TESOURO") or " " in t:
         return t[:40]
     return normalizar_ticker(t)
