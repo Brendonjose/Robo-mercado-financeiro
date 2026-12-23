@@ -528,7 +528,7 @@
         const foco = velho.contains(document.activeElement) && document.activeElement.getAttribute('aria-label')?.split(',')[0];
         velho.replaceWith(document.importNode(novo, true));
         const posto = document.getElementById(velho.id);
-        if (foco) [...posto.querySelectorAll('[aria-label]')].find((x) => x.getAttribute('aria-label').startsWith(foco))?.focus();
+        if (foco) [...posto.querySelectorAll('[aria-label]')].find((x) => x.getAttribute('aria-label').startsWith(foco))?.focus({ preventScroll: true });
         iniciar(posto);
         pintarBaixar();
       });
