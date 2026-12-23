@@ -34,7 +34,9 @@ log = logging.getLogger("longo_prazo.rotina")
 
 PRIMEIRO_ANO = 2020             # dos balanços: 5 anos fechados e o de antes, que prova quem já era aberta
 MES_DO_ARQUIVO_NOVO = 6         # até maio, o arquivo do ano atual pode ainda não existir na CVM
-DIAS_FORA_DA_LISTA = 10         # por quanto tempo aparece quem deixou de ser avaliado
+# Aumente 1 quando mudar a regra de leitura em coleta/cvm.py: na noite seguinte, todos os arquivos são lidos de
+# novo, mesmo os que não mudaram no site.
+VERSAO_LEITURA = 1
 
 CADASTRO, BALANCOS = "CVM (cadastro)", "CVM (balanços)"
 INFORMES, FATOS = "CVM (informes de FII)", "CVM (fatos relevantes)"
@@ -90,8 +92,9 @@ def _mudaram(con: sqlite3.Connection, hoje: date, ano: int, tipos: Collection[st
     novos = {}
     for tipo in tipos:
         url = _url(tipo, ano)
-        guardado = con.execute("SELECT marca, baixado_em FROM lp_arquivos WHERE url = ?", (url,)).fetchone()
-        if guardado and ano < hoje.year - 1:
+        guardado = con.execute("SELECT marca, leitura, baixado_em FROM lp_arquivos WHERE url = ?", (url,)).fetchone()
+        lido = guardado if guardado and guardado["leitura"] == VERSAO_LEITURA else None
+        if lido and ano < hoje.year - 1:
             continue
         marca = internet.marca(url)
         if marca is None:
@@ -99,7 +102,7 @@ def _mudaram(con: sqlite3.Connection, hoje: date, ano: int, tipos: Collection[st
             if guardado or not cedo:
                 raise cvm.ErroCVM(f"{url} não está no site da CVM")
             log.info("Ainda não publicado: %s", url)
-        elif not guardado or (guardado["marca"] != marca if marca else guardado["baixado_em"] != hoje.isoformat()):
+        elif not lido or (lido["marca"] != marca if marca else lido["baixado_em"] != hoje.isoformat()):
             novos[url] = marca
     return novos
 
@@ -123,8 +126,8 @@ def _carregar(con: sqlite3.Connection, hoje: date, tipos_do_ano: dict[int, Colle
                 return conteudo
             ler(ano, baixar)
             with con:
-                con.executemany("INSERT OR REPLACE INTO lp_arquivos VALUES (?, ?, ?)",
-                                [(url, marca, hoje.isoformat()) for url, marca in novos.items()])
+                con.executemany("INSERT OR REPLACE INTO lp_arquivos VALUES (?, ?, ?, ?)",
+                                [(url, marca, VERSAO_LEITURA, hoje.isoformat()) for url, marca in novos.items()])
         except Exception as e:
             con.rollback()
             log.exception("CVM, ano %d: falhou", ano)
@@ -241,6 +244,22 @@ def gravar_selos(con: sqlite3.Connection, hoje: date, da_carteira: Collection[st
     return len(linhas)
 
 
+def limpar_selos(con: sqlite3.Connection, hoje: date) -> int:
+    """Dos selos com mais de 400 dias (config), deixa só o primeiro de cada mês de cada papel.
+
+    O mais novo do papel nunca sai. Devolve quantos apagou."""
+    limite = (hoje - timedelta(days=mercado.carregar_periodos()["dias_guardar_selos"])).isoformat()
+    with con:
+        apagados = con.execute(
+            "DELETE FROM lp_selos WHERE rowid IN (SELECT s.rowid FROM lp_selos s WHERE s.data < ? "
+            "AND EXISTS (SELECT 1 FROM lp_selos a WHERE a.ticker = s.ticker AND a.data < s.data "
+            "            AND a.data >= substr(s.data, 1, 7)) "
+            "AND EXISTS (SELECT 1 FROM lp_selos d WHERE d.ticker = s.ticker AND d.data > s.data))",
+            (limite,)).rowcount
+    log.info("Selos antigos apagados: %d", apagados)
+    return apagados
+
+
 def _nada_mudou(con: sqlite3.Connection) -> bool:
     """Já há selo feito com os preços do pregão mais novo."""
     ultimo = con.execute("SELECT MAX(json_extract(indicadores, '$.pregao')) FROM lp_selos "
@@ -269,6 +288,11 @@ def rodar(con: sqlite3.Connection, hoje: date, etapas: dict[str, Etapa] | None =
         log.warning("Nenhuma fonte respondeu e não há pregão novo: ficam os selos anteriores")
     elif erro := _tentar(con, SELOS, selos, hoje):
         erros[SELOS] = erro
+    try:
+        limpar_selos(con, hoje)
+    except Exception:                   # sobra espaço ocupado; os selos do dia já estão gravados
+        con.rollback()
+        log.exception("Os selos antigos não puderam ser apagados")
     return {"ok": [nome for nome in etapas if nome not in erros], "erros": erros, "selos": feitos}
 
 
@@ -297,12 +321,13 @@ def selo_atual(con: sqlite3.Connection, ticker: str) -> dict | None:
 def selos_do_dia(con: sqlite3.Connection, da_carteira: Collection[str] = ()) -> list[dict]:
     """O selo mais novo de cada papel, com a data dele.
 
-    Quem parou de ser avaliado (pouca negociação) sai 10 dias depois, menos o que está na carteira.
+    Quem parou de ser avaliado (pouca negociação) sai depois de alguns dias (config: dias_fora_da_lista), menos o que está na carteira.
     Os dias contam até a última rodada, e não até hoje: servidor desligado não esvazia a lista."""
     selos = _mais_novos(con)
     if not selos:
         return []
-    limite = (date.fromisoformat(max(s["data"] for s in selos)) - timedelta(days=DIAS_FORA_DA_LISTA)).isoformat()
+    ultima = date.fromisoformat(max(s["data"] for s in selos))
+    limite = (ultima - timedelta(days=mercado.carregar_periodos()["dias_fora_da_lista"])).isoformat()
     return [s for s in selos if s["data"] >= limite or s["ticker"] in da_carteira]
 
 

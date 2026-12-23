@@ -10,11 +10,14 @@ import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from comum import pessoal_db
+from comum import config, pessoal_db
 from comum.config import RAIZ
 from comum.estado import FUSO
 
 CAMINHO_PADRAO = RAIZ / "data" / "longo_prazo.db"
+
+PERIODOS = ("dias_fora_da_lista", "dias_sem_repetir", "dias_guardar_selos", "dias_fonte_fora")
+DIAS_DE_HISTORIA = 60           # de selos, que os avisos olham para achar o que mudou
 
 TABELAS = """
 CREATE TABLE IF NOT EXISTS lp_empresas (
@@ -64,6 +67,7 @@ CREATE TABLE IF NOT EXISTS lp_fontes (
 CREATE TABLE IF NOT EXISTS lp_arquivos (
     url TEXT PRIMARY KEY,               -- arquivo da CVM que já entrou no banco
     marca TEXT NOT NULL,                -- versão informada pelo site; '' = o site não informou
+    leitura INTEGER NOT NULL,           -- rotina.VERSAO_LEITURA de quando foi lido
     baixado_em TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lp_selos (
     data TEXT, ticker TEXT,
@@ -82,6 +86,20 @@ def conectar(caminho: Path | str | None = None) -> sqlite3.Connection:
     con = pessoal_db.conectar(caminho or CAMINHO_PADRAO)
     con.executescript(TABELAS)
     return con
+
+
+def carregar_periodos(pasta: Path | None = None) -> dict[str, int]:
+    """Seção `rotina` de config/longo_prazo.yaml: por quantos dias guardar, mostrar e não repetir."""
+    periodos = config._ler_yaml(pasta or config.PASTA_CONFIG, "longo_prazo.yaml").get("rotina")
+    periodos = periodos if isinstance(periodos, dict) else {}
+    ruins = [c for c in PERIODOS if type(periodos.get(c)) is not int or periodos[c] <= 0]
+    if ruins:
+        raise config.ErroConfiguracao(
+            f"longo_prazo.yaml: em rotina, precisa ser número inteiro maior que zero: {', '.join(ruins)}")
+    if periodos["dias_guardar_selos"] < DIAS_DE_HISTORIA:
+        raise config.ErroConfiguracao(
+            f"longo_prazo.yaml: em rotina, dias_guardar_selos precisa ser no mínimo {DIAS_DE_HISTORIA}")
+    return periodos
 
 
 # ---------- estado das fontes ----------

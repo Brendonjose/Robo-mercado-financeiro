@@ -560,3 +560,97 @@ def test_programa_sem_ler_a_carteira_ainda_faz_os_selos(con, programa, monkeypat
     papel_no_mercado(con)
     monkeypatch.setattr(rotina, "papeis_da_carteira", quebra)
     assert rotina.main() == 1 and rotina.selo_atual(con, "AAAA3")
+
+
+# ---------- guardar os selos por 400 dias ----------
+
+def _dias(con, ticker="AAAA3"):
+    return [r[0] for r in con.execute("SELECT data FROM lp_selos WHERE ticker = ? ORDER BY data", (ticker,))]
+
+
+def _ha(dias):
+    return (HOJE - timedelta(days=dias)).isoformat()
+
+
+def test_400_dias_ficam_e_de_401_so_o_primeiro_do_mes(con, caplog):
+    assert _ha(400) == "2025-11-18"
+    for dia in ("2025-10-02", "2025-10-03", "2025-10-31", "2025-11-03", "2025-11-14", _ha(401), _ha(400), _ha(0)):
+        gravar_selo(con, "AAAA3", dia, "quase")
+    gravar_selo(con, "BBBB3", "2025-11-14", "quase")                 # o primeiro do mês é o de cada papel
+    gravar_selo(con, "BBBB3", _ha(0), "quase")
+    with caplog.at_level("INFO"):
+        assert rotina.limpar_selos(con, HOJE) == 4
+    assert _dias(con) == ["2025-10-02", "2025-11-03", _ha(400), _ha(0)]
+    assert _dias(con, "BBBB3") == ["2025-11-14", _ha(0)] and "4" in caplog.text
+    assert rotina.limpar_selos(con, HOJE) == 0
+
+
+def test_o_selo_mais_novo_do_papel_nunca_e_apagado(con):
+    for dia in ("2025-03-03", "2025-03-04", "2025-03-05"):
+        gravar_selo(con, "AAAA3", dia, "quase")
+    rotina.limpar_selos(con, HOJE)
+    assert _dias(con) == ["2025-03-03", "2025-03-05"]
+
+
+def test_a_rotina_limpa_e_se_a_limpeza_falha_os_selos_ficam(con, monkeypatch):
+    papel_no_mercado(con)
+    for dia in ("2025-03-03", "2025-03-04", "2025-04-01"):
+        gravar_selo(con, "AAAA3", dia, "quase")
+    with monkeypatch.context() as m:
+        m.setattr(rotina, "limpar_selos", quebra)
+        assert rotina.rodar(con, HOJE, {"A": lambda: "x"})["selos"] == 1 and len(_dias(con)) == 4
+    rotina.rodar(con, HOJE, {"A": lambda: "x"})
+    assert _dias(con) == ["2025-03-03", "2025-04-01", "2026-12-23"]
+
+
+# ---------- períodos do yaml ----------
+
+def _periodos(tmp_path, **troca):
+    linhas = {"dias_fora_da_lista": 10, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 3} | troca
+    (tmp_path / "longo_prazo.yaml").write_text(
+        "rotina:\n" + "".join(f"  {c}: {v}\n" for c, v in linhas.items() if v is not None), encoding="utf-8")
+    return mercado.carregar_periodos(tmp_path)
+
+
+def test_periodos_do_arquivo_de_verdade():
+    assert mercado.carregar_periodos() == {"dias_fora_da_lista": 10, "dias_sem_repetir": 30,
+                                           "dias_guardar_selos": 400, "dias_fonte_fora": 3}
+
+
+@pytest.mark.parametrize("campo, valor", [("dias_fonte_fora", None), ("dias_fonte_fora", 0), ("dias_sem_repetir", "x"),
+                                          ("dias_fora_da_lista", 1.5), ("dias_fora_da_lista", "true"),
+                                          ("dias_guardar_selos", 59)])
+def test_periodo_errado_diz_qual(tmp_path, campo, valor):
+    with pytest.raises(config.ErroConfiguracao, match=campo):
+        _periodos(tmp_path, **{campo: valor})
+
+
+def test_sem_a_secao_rotina_diz_o_que_falta(tmp_path):
+    (tmp_path / "longo_prazo.yaml").write_text("roe_min: 0.1\n", encoding="utf-8")
+    with pytest.raises(config.ErroConfiguracao, match="rotina"):
+        mercado.carregar_periodos(tmp_path)
+
+
+def test_os_periodos_do_yaml_valem_na_lista_e_nos_avisos(con, monkeypatch):
+    monkeypatch.setattr(mercado, "carregar_periodos", lambda: {
+        "dias_fora_da_lista": 2, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 1})
+    gravar_selo(con, "AAAA3", "2026-12-23", "quase")
+    gravar_selo(con, "BBBB3", "2026-12-20", "quase")
+    assert [s["ticker"] for s in rotina.selos_do_dia(con)] == ["AAAA3"]
+    mercado.fonte_falhou(con, "CVM", "caiu", HOJE)
+    assert "há 1 dia." in avisar(con)[0]
+
+
+# ---------- leitura nova dos mesmos arquivos ----------
+
+def test_regra_de_leitura_nova_le_tudo_de_novo_uma_vez(con, leitores, monkeypatch):
+    papel_no_mercado(con)
+    site = CVM(_todos())
+    rotina.rodar(con, HOJE, rede=site.rede())
+    monkeypatch.setattr(rotina, "VERSAO_LEITURA", rotina.VERSAO_LEITURA + 1)
+    site.baixados.clear()
+    rotina.rodar(con, HOJE, rede=site.rede())
+    assert sorted(site.baixados) == sorted(_todos())                 # também os anos velhos
+    site.baixados.clear()
+    rotina.rodar(con, HOJE, rede=site.rede())
+    assert site.baixados == []

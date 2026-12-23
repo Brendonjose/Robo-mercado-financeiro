@@ -65,3 +65,10 @@ indicadores:
   pvp_fii_max: 5
   pvp_acao_min: 0.02
   pvp_acao_max: 50
+
+# Rotina da noite e avisos (em dias corridos)
+rotina:
+  dias_fora_da_lista: 10         # quem deixou de ser avaliado ainda aparece por este tempo
+  dias_sem_repetir: 30           # o mesmo alerta ou a mesma queda de selo não é avisado de novo
+  dias_guardar_selos: 400        # mais velho que isso, fica só o primeiro selo de cada mês
+  dias_fonte_fora: 3             # fonte que falha por estes dias seguidos gera aviso

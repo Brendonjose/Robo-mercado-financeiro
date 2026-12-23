@@ -3,7 +3,7 @@
 - alerta grave novo em papel da carteira ou da lista do mês;
 - selo que caiu e ficou assim por 3 pregões seguidos (carteira e lista);
 - fato relevante novo de empresa da carteira;
-- fonte de dados que falha há 3 dias.
+- fonte de dados que falha há 3 dias (config/longo_prazo.yaml, seção rotina).
 
 O que já foi dito fica em lp_avisos. Se o Telegram não aceitar a mensagem, nada é anotado e ela
 tenta de novo na noite seguinte.
@@ -21,11 +21,8 @@ from typing import Callable, Collection
 from cerebro.longo_prazo import analise, mercado
 
 PREGOES_CAIDO = 3
-DIAS_FONTE_FORA = 3
 JANELA_FATOS = 15           # dias: a lista da CVM é semanal, então o fato chega atrasado
 JANELA_SELOS = 10           # dias para ainda avisar, se o Telegram falhou
-DIAS_SEM_REPETIR = 30       # o mesmo alerta ou a mesma queda, que vai e volta perto do limite
-DIAS_DE_HISTORIA = 60
 MAXIMO_LINHAS = 7
 LETRAS = 220                # por linha
 FATOS_CONHECIDOS = "fatos:inicio"
@@ -58,7 +55,7 @@ def _historia(con: sqlite3.Connection, ticker: str, hoje: date) -> list[dict]:
     por_pregao = {}
     for r in con.execute("SELECT data, nivel, itens, alertas, json_extract(indicadores, '$.pregao') AS pregao "
                          "FROM lp_selos WHERE ticker = ? AND data BETWEEN ? AND ? ORDER BY data",
-                         (ticker, _dias_antes(hoje, DIAS_DE_HISTORIA), hoje.isoformat())):
+                         (ticker, _dias_antes(hoje, mercado.DIAS_DE_HISTORIA), hoje.isoformat())):
         por_pregao[r["pregao"]] = dict(r) | {"itens": json.loads(r["itens"]), "alertas": json.loads(r["alertas"])}
     return sorted(por_pregao.values(), key=lambda s: s["data"])
 
@@ -111,12 +108,13 @@ def _fatos(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str]) ->
             for p, r in fatos.items()]
 
 
-def _fontes(con: sqlite3.Connection) -> list[Novidade]:
+def _fontes(con: sqlite3.Connection, dias_fora: int) -> list[Novidade]:
     novos = []
     for nome, f in mercado.fontes(con).items():
-        if f["falhas_seguidas"] >= DIAS_FONTE_FORA:
+        dias = f["falhas_seguidas"]
+        if dias >= dias_fora:
             ate = f", até {_br(f['dados_ate'], ano=True)}" if f["dados_ate"] else ""
-            novos.append(Novidade(f"fonte:{nome}", nome, f"{nome}: sem atualizar há {f['falhas_seguidas']} dias. "
+            novos.append(Novidade(f"fonte:{nome}", nome, f"{nome}: sem atualizar há {dias} dia{'s' * (dias > 1)}. "
                                                          f"Uso os últimos dados que tenho{ate}."))
     return novos
 
@@ -128,7 +126,9 @@ def _novidades(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str]
     ditos = dict(con.execute("SELECT chave, criado_em FROM lp_avisos").fetchall())
     if f"dia:{hoje.isoformat()}" in ditos:
         return []
-    desde, repetir_antes = _dias_antes(hoje, JANELA_SELOS), _dias_antes(hoje, DIAS_SEM_REPETIR)
+    periodos = mercado.carregar_periodos()
+    # o mesmo alerta ou a mesma queda pode ir e voltar perto do limite: não repete por um tempo
+    desde, repetir_antes = _dias_antes(hoje, JANELA_SELOS), _dias_antes(hoje, periodos["dias_sem_repetir"])
     alertas, quedas = [], []
     for ticker in sorted({*da_carteira, *da_lista}):
         historia = _historia(con, ticker, hoje)
@@ -137,7 +137,7 @@ def _novidades(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str]
     novas = [n for n in alertas + quedas if ditos.get(n.chave, "") < repetir_antes]
     if FATOS_CONHECIDOS in ditos:                   # na primeira noite, todos são antigos
         novas += [n for n in _fatos(con, hoje, da_carteira) if n.chave not in ditos]
-    return novas + [n for n in _fontes(con) if n.chave not in ditos]
+    return novas + [n for n in _fontes(con, periodos["dias_fonte_fora"]) if n.chave not in ditos]
 
 
 def _texto(novidades: list[Novidade], hoje: date) -> str:
