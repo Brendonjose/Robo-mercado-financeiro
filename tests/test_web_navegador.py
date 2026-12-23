@@ -127,5 +127,9 @@ def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
 
 def test_preco_automatico_no_navegador(con, endereco, monkeypatch):  # noqa: F811
     inv.registrar_operacao(con, "2026-01-05", "ALFA3", "compra", 100, 2000)
-    monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda ts: {t: (HOJE.isoformat(), 25.0) for t in ts})
+    monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda ts: {"ALFA3": (HOJE.isoformat(), 25.0)})
+    inv.registrar_operacao(con, "2026-01-05", "BETA11", "compra", 1, 9000, tipo="FII")      # o Yahoo não responde por este
+    con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, preco_em) VALUES ('BETA11', ?, 9100, 'yahoo', ?)",
+                (HOJE.isoformat(), f"{HOJE}T10:30:00-03:00"))
+    con.commit()
     _roteiro("navegador_precos.js", endereco)

@@ -241,9 +241,17 @@ def novo_provento(request: Request, campos: Campos):
 
 @router.post("/investimentos/cotacoes")
 def atualizar(campos: Campos):
-    if not cotacoes.atualizador.pedir().wait(ESPERA_BOTAO):
+    pronta, situacao = cotacoes.atualizador.pedir()
+    if situacao == "andamento":
+        return _gravado(campos, "Já há uma busca de preços em andamento. Os números mudam aqui sozinhos quando ela acabar.")
+    if not pronta.wait(ESPERA_BOTAO):
         return _gravado(campos, "A busca dos preços está demorando. Eles aparecem aqui assim que chegarem.")
     r = cotacoes.atualizador.resultado
+    if situacao == "recente":               # nada foi buscado agora: diz de quando são os preços
+        with _con() as con:
+            quando = dados.textos_precos(con, carteira.calcular(con), fin.hoje())["nota_curta"]
+        return _gravado(campos, f"A última busca foi há menos de um minuto{'' if r else ' e não deu certo'}. "
+                        f"Tente de novo daqui a pouco. {quando}".strip(), erro=not r)
     if r is None:
         return _gravado(campos, "Não deu para buscar os preços agora. Ficou o último conhecido.", erro=True)
     if r["falhou"]:

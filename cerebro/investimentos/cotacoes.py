@@ -65,9 +65,12 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
         tickers = [p.ticker for p in carteira.calcular(con) if p.tipo != "Renda fixa"]
         achados = (buscar or buscar_yahoo)(tickers) if tickers else {}
         agora = banco.agora()
+        # o Yahoo às vezes volta com o pregão anterior: o preço dele que já temos, mais novo, fica
+        guardada = {r["ticker"]: r["data"] or "" for r in con.execute("SELECT ticker, data FROM inv_cotacoes WHERE fonte = 'yahoo'")}
         ok, falhou = [], []
         for t in tickers:
-            if t in achados and achados[t][1] > 0:
+            velho = t in achados and achados[t][0] < guardada.get(t, "")
+            if t in achados and achados[t][1] > 0 and not velho:
                 data, preco = achados[t]
                 con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, tentativa_em, erro, preco_em) "
                             "VALUES (?, ?, ?, 'yahoo', ?, NULL, ?) ON CONFLICT(ticker) DO UPDATE SET "
@@ -78,7 +81,7 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
             else:
                 con.execute("INSERT INTO inv_cotacoes (ticker, tentativa_em, erro) VALUES (?, ?, ?) "
                             "ON CONFLICT(ticker) DO UPDATE SET tentativa_em = excluded.tentativa_em, "
-                            "erro = excluded.erro", (t, agora, "sem cotação na última busca"))
+                            "erro = excluded.erro", (t, agora, "veio um preço mais antigo que o guardado" if velho else "sem cotação na última busca"))
                 falhou.append(t)
         con.commit()
         return {"ok": ok, "falhou": falhou}
@@ -105,12 +108,14 @@ class Atualizador:
     def buscando(self) -> bool:
         return self._marcada or not self._pronta.is_set()
 
-    def pedir(self) -> threading.Event:
-        """Começa uma busca se já deu o minuto. O evento devolvido liga quando não há mais busca para esperar."""
+    def pedir(self) -> tuple[threading.Event, str]:
+        """Começa uma busca se já deu o minuto. Devolve o evento que liga quando não há busca para esperar e o que
+        aconteceu: "nova", "andamento" (outra já corre ou está marcada) ou "recente" (ainda não deu o minuto)."""
         with self._trava:
             if self._pronta.is_set() and self._falta() <= 0:
                 self._comecar()
-            return self._pronta
+                return self._pronta, "nova"
+            return self._pronta, "andamento" if self.buscando else "recente"
 
     def garantir(self) -> None:
         """Uma busca que comece daqui em diante, com a bolsa aberta ou não: há ativo novo na carteira. Não espera."""
@@ -174,7 +179,8 @@ def definir_manual(con, ticker: str, preco: int, data: str | None = None) -> Non
     data = data or banco.agora()[:10]
     con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, tentativa_em, erro) "
                 "VALUES (?, ?, ?, 'manual', ?, NULL) ON CONFLICT(ticker) DO UPDATE SET data = excluded.data, "
-                "preco = excluded.preco, fonte = 'manual', tentativa_em = excluded.tentativa_em, erro = NULL",
+                "preco = excluded.preco, fonte = 'manual', tentativa_em = excluded.tentativa_em, erro = NULL, "
+                "preco_em = NULL",
                 (ticker, data, preco, banco.agora()))
     con.commit()
 

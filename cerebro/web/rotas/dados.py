@@ -13,7 +13,7 @@ Filtro inválido é ignorado. `/api/*` não pode ser usado aqui: o Caddy manda p
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter
 
@@ -35,6 +35,7 @@ NOMES_TIPO = inv.NOMES_TIPO
 CORES_TIPO = {tipo: f"c{n}" for n, tipo in enumerate(inv.TIPOS_ATIVO, start=1)}
 NOTA_PREVISTO = dividendos.NOTA_PREVISTO
 DIAS_PRECO_PARADO = 5           # fim de semana mais feriado não é preço parado
+ATRASO_ACEITO = timedelta(minutes=10)     # entre o preço mais novo e o de outro ativo, no mesmo pregão
 ESPERA_PRECOS = 5               # segundos que a página espera o Yahoo antes de receber o que já há
 
 
@@ -162,6 +163,34 @@ def precos_parados(posicoes, hoje: date) -> dict | None:
     return {"desde": min(p.data_cotacao for p in velhos), "tickers": sorted(p.ticker for p in velhos)} if velhos else None
 
 
+def _momento_do_preco(p, guardada) -> tuple[str, datetime | None]:
+    """De quando é o preço de `p`: ("pregao", quando chegou), ("fechamento", logo depois do fim do pregão) ou
+    ("dia", None) quando só se sabe o dia. `guardada`: a linha dele em inv_cotacoes."""
+    fim = datetime.combine(date.fromisoformat(p.data_cotacao), cotacoes.FECHA, inv.FUSO) + timedelta(minutes=1)
+    if guardada is None or guardada["data"] != p.data_cotacao:
+        return "fechamento", fim                    # veio do histórico, que só guarda fechamento
+    if not guardada["preco_em"]:
+        return "dia", None
+    em = datetime.fromisoformat(guardada["preco_em"])
+    if em >= fim:
+        return "fechamento", fim
+    return ("pregao", em) if em.date() == fim.date() and cotacoes.bolsa_aberta(em) else ("dia", None)
+
+
+def _atrasados(da_bolsa, momentos: dict) -> tuple[str, datetime | None, list[str]]:
+    """(tipo e momento do preço mais novo, quem ficou para trás: "ATIVO (hora ou dia)", do mais antigo ao mais novo)."""
+    dia = max(p.data_cotacao for p in da_bolsa)
+    tipo, novo = max((momentos[p.ticker] for p in da_bolsa if p.data_cotacao == dia),
+                     key=lambda m: m[1].timestamp() if m[1] else 0)
+    atrasados = []
+    for p in da_bolsa:
+        em = momentos[p.ticker][1]
+        if p.data_cotacao < dia or (novo and (em is None or novo - em > ATRASO_ACEITO)):
+            hora = f"{em:%H:%M}" if em and p.data_cotacao == dia else ""
+            atrasados.append((p.data_cotacao, hora, p.ticker))
+    return tipo, novo, [f"{t} ({hora or data_br(d)})" for d, hora, t in sorted(atrasados)]
+
+
 def textos_precos(con, posicoes, hoje: date) -> dict:
     """De quando são os preços: {"atualizado_em", "nota_curta", "nota"}. Vazios sem ativo de bolsa na carteira.
     `atualizado_em`: quando chegou o preço mais novo; se só se sabe o dia dele, o dia."""
@@ -170,30 +199,35 @@ def textos_precos(con, posicoes, hoje: date) -> dict:
         return {"atualizado_em": "", "nota_curta": "", "nota": ""}
     atraso = "com atraso de 15 minutos"
     sozinho = f"O site busca sozinho toda noite e, com ele aberto durante o pregão, a cada minuto, {atraso}."
-    datas = sorted({p.data_cotacao for p in da_bolsa if p.data_cotacao})
-    if not datas:
+    com_preco = [p for p in da_bolsa if p.data_cotacao]
+    if not com_preco:
         return {"atualizado_em": "", "nota_curta": "Ainda sem preço da bolsa: vale o que custou",
                 "nota": f"Os preços ainda não foram buscados, e por isso cada ativo vale o que custou. {sozinho}"}
-    velha, nova = datas[0], datas[-1]
-    chegou = {r["ticker"]: r["preco_em"] for r in con.execute("SELECT ticker, preco_em FROM inv_cotacoes")}
-    em = max((chegou.get(p.ticker) or "" for p in da_bolsa), default="")
-    em = em if em[:10] >= nova else nova
-    if em[:10] == nova and len(em) > 10 and cotacoes.bolsa_aberta(datetime.fromisoformat(em)):
-        curta = f"Preços de {data_br(nova)} às {em[11:16]}, {atraso}"
+    guardadas = {r["ticker"]: r for r in con.execute("SELECT ticker, data, preco_em FROM inv_cotacoes")}
+    tipo, novo, atrasados = _atrasados(com_preco, {p.ticker: _momento_do_preco(p, guardadas.get(p.ticker)) for p in com_preco})
+    nova = max(p.data_cotacao for p in com_preco)
+    em = max((guardadas[p.ticker]["preco_em"] or "" for p in com_preco if p.ticker in guardadas), default="")
+    if tipo == "pregao":
+        curta = f"Preços de {data_br(nova)} às {novo:%H:%M}, {atraso}"
         sozinho = sozinho.replace(f", {atraso}", "")          # já está dito
     else:
-        curta = f"Fechamento de {data_br(nova)}"
+        curta = f"{'Fechamento' if tipo == 'fechamento' else 'Preço'} de {data_br(nova)}"
     parados, sem_preco = precos_parados(posicoes, hoje), [p.ticker for p in da_bolsa if p.cotacao is None]
-    if parados:
-        nomes, outros = parados["tickers"][:5], len(parados["tickers"]) - 5
-        nota = (f"Sem preço novo desde {data_br(parados['desde'])}: {', '.join(nomes)}"
-                f"{f' e mais {outros}' if outros > 0 else ''}. Vale o último preço conhecido.")
+    if parados and not atrasados:
+        nota = f"Sem preço novo desde {data_br(parados['desde'])}: {_ate_tres(parados['tickers'])}. Vale o último preço conhecido."
     else:
-        nota = f"{curta}, do Yahoo Finance{f'. O mais antigo é de {data_br(velha)}' if velha != nova else ''}."
+        nota = f"{curta}, do Yahoo Finance."
+    if atrasados:
+        nota += f" Com preço atrasado, valendo o último conhecido: {_ate_tres(atrasados)}."
+        curta += f". {len(atrasados)} {'ativo' if len(atrasados) == 1 else 'ativos'} com preço atrasado"
     nota += f" {sozinho}"
     if sem_preco:
         nota += f" Sem preço, valendo o custo: {', '.join(sem_preco)}."
-    return {"atualizado_em": em, "nota_curta": curta, "nota": nota}
+    return {"atualizado_em": em if em[:10] >= nova else nova, "nota_curta": curta, "nota": nota}
+
+
+def _ate_tres(nomes: list[str]) -> str:
+    return ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
 
 
 @router.get("/precos")
@@ -202,7 +236,7 @@ def precos():
     e espera um pouco por ele; se demorar, responde com o que tem e `buscando` avisa que vale pedir de novo logo."""
     aberta = cotacoes.bolsa_aberta(datetime.fromisoformat(inv.agora()))
     if aberta:
-        cotacoes.atualizador.pedir().wait(ESPERA_PRECOS)
+        cotacoes.atualizador.pedir()[0].wait(ESPERA_PRECOS)
     buscando = cotacoes.atualizador.buscando            # antes de ler: o que chegar depois disto vem no próximo pedido
     hoje = fin.hoje()
     with abrir() as con:

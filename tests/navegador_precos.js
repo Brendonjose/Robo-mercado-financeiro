@@ -57,6 +57,12 @@ const { chromium } = require('playwright');
     confere('diz o atraso', (await texto('.topo')).includes('atraso de 15 minutos'), await texto('.topo'));
   });
 
+  await etapa('um ativo atrasado', async () => {
+    // BETA11 falhou na busca: o preço dele é das 10:30 e o de ALFA3, das 12:00
+    confere('topo avisa', (await texto('.topo')).includes('às 12:00, com atraso de 15 minutos. 1 ativo com preço atrasado'), await texto('.topo'));
+    confere('bloco diz qual', (await texto('#precos')).includes('BETA11 (10:30)'), await texto('#precos'));
+  });
+
   await etapa('de ganho para perda', async () => {
     mexer = (d, a) => { a.preco = 1500; a.valor = d.patrimonio.valor = 150000; a.resultado = d.patrimonio.resultado = -50000; a.resultado_pct = d.patrimonio.resultado_pct = -25; };
     await passar(61);

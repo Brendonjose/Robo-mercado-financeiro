@@ -3,10 +3,12 @@
 import logging
 import threading
 from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from cerebro.investimentos import banco as inv, carteira, cotacoes
+from cerebro.web.rotas import dados
 from tests.test_investimentos_importar import planilha_sintetica
 from tests.test_web import HOJE, _texto, con, site  # noqa: F401  (fixtures)
 
@@ -57,6 +59,21 @@ def _comprar(con, ticker="ALFA3", qtd=100, preco=2000, **extra):  # noqa: F811
 
 def _posicao(resposta, ticker="ALFA3"):
     return next(p for p in resposta["posicoes"] if p["ticker"] == ticker)
+
+
+def _botao(site):  # noqa: F811
+    r = site.post("/investimentos/cotacoes", follow_redirects=False)
+    return parse_qs(urlsplit(r.headers["location"]).query)["aviso"][0]
+
+
+def _guardar(con, ticker, data, preco_em=None, preco=2500, fonte="yahoo"):  # noqa: F811
+    con.execute("INSERT OR REPLACE INTO inv_cotacoes (ticker, data, preco, fonte, preco_em) VALUES (?, ?, ?, ?, ?)",
+                (ticker, data, preco, fonte, preco_em))
+    con.commit()
+
+
+def _textos(con):  # noqa: F811
+    return dados.textos_precos(con, carteira.calcular(con), HOJE)
 
 
 def _importar(site, tmp_path):  # noqa: F811
@@ -150,7 +167,6 @@ def test_pedidos_ao_mesmo_tempo_uma_busca(site, con, yahoo, relogio, monkeypatch
 
 
 def test_yahoo_lento_responde_com_o_que_tem(site, con, yahoo, monkeypatch):  # noqa: F811
-    from cerebro.web.rotas import dados
     monkeypatch.setattr(dados, "ESPERA_PRECOS", .05)
     _comprar(con)
     yahoo.livre.clear()
@@ -161,8 +177,28 @@ def test_yahoo_lento_responde_com_o_que_tem(site, con, yahoo, monkeypatch):  # n
 def test_botao_e_pagina_dividem_a_mesma_busca(site, con, yahoo, relogio):  # noqa: F811
     _comprar(con)
     site.get("/dados/precos")
+    aviso = _botao(site)
+    assert len(yahoo.pedidos) == 1 and "atualizados" not in aviso
+    assert "há menos de um minuto" in aviso and "Preços de 22/12/2026 às 12:00" in aviso
+    relogio[0] += 60
+    assert "Preços atualizados: 1." in _botao(site) and len(yahoo.pedidos) == 2
+
+
+def test_botao_com_busca_em_andamento_avisa(site, con, yahoo):  # noqa: F811
+    _comprar(con)
+    yahoo.livre.clear()
+    cotacoes.atualizador.pedir()
+    assert yahoo.comecou.wait(5)
+    aviso = _botao(site)                    # não espera o Yahoo, que está parado
+    assert "em andamento" in aviso and "atualizados" not in aviso and len(yahoo.pedidos) == 1
+
+
+def test_botao_logo_depois_de_busca_que_falhou(site, con, yahoo, relogio):  # noqa: F811
+    _comprar(con)
+    yahoo.preco = None
+    site.get("/dados/precos")
     r = site.post("/investimentos/cotacoes", follow_redirects=False)
-    assert "atualizados" in r.headers["location"] and len(yahoo.pedidos) == 1
+    assert "erro=1" in r.headers["location"] and "atualizados" not in r.headers["location"]
 
 
 def test_bolsa_fechada_nao_busca(site, con, yahoo, monkeypatch):  # noqa: F811
@@ -239,6 +275,81 @@ def test_telas_dizem_o_atraso(site, con, yahoo):  # noqa: F811
     site.get("/dados/precos")
     for url in ("/", "/investimentos"):
         assert "Preços de 22/12/2026 às 12:00, com atraso de 15 minutos" in _texto(site.get(url).text)
+
+
+def test_preco_mais_antigo_nao_troca_o_novo(con):  # noqa: F811
+    _comprar(con)
+    em = "2026-12-22T11:00:00-03:00"
+    _guardar(con, "ALFA3", "2026-12-22", em)
+    assert cotacoes.atualizar_cotacoes(con, lambda ts: {"ALFA3": ("2026-12-21", 19.0)}) == {"ok": [], "falhou": ["ALFA3"]}
+    c = con.execute("SELECT * FROM inv_cotacoes").fetchone()
+    assert (c["preco"], c["data"], c["preco_em"]) == (2500, "2026-12-22", em)
+    assert c["erro"] and c["tentativa_em"] == inv.agora()
+    # o digitado à mão segue a regra de sempre: o preço da bolsa entra no lugar
+    cotacoes.definir_manual(con, "ALFA3", 2600, "2026-12-22")
+    assert con.execute("SELECT preco_em FROM inv_cotacoes").fetchone()[0] is None
+    assert cotacoes.atualizar_cotacoes(con, lambda ts: {"ALFA3": ("2026-12-21", 19.0)})["ok"] == ["ALFA3"]
+    assert con.execute("SELECT preco FROM inv_cotacoes").fetchone()[0] == 1900
+
+
+# ---------------------------------------------------------------- uns com preço novo, outros não
+def test_falha_em_parte_diz_quem_ficou_atrasado(site, con, yahoo, relogio, monkeypatch):  # noqa: F811
+    _comprar(con)
+    _comprar(con, "BETA11", 1, 9000, tipo="FII")
+    _hora(monkeypatch, "2026-12-22T11:40:00-03:00")
+    site.get("/dados/precos")
+    monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda ts: {"ALFA3": (HOJE.isoformat(), 31.0)})
+    for hora, atrasado in (("11:50", False), ("11:51", True)):
+        relogio[0] += 60
+        _hora(monkeypatch, f"2026-12-22T{hora}:00-03:00")
+        d = site.get("/dados/precos").json()
+        assert f"às {hora}" in d["nota_curta"]
+        assert ("1 ativo com preço atrasado" in d["nota_curta"]) is atrasado
+        assert ("BETA11 (11:40)" in d["nota"]) is atrasado and "ALFA3" not in d["nota"]
+    for url in ("/", "/investimentos"):
+        assert "1 ativo com preço atrasado" in _texto(site.get(url).text)
+
+
+def test_nomeia_tres_atrasados_e_conta_o_resto(con):  # noqa: F811
+    _comprar(con)
+    _guardar(con, "ALFA3", "2026-12-22", "2026-12-22T14:00:00-03:00")
+    for n, t in enumerate(("BETA3", "CASA3", "DADO3", "ELMO3", "FARO3")):
+        _comprar(con, t)
+        _guardar(con, t, "2026-12-21" if n else "2026-12-10", "2026-12-21T20:00:00-03:00")
+    d = _textos(con)
+    assert "5 ativos com preço atrasado" in d["nota_curta"]
+    assert "BETA3 (10/12/2026), CASA3 (21/12/2026), DADO3 (21/12/2026) e mais 2." in d["nota"]
+
+
+@pytest.mark.parametrize("beta, atrasado", [
+    ("2026-12-22T20:00:00-03:00", False), ("2026-12-22T18:25:00-03:00", False), ("2026-12-22T14:00:00-03:00", True),
+    (None, True)])
+def test_atraso_depois_do_fechamento(con, beta, atrasado):  # noqa: F811
+    for t, em in (("ALFA3", "2026-12-22T20:15:00-03:00"), ("BETA3", beta)):
+        _comprar(con, t)
+        _guardar(con, t, "2026-12-22", em)
+    d = _textos(con)
+    assert d["nota_curta"].startswith("Fechamento de 22/12/2026")
+    assert ("1 ativo com preço atrasado" in d["nota_curta"]) is atrasado
+
+
+@pytest.mark.parametrize("data, em, texto", [
+    ("2026-12-18", None, "Preço de 18/12/2026"),                                # guardado antes de haver a hora
+    ("2026-12-21", "2026-12-22T10:05:00-03:00", "Fechamento de 21/12/2026"),    # buscado no dia seguinte
+    ("2026-12-21", "2026-12-21T20:00:00-03:00", "Fechamento de 21/12/2026"),
+    ("2026-12-21", "2026-12-21T09:00:00-03:00", "Preço de 21/12/2026"),
+    ("2026-12-21", "2026-12-21T15:00:00-03:00", "Preços de 21/12/2026 às 15:00, com atraso de 15 minutos")])
+def test_fechamento_so_quando_se_sabe(con, data, em, texto):  # noqa: F811
+    _comprar(con)
+    _guardar(con, "ALFA3", data, em)
+    assert _textos(con)["nota_curta"] == texto
+
+
+def test_fechamento_do_historico(con):  # noqa: F811
+    _comprar(con)
+    _guardar(con, "ALFA3", "2026-12-18", "2026-12-18T14:00:00-03:00")
+    con.execute("INSERT INTO inv_precos_dia VALUES ('ALFA3', '2026-12-21', 26.0)")
+    assert _textos(con)["nota_curta"] == "Fechamento de 21/12/2026"
 
 
 def test_banco_antigo_ganha_a_coluna(tmp_path):
