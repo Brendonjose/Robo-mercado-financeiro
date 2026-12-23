@@ -21,7 +21,7 @@ import logging
 import sys
 import time
 import traceback
-from datetime import date
+from datetime import date, timedelta
 
 from cerebro.coleta import bcb, cotahist, ibovespa, yahoo
 from cerebro.dados import precos
@@ -30,6 +30,7 @@ from comum.config import carregar_env
 from comum.logs import configurar_logs
 
 log = logging.getLogger("coleta.atualizar")
+FIIS_ATRASO_MAX = 5     # pregões
 
 
 def executar(completo: bool = False) -> tuple[dict, dict]:
@@ -115,6 +116,18 @@ def rodar_decisao(avisar: bool) -> None:
             avisos.enviar(f"⚠️ Decisão do swing falhou: {type(e).__name__}: {str(e)[:200]}")
 
 
+def _conferir_fiis(r: dict) -> str:
+    """Data dos preços dos FIIs. Erro se não veio nada ou se estão velhos."""
+    if not r["ultima_data"]:
+        raise RuntimeError("nenhum pregão guardado")
+    if r["dias_sem_arquivo"] and not r["dias_baixados"]:
+        raise RuntimeError(f"a B3 não tinha nenhum dos {len(r['dias_sem_arquivo'])} arquivo(s) pedidos")
+    ultima = date.fromisoformat(r["ultima_data"])
+    if len(cotahist.dias_uteis(ultima + timedelta(days=1), date.today())) > FIIS_ATRASO_MAX:
+        raise RuntimeError(f"preços parados em {r['ultima_data']}")
+    return r["ultima_data"]
+
+
 def coletar_fiis() -> None:
     """Preços dos FIIs, com os mesmos arquivos já baixados. Uma falha aqui não muda nada do robô trader."""
     fonte = "FIIs (preços)"
@@ -122,7 +135,7 @@ def coletar_fiis() -> None:
         from cerebro.longo_prazo import mercado
         con = mercado.conectar()
         try:
-            mercado.fonte_ok(con, fonte, cotahist.atualizar_fiis()["ultima_data"])
+            mercado.fonte_ok(con, fonte, _conferir_fiis(cotahist.atualizar_fiis()))
         except Exception as e:
             log.error("Preços dos FIIs falharam: %s\n%s", e, traceback.format_exc())
             mercado.fonte_falhou(con, fonte, f"{type(e).__name__}: {str(e)[:200]}")

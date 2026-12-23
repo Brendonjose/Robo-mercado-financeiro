@@ -169,7 +169,7 @@ def test_mesmo_arquivo_serve_acoes_e_fiis_sem_baixar_de_novo(tmp_path, monkeypat
     ch.atualizar(hoje=dia, ano_inicial=2026, pasta=acoes)
     r = ch.atualizar_fiis(hoje=dia, pasta=fiis)
     assert len(pedidos) == 1
-    assert r == {"dias_baixados": ["2026-12-04"], "ultima_data": "2026-12-04"}
+    assert r == {"dias_baixados": ["2026-12-04"], "dias_sem_arquivo": [], "ultima_data": "2026-12-04"}
     assert list(ch.carregar(pasta=acoes)["ticker"].unique()) == ["PETR4"]
     assert "XPTO11" in set(ch.carregar(pasta=fiis)["ticker"])
 
@@ -178,4 +178,4 @@ def test_primeira_carga_de_fiis_busca_so_os_ultimos_90_pregoes(tmp_path, monkeyp
     pedidos = _internet(monkeypatch, {})
     r = ch.atualizar_fiis(hoje=date(2026, 12, 4), pasta=tmp_path)
     assert 90 <= len(pedidos) <= 95                 # 90 pregões e folga para feriados
-    assert r == {"dias_baixados": [], "ultima_data": None}
+    assert r["dias_baixados"] == [] and len(r["dias_sem_arquivo"]) == len(pedidos) and r["ultima_data"] is None

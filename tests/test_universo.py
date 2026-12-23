@@ -148,10 +148,14 @@ def test_vale_o_isin_do_informe_mais_novo(con, tmp_path):
     assert achar(con, "XPTO11").cnpj == OUTRO
 
 
-@pytest.mark.parametrize("isin", ["BRXPTOCTF001", "BRXPTOCTF017"])
-def test_raiz_ambigua_fica_sem_ligacao(con, tmp_path, isin):
+@pytest.mark.parametrize("isin, vp_outro", [
+    ("BRXPTOCTF001", 60),           # ISIN repetido, as duas cotas plausíveis
+    ("BRXPTOCTF017", 60),           # só a raiz bate: nunca desempata
+    ("BRXPTOCTF017", 22_548),
+])
+def test_raiz_ambigua_fica_sem_ligacao(con, tmp_path, isin, vp_outro):
     fundo(con, FUNDO, "BRXPTOCTF001", vp=80)
-    fundo(con, OUTRO, "BRXPTOCTF001", vp=60)
+    fundo(con, OUTRO, "BRXPTOCTF001", vp=vp_outro)
     precos(con, tmp_path, fiis=negocios("XPTO11", [2e6] * 60, isin=isin))
     assert achar(con, "XPTO11").cnpj is None
 
@@ -162,6 +166,28 @@ def test_isin_repetido_por_engano_e_resolvido_pelo_valor_da_cota(con, tmp_path):
     fundo(con, OUTRO, "BRXPTOCTF001", vp=22_548)
     precos(con, tmp_path, fiis=negocios("XPTO11", [2e6] * 60, isin="BRXPTOCTF001"))
     assert achar(con, "XPTO11").cnpj == FUNDO
+
+
+def test_isin_repetido_sem_cota_de_um_dos_fundos_fica_sem_ligacao(con, tmp_path):
+    fundo(con, FUNDO, "BRXPTOCTF001", vp=80)
+    fundo(con, OUTRO, "BRXPTOCTF001", vp=None)
+    precos(con, tmp_path, fiis=negocios("XPTO11", [2e6] * 60, isin="BRXPTOCTF001"))
+    assert achar(con, "XPTO11").cnpj is None
+
+
+def test_fundo_unico_com_cota_longe_do_preco_liga_e_avisa_no_log(con, tmp_path, caplog):
+    fundo(con, FUNDO, "BRXPTOCTF001", vp=22_548)
+    precos(con, tmp_path, fiis=negocios("XPTO11", [2e6] * 60, isin="BRXPTOCTF001"))
+    assert achar(con, "XPTO11").cnpj == FUNDO
+    assert "XPTO11" in caplog.text
+
+
+@pytest.mark.parametrize("campo", ["pregoes_media", "pregoes_min"])
+def test_quantidade_de_pregoes_precisa_ser_inteira(monkeypatch, campo):
+    limites = {"volume_min_dia": 1e6, "pregoes_media": 60, "pregoes_min": 20, "dias_parado_max": 7}
+    monkeypatch.setattr(universo.config, "_ler_yaml", lambda *_: {"negociacao": {**limites, campo: 20.5}})
+    with pytest.raises(universo.config.ErroConfiguracao, match=campo):
+        universo._negociacao()
 
 
 # ---------- dividendos ----------
@@ -184,7 +210,7 @@ def test_falha_num_ticker_nao_para_os_outros(con):
             raise RuntimeError("fora do ar")
         return {**resposta(), "precos": []} if ticker == "NADA3" else resposta(("2026-05-04", 0.5))
     r = universo.atualizar_dividendos(con, ["RUIM3", "NADA3", "BOMM3"], buscar, pausa=0)
-    assert r == {"ok": 1, "falhou": ["RUIM3", "NADA3"]}
+    assert r == {"ok": 1, "falhou": ["RUIM3", "NADA3"], "fonte_fora": False}
     assert dividendos(con, "BOMM3") == [("2026-05-04", 0.5)]
     assert respondeu(con) == {"BOMM3"}
 
@@ -212,3 +238,19 @@ def test_busca_cobre_5_anos_fechados_e_espera_entre_os_papeis(con, monkeypatch):
     monkeypatch.setattr(universo.time, "sleep", pausas.append)
     universo.atualizar_dividendos(con, ["AAAA3", "BBBB3"], lambda t, d: desde.append(d) or resposta(), pausa=0.3)
     assert pausas == [0.3] and desde == [f"{date.today().year - 5}-01-01"] * 2
+
+
+def test_dez_falhas_seguidas_param_a_busca_e_mantem_os_dados(con):
+    codigos, pedidos = [f"AAA{n:02d}3" for n in range(15)], []
+    universo.atualizar_dividendos(con, codigos, lambda t, d: resposta(("2026-05-04", 0.5)), pausa=0)
+
+    def fora_do_ar(ticker, desde):
+        pedidos.append(ticker)
+        if ticker == codigos[2]:            # uma resposta no meio zera a contagem
+            return resposta(("2026-05-04", 0.5))
+        raise RuntimeError("fora do ar")
+    r = universo.atualizar_dividendos(con, codigos, fora_do_ar, pausa=0)
+    assert pedidos == codigos[:13]
+    assert r["fonte_fora"] is True and r["ok"] == 1
+    assert r["falhou"] == [c for c in codigos if c != codigos[2]]       # inclui os que nem tentou
+    assert all(dividendos(con, c) == [("2026-05-04", 0.5)] for c in codigos)

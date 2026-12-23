@@ -27,6 +27,7 @@ log = logging.getLogger("longo_prazo.universo")
 
 ANOS_FECHADOS = 5               # de dividendos, além do ano atual
 PREFIXO_HOLDING = "Emp. Adm. Part. - "
+FALHAS_SEGUIDAS_MAX = 10        # daí em diante o problema é o Yahoo, não o papel
 VEZES_O_PRECO = 3               # cota patrimonial até 3x acima ou abaixo do preço é plausível
 
 TABELAS = """
@@ -73,6 +74,10 @@ def _negociacao() -> dict:
     if ruins:
         raise config.ErroConfiguracao(
             f"longo_prazo.yaml: em negociacao, precisa ser número maior que zero: {', '.join(ruins)}")
+    quebrados = [c for c in ("pregoes_media", "pregoes_min") if type(limites[c]) is not int]
+    if quebrados:
+        raise config.ErroConfiguracao(
+            f"longo_prazo.yaml: em negociacao, precisa ser número inteiro: {', '.join(quebrados)}")
     return limites
 
 
@@ -126,15 +131,24 @@ class _Fundos:
             self.por_raiz[isin[2:6]].add(cnpj)
 
     def achar(self, ticker: str, isin: str, preco: float) -> str | None:
-        candidatos = self.por_isin.get(isin)
-        if not candidatos and ticker.endswith("11"):    # 12 a 16 são recibos e direitos, não a cota
-            candidatos = self.por_raiz.get(ticker[:4])
-        if not candidatos:
-            return None
-        if len(candidatos) > 1:                 # mais de um fundo: só vale se um único tiver cota plausível
-            candidatos = {c for c in candidatos if c in self.cotas
-                          and 1 / VEZES_O_PRECO <= self.cotas[c] / preco <= VEZES_O_PRECO}
+        candidatos = self.por_isin.get(isin, set())
+        if len(candidatos) > 1:
+            # ISIN repetido: só desempata se todos informarem a cota e uma única for plausível
+            if not all(c in self.cotas for c in candidatos):
+                return None
+            candidatos = {c for c in candidatos if self._plausivel(c, preco)}
+        elif not candidatos and ticker.endswith("11"):  # 12 a 16 são recibos e direitos, não a cota
+            candidatos = self.por_raiz.get(ticker[:4], set())
         return next(iter(candidatos)) if len(candidatos) == 1 else None
+
+    def avisar_se_longe(self, p: Papel) -> None:
+        """Só anota no log: fundo em crise também negocia muito abaixo da cota patrimonial."""
+        if p.cnpj in self.cotas and not self._plausivel(p.cnpj, p.preco):
+            log.warning("%s: preço %.2f longe da cota patrimonial %.2f do fundo %s; confira a ligação",
+                        p.ticker, p.preco, self.cotas[p.cnpj], p.cnpj)
+
+    def _plausivel(self, cnpj: str, preco: float) -> bool:
+        return 1 / VEZES_O_PRECO <= self.cotas[cnpj] / preco <= VEZES_O_PRECO
 
 
 # ---------- papéis ----------
@@ -169,20 +183,26 @@ def papeis(con: sqlite3.Connection, da_carteira: Iterable[str] = ()) -> list[Pap
 
     carteira = {t.strip().upper() for t in da_carteira}
     todos = (montar(t) for t in sorted(set(mercado) | carteira))
-    return [p for p in todos if p.liquido or p.ticker in carteira]
+    escolhidos = [p for p in todos if p.liquido or p.ticker in carteira]
+    for p in escolhidos:
+        fundos.avisar_se_longe(p)
+    return escolhidos
 
 
 # ---------- dividendos ----------
 
 def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar: Busca = buscar_yahoo,
                          pausa: float = 0.3) -> dict:
-    """Pagamentos por papel dos 5 últimos anos fechados e do atual. Devolve {"ok": n, "falhou": [tickers]}.
+    """Pagamentos por papel dos 5 últimos anos fechados e do atual.
 
+    Devolve {"ok": n, "falhou": [tickers sem atualizar], "fonte_fora": bool}. Depois de 10 falhas
+    seguidas para e marca fonte_fora; os dados antigos ficam.
     Troca tudo do papel a cada busca: correção ou desdobramento muda também os pagamentos antigos."""
     criar_tabelas(con)
     hoje = date.today()
     desde = f"{hoje.year - ANOS_FECHADOS}-01-01"
-    ok, falhou = 0, []
+    tickers = list(tickers)
+    ok, falhou, seguidas = 0, [], 0
     for n, ticker in enumerate(tickers):
         if n:
             time.sleep(pausa)
@@ -195,8 +215,12 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
                 con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)",
                                 [(ticker, d, v) for d, v in r["dividendos"]])
                 con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, hoje.isoformat()))
-            ok += 1
+            ok, seguidas = ok + 1, 0
         except Exception as e:          # rede e yfinance levantam vários tipos de erro
             log.warning("Dividendos de %s falharam: %s", ticker, e)
             falhou.append(ticker)
-    return {"ok": ok, "falhou": falhou}
+            seguidas += 1
+            if seguidas == FALHAS_SEGUIDAS_MAX:
+                log.error("Dividendos: %d falhas seguidas, busca interrompida (Yahoo fora do ar?)", seguidas)
+                return {"ok": ok, "falhou": falhou + tickers[n + 1:], "fonte_fora": True}
+    return {"ok": ok, "falhou": falhou, "fonte_fora": False}

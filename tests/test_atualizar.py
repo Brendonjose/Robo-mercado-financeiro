@@ -1,3 +1,5 @@
+import pytest
+
 from cerebro.coleta import atualizar
 
 
@@ -29,6 +31,10 @@ def test_resumo_sem_erros():
     assert texto.startswith("✅")
 
 
+def _fiis(ultima, baixados=(), sem_arquivo=()):
+    return {"ultima_data": ultima, "dias_baixados": list(baixados), "dias_sem_arquivo": list(sem_arquivo)}
+
+
 def _rodar_main(monkeypatch, tmp_path, fiis):
     """main() com a coleta do robô trader fingida; devolve (código de saída, avisos, fontes, ordem)."""
     from cerebro.longo_prazo import mercado
@@ -57,7 +63,7 @@ def _rodar_main(monkeypatch, tmp_path, fiis):
 
 
 def test_fiis_vem_depois_de_tudo_e_anotam_a_data(monkeypatch, tmp_path):
-    codigo, _, fontes, ordem = _rodar_main(monkeypatch, tmp_path, lambda: {"ultima_data": "2026-12-07"})
+    codigo, _, fontes, ordem = _rodar_main(monkeypatch, tmp_path, lambda: _fiis("2026-12-07", ["2026-12-07"]))
     assert codigo == 0 and ordem == ["robô", "decisão", "fiis"]
     assert fontes["FIIs (preços)"]["dados_ate"] == "2026-12-07"
 
@@ -69,3 +75,25 @@ def test_falha_nos_fiis_nao_muda_a_coleta_do_robo(monkeypatch, tmp_path):
     assert codigo == 0 and "decisão" in ordem
     assert len(avisos) == 1 and avisos[0].startswith("✅")
     assert fontes["FIIs (preços)"]["falhas_seguidas"] == 1
+
+
+@pytest.mark.parametrize("resultado", [
+    _fiis("2026-12-04", sem_arquivo=["2026-12-07"]),                            # nenhum arquivo achado
+    _fiis(None),
+    _fiis("2026-11-27"),                                                        # 6 pregões atrás
+    _fiis("2026-11-27", ["2026-11-27"], ["2026-12-07"]),
+])
+def test_fiis_sem_dado_novo_contam_como_falha_da_fonte(monkeypatch, tmp_path, resultado):
+    codigo, _, fontes, _ = _rodar_main(monkeypatch, tmp_path, lambda: resultado)
+    fonte = fontes["FIIs (preços)"]
+    assert codigo == 0 and fonte["falhas_seguidas"] == 1 and fonte["ultima_ok"] is None
+
+
+@pytest.mark.parametrize("resultado", [
+    _fiis("2026-12-04"),                                                        # nada a buscar (sábado)
+    _fiis("2026-12-04", ["2026-12-04"], ["2026-12-07"]),
+    _fiis("2026-11-30"),                                                        # 5 pregões atrás
+])
+def test_fiis_em_dia_nao_contam_como_falha(monkeypatch, tmp_path, resultado):
+    fontes = _rodar_main(monkeypatch, tmp_path, lambda: resultado)[2]
+    assert fontes["FIIs (preços)"]["falhas_seguidas"] == 0

@@ -212,13 +212,15 @@ def atualizar_fiis(hoje: date | None = None, pasta: Path = PASTA_FIIS) -> dict:
     ultima, inicio = ultima_data(pasta), hoje - timedelta(days=DIAS_FIIS)
     if ultima is not None:
         inicio = max(inicio, ultima + timedelta(days=1))
-    baixados = []
+    baixados, sem_arquivo = [], []
     for dia in dias_uteis(inicio, hoje):
         df = baixar_dia(dia, fiis=True)
         if df is None or df.empty:
+            sem_arquivo.append(dia.isoformat())
             continue
         acrescentar(df, pasta)
         baixados.append(dia.isoformat())
     ultima = ultima_data(pasta)
     log.info("FIIs: %d pregão(ões) novo(s), dados até %s", len(baixados), ultima)
-    return {"dias_baixados": baixados, "ultima_data": ultima and ultima.isoformat()}
+    return {"dias_baixados": baixados, "dias_sem_arquivo": sem_arquivo,
+            "ultima_data": ultima and ultima.isoformat()}
