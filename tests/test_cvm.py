@@ -1,6 +1,7 @@
 """Dados da CVM: balanços, cadastro, FIIs e fatos. ZIPs pequenos inventados, sem internet."""
 
 import io
+import json
 import zipfile
 from datetime import date
 
@@ -209,8 +210,23 @@ def test_acoes_descontam_tesouraria(con):
 def test_acoes_em_milhares_corrigidas_pelo_lucro_por_acao(con, lucro, lpa):
     contas = [conta("3.11", PERIODO, lucro / 1000, escala="MIL"), conta("3.99.01", "Lucro Básico por Ação", 0),
               conta("3.99.01.01", "ON", lpa, escala="MIL")]
-    cvm.atualizar_balancos(con, [2025], baixador(balanco(dre_con=contas, capitais=[capital(1010, 10)])))
+    pacote = balanco(dre_con=contas, bpp_con=[conta("2.03", PL, 9_000, escala="MIL")], capitais=[capital(1010, 10)])
+    cvm.atualizar_balancos(con, [2025], baixador(pacote))
     assert acoes(con) == 1_000_000
+
+
+def test_sem_historico_nao_multiplica_por_mil_se_o_patrimonio_por_acao_e_normal(con):
+    """Lucro por ação mil vezes menor que o certo: a quantidade informada já estava em unidades."""
+    pacote = _ano(2025, 5_000_000, 9_000_000, 1_000_000, lpa="0.005")
+    cvm.atualizar_balancos(con, [2025], baixador(pacote))
+    assert acoes(con) is None
+
+
+def test_historico_nao_confirma_quantidade_com_patrimonio_por_acao_absurdo(con):
+    antes = _ano(2024, 100, 900, 18_000, lpa="0.0055")              # confirmada pelo lucro por ação
+    agora = _ano(2025, 5_000_000, 90_000_000, 18_000, lpa=50)       # R$ 5 mil de patrimônio por ação
+    cvm.atualizar_balancos(con, [2024, 2025], baixador(antes, agora))
+    assert acoes(con) is None
 
 
 def test_acoes_confirmadas_pelo_lucro_por_acao_nao_mudam(con):
@@ -269,6 +285,24 @@ def test_acoes_contraditas_sem_historico_ficam_sem_dado(con):
     assert acoes(con) is None
 
 
+@pytest.mark.parametrize("informada, pelo_lucro, conhecida, patrimonio, esperada", [
+    (1000, [1010], None, 120_000, 1000),            # R$ 120 por ação, mas o lucro por ação bate em cheio
+    (1000, [340], None, 14_000_000, None),          # bate só de longe e o patrimônio por ação é absurdo
+    (1000, [], 1_000_000, 2_000_000, 1_000_000),    # sem lucro por ação: histórico e patrimônio apontam milhares
+    (1000, [], 1_000_000, 2_000, None),             # o histórico aponta milhares e o patrimônio não: dúvida
+    (1000, [], 1000, 2_000_000, None),              # o histórico confirma e o patrimônio não: dúvida
+    (1000, [], None, 2_000, 1000),
+    (1000, [1000], 1_000_000, 5_000_000, 1_000_000),    # CBAV3: ação e lucro por ação em milhares; o histórico corrige
+    (1000, [1000], None, 5_000_000, None),          # o mesmo sem histórico: não há como saber
+    (1000, [1000], 1000, 5_000_000, None),
+    (1000, [1000], 1_000_000, 500_000, None),       # R$ 500 por ação pode ser verdade: lucro e histórico discordam
+    (10_000, [], 1000, 2_000, None),                # CMIN3: dez vezes o histórico, sem lucro por ação que explique
+    (1000, [10_000], 1_000_000, 5_000_000, None),   # cada pista aponta um número
+    (0, [], None, None, None)])
+def test_quantidade_confere_todas_as_pistas(informada, pelo_lucro, conhecida, patrimonio, esperada):
+    assert cvm._quantidade(informada, pelo_lucro, conhecida, patrimonio) == esperada
+
+
 def test_dinheiro_em_milhares_marcado_como_unidade_e_corrigido(con):
     errado = _ano(2025, 5_000, 9_500, 1_000_000, lpa=5, anterior=(4_000, 8_800))
     cvm.atualizar_balancos(con, [2024, 2025], baixador(HISTORICO, errado))
@@ -287,6 +321,54 @@ def test_lucro_por_acao_errado_nao_mexe_no_dinheiro_em_escala_mil(con):
     pacote = _ano(2025, 5_000, 9_000, 1_000_000, lpa=5000, escala="MIL")
     cvm.atualizar_balancos(con, [2024, 2025], baixador(HISTORICO, pacote))
     assert (linha(con)["lucro"], acoes(con)) == (5_000_000, 1_000_000)
+
+
+def _tudo(con):
+    return {t: [tuple(r) for r in con.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3")]
+            for t in ("lp_balancos", "lp_acoes")}
+
+
+def test_mesmos_arquivos_dao_o_mesmo_resultado_em_qualquer_ordem(tmp_path):
+    pacotes = {
+        2023: _ano(2023, 4_000_000, 8_000_000, 1_000, lpa=4),                       # ações em milhares
+        2024: _ano(2024, 5_000, 9_000, 1_000_000, lpa=5, anterior=(4_100, 8_100)),  # dinheiro em milhares
+        2025: _ano(2025, 6_000_000, 9_500_000, 10_000_000, lpa=6, anterior=(5_100_000, 9_100_000)),
+        2026: {**_ano(2026, 7_000_000, 9_900_000, 1_010, anterior=(6_100_000, 9_600_000)), **_itr_2026()}}
+    resultados = []
+    for n, ordem in enumerate([(2023, 2024, 2025, 2026), (2026, 2025, 2024, 2023), (2025, 2023, 2026, 2024),
+                               (2023, 2024, 2025, 2026, 2023, 2024, 2025, 2026)]):
+        c = mercado.conectar(tmp_path / f"{n}.db")
+        for ano in ordem:
+            cvm.atualizar_balancos(c, [ano], baixador(pacotes[ano]))
+        resultados.append(_tudo(c))
+        c.close()
+    assert all(r == resultados[0] for r in resultados)
+    assert [q for _, _, q in resultados[0]["lp_acoes"]] == [1_000_000, 1_000_000, 1_000_000, 1_010_000]
+    assert [r[4] for r in resultados[0]["lp_balancos"] if r[2] == 12] == [4_000_000, 5_000_000, 6_000_000, 7_000_000]
+
+
+CAMPOS = "lucro, patrimonio, ebit, depreciacao, divida_bruta, caixa, receita"
+
+
+@pytest.mark.parametrize("entregue, gravado", [
+    ((0, 0, 0, 0, 0, 0, 0), (None,) * 7),                                       # GPAR3: tudo em branco
+    ((90, 0, 120, -10, 0, 0, 800), (90, None, 120, -10, None, None, 800)),      # GEPA3: balanço em branco
+    ((0, 500, 0, -10, 70, 20, 0), (None, 500, None, -10, 70, 20, None)),        # CRDE3: resultado em branco
+    ((90, 500, 120, 0, 0, 20, 800), (90, 500, 120, 0, 0, 20, 800)),             # sem dívida é zero de verdade
+    ((-5, 500, -6, 0, 0, 0, 0), (-5, 500, -6, 0, 0, 0, 0))])                    # sem receita também
+def test_zero_de_campo_em_branco_vira_sem_dado(con, entregue, gravado):
+    lucro, patrimonio, ebit, depreciacao, divida, caixa, receita = entregue
+    pacote = balanco(
+        dre_con=[conta("3.01", "Receita de Venda", receita), conta("3.11", PERIODO, lucro),
+                 conta("3.05", "Resultado Antes do Resultado Financeiro e dos Tributos", ebit)],
+        dva_con=[conta("7.04.01", "Depreciação, Amortização e Exaustão", depreciacao)],
+        bpp_con=[conta("2.03", PL, patrimonio), conta("2.01.04", "Empréstimos e Financiamentos", divida),
+                 conta("2.02.01", "Empréstimos e Financiamentos", 0)],
+        bpa_con=[conta("1.01.01", "Caixa e Equivalentes de Caixa", caixa), conta("1.01.02", "Aplicações Financeiras", 0)])
+    cvm.atualizar_balancos(con, [2025], baixador(pacote))
+    assert tuple(con.execute(f"SELECT {CAMPOS} FROM lp_balancos").fetchone()) == gravado
+    guardado = json.loads(con.execute("SELECT periodos FROM lp_documentos").fetchone()[0])
+    assert tuple(guardado[0][3:]) == entregue
 
 
 def test_ano_anterior_todo_zerado_nao_e_gravado(con):
@@ -403,6 +485,34 @@ def test_codigos_de_negociacao(con):
         "9;2026-01-01;1;Ações Ordinárias;ABCD3;;2019-01-01"]))
     r = {t: (c, n) for t, c, n in con.execute("SELECT ticker, cnpj, acoes_por_papel FROM lp_codigos")}
     assert r == {"ABCD3": ("1", 1), "ABCD4": ("1", 1), "ABCD11": ("1", 3), "EFGH11": ("1", None)}
+
+
+KLABIN, RAIZEN = "89.637.490/0001-45", "33.453.598/0001-23"
+
+
+def test_codigo_que_a_empresa_nao_informou_entra_pela_tabela_de_correcoes(con):
+    cvm.atualizar_cadastro(con, 2026, _fca(
+        [f"{KLABIN};2026-01-01;1;KLABIN S.A.;Papel e Celulose;Fase Operacional",
+         f"{RAIZEN};2026-01-01;1;RAÍZEN S.A.;Comércio;Fase Operacional"],
+        [f"{KLABIN};2026-01-01;1;Units;KLBN11;1 KLBN3 + 4 KLBN4;"]))
+    r = {t: (c, n) for t, c, n in con.execute("SELECT ticker, cnpj, acoes_por_papel FROM lp_codigos")}
+    assert r == {"KLBN3": (KLABIN, 1), "KLBN4": (KLABIN, 1), "KLBN11": (KLABIN, 5), "RAIZ55": (RAIZEN, None)}
+
+
+def test_codigo_informado_vale_mais_que_a_correcao(con):
+    cvm.atualizar_cadastro(con, 2026, _fca(
+        [f"{KLABIN};2026-01-01;1;KLABIN S.A.;Papel e Celulose;", "7;2026-01-01;1;OUTRA;Alimentos;"],
+        ["7;2026-01-01;1;Ações Ordinárias;KLBN3;;"]))
+    assert con.execute("SELECT cnpj FROM lp_codigos WHERE ticker='KLBN3'").fetchone()[0] == "7"
+
+
+def test_cadastro_mais_velho_lido_depois_nao_substitui_o_novo(con):
+    def pacote(ano, nome, cnpj):
+        return _fca([f"{cnpj};{ano}-01-01;1;{nome};Alimentos;Fase Operacional"],
+                    [f"{cnpj};{ano}-01-01;1;Ações Ordinárias;ABCD3;;"])
+    cvm.atualizar_cadastro(con, 2026, pacote(2026, "NOME NOVO", "1"))
+    assert cvm.atualizar_cadastro(con, 2026, pacote(2025, "NOME VELHO", "1")) == 0
+    assert con.execute("SELECT nome FROM lp_empresas").fetchone()[0] == "NOME NOVO"
 
 
 # ---------- FIIs ----------

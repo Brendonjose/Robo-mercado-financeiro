@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 import math
 import re
@@ -19,9 +20,11 @@ import zipfile
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
+from itertools import groupby
 from operator import itemgetter
-from typing import Callable, Iterator
+from typing import Callable, Iterable, Iterator
 
 from comum import rede
 
@@ -37,6 +40,20 @@ SITUACOES_GRAVES = ("recuperacao judicial", "recuperacao extrajudicial", "falenc
 UNITS_SEM_CONTA = {
     "IGTI11": "a preferencial pode ter direito econômico diferente da ordinária (não verificado)",
 }
+# Códigos que faltam ou estão errados no FCA de 2026: (cnpj, ações por papel). O que a empresa informa vale mais.
+# Empresa conferida no FCA; código, nome e ISIN conferidos no COTAHIST de 2026.
+CODIGOS_CORRIGIDOS = {
+    "BPAC11": ("30.306.294/0001-45", 3),        # informa "000000", com a composição "1 ON E 2 PNA"
+    "CSNA3": ("33.042.730/0001-04", 1),         # informa "4030"
+    "CMIN3": ("08.902.291/0001-15", 1),         # informa "25585"
+    "KLBN3": ("89.637.490/0001-45", 1),         # informa só a unit KLBN11 ("1 KLBN3 + 4 KLBN4")
+    "KLBN4": ("89.637.490/0001-45", 1),
+    "MBRF3": ("03.853.896/0001-40", 1),         # Marfrig: informa "ADR"
+    "OBTC3": ("59.693.110/0001-29", 1),         # informa "OBTC"
+    # Raízen, no lugar de RAIZ4 desde 03/11/2026 (comunicado de 03/11). Houve aumento de capital e troca de
+    # classes depois do último balanço: fica ligado à empresa, mas sem conta por papel.
+    "RAIZ55": ("33.453.598/0001-23", None),
+}
 TICKER = re.compile(r"[A-Z][A-Z0-9]{3}(?:[3-8]|11)")
 ISIN = re.compile(r"BR[A-Z][A-Z0-9]{3,9}")
 PARTE_DA_UNIT = re.compile(
@@ -44,9 +61,13 @@ PARTE_DA_UNIT = re.compile(
 
 # quanto uma conta de conferência pode diferir do número informado
 CONFERE = (0.2, 5)
+BATE_EM_CHEIO = (0.63, 1.58)
 MIL_VEZES = (200, 5000)
 FOLGA_POTENCIA = 0.2                    # em log10: 10x aceita de 6,3 a 15,8 vezes
-PATRIMONIO_POR_ACAO_DUVIDOSO = 100      # acima disso, sem nada que confirme, a quantidade deve estar em milhares
+# patrimônio por ação, em reais: acima do primeiro a quantidade pode estar em milhares e precisa de confirmação;
+# acima do segundo, nem o lucro por ação basta, porque ele também pode ter vindo na escala errada
+PATRIMONIO_POR_ACAO_DUVIDOSO = 100
+PATRIMONIO_POR_ACAO_IMPOSSIVEL = 1000
 
 Baixar = Callable[[str], "bytes | None"]
 
@@ -149,7 +170,7 @@ def _recuperacao(situacao: str) -> int | None:
 
 
 def _papeis(linhas) -> dict[str, tuple]:
-    """Código -> (cnpj, ações por papel). A data de fim não descarta: a CVM traz datas erradas
+    """Código -> (origem, cnpj, ações por papel). A data de fim não descarta: a CVM traz datas erradas
     (RAIZ4, CEAB3). Ela só desempata quando duas empresas informam o mesmo código."""
     papeis: dict[str, tuple] = {}
     for cnpj, data, versao, valor, codigo, composicao, fim in linhas:
@@ -161,7 +182,18 @@ def _papeis(linhas) -> dict[str, tuple]:
         if ticker not in papeis or ordem >= papeis[ticker][0]:
             acoes = acoes_da_unit(composicao) if unit else 1
             papeis[ticker] = (ordem, cnpj, None if ticker in UNITS_SEM_CONTA else acoes)
-    return {t: p[1:] for t, p in papeis.items()}
+    return {t: (_origem(*ordem[1:]), cnpj, acoes) for t, (ordem, cnpj, acoes) in papeis.items()}
+
+
+def _origem(data: str, versao: int) -> str:
+    return f"{data} v{versao:04d}"
+
+
+def _mais_novos(con: sqlite3.Connection, linhas: dict[str, tuple]) -> list[tuple]:
+    """De {chave: (origem, campos...)}, as linhas (chave, campos...) que não são mais velhas que as gravadas."""
+    return [(chave, *campos) for chave, (origem, *campos) in linhas.items() if con.execute(
+        "INSERT INTO lp_cadastro_origem VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET origem=excluded.origem "
+        "WHERE excluded.origem >= lp_cadastro_origem.origem", (chave, origem)).rowcount]
 
 
 def atualizar_cadastro(con: sqlite3.Connection, ano: int, baixar: Baixar = _baixar) -> int:
@@ -180,12 +212,15 @@ def atualizar_cadastro(con: sqlite3.Connection, ano: int, baixar: Baixar = _baix
             z, f"fca_cia_aberta_valor_mobiliario_{ano}.csv",
             "CNPJ_Companhia Data_Referencia Versao Valor_Mobiliario Codigo_Negociacao Composicao_BDR_Unit "
             "Data_Fim_Negociacao"))
+    empresas = {cnpj: (_origem(*e[0]), *e[1:]) for cnpj, e in empresas.items()}
+    for ticker, (cnpj, acoes) in CODIGOS_CORRIGIDOS.items():
+        if cnpj in empresas:
+            papeis.setdefault(ticker, (empresas[cnpj][0], cnpj, acoes))
     with con:
-        con.executemany("INSERT OR REPLACE INTO lp_empresas VALUES (?, ?, ?, ?, ?)",
-                        [(cnpj, *e[1:]) for cnpj, e in empresas.items()])
-        con.executemany("INSERT OR REPLACE INTO lp_codigos VALUES (?, ?, ?)",
-                        [(ticker, *p) for ticker, p in papeis.items()])
-    return len(empresas) + len(papeis)
+        novas, novos = _mais_novos(con, empresas), _mais_novos(con, papeis)
+        con.executemany("INSERT OR REPLACE INTO lp_empresas VALUES (?, ?, ?, ?, ?)", novas)
+        con.executemany("INSERT OR REPLACE INTO lp_codigos VALUES (?, ?, ?)", novos)
+    return len(novas) + len(novos)
 
 
 # ---------- balanços (DFP e ITR) ----------
@@ -246,25 +281,37 @@ def _meses(inicio: str, fim: str) -> int:
     return (int(fim[:4]) - int(inicio[:4])) * 12 + int(fim[5:7]) - int(inicio[5:7]) + 1
 
 
+Periodo = tuple[str, int, bool]             # (fim, meses, é do próprio período ou o "ano anterior")
+VERSAO_DO_ANO_ANTERIOR = 0                  # só preenche o que falta
+
+
 @dataclass
 class Documento:
-    """Um balanço entregue. Período = (início, fim, é do próprio período ou o "ano anterior")."""
+    """Um balanço como a empresa entregou, com a escala que ela declarou."""
     cnpj: str
     data: str
+    tipo: str                               # dfp | itr
     versao: int
     em_unidades: bool                       # escala declarada: UNIDADE (True) ou MIL
-    periodos: dict[tuple[str, str, bool], Contas]
+    periodos: dict[Periodo, tuple]          # valores na ordem de _campos
+    acoes_pelo_lucro: list[float]
     acoes_informadas: float | None = None
 
-    def acoes_pelo_lucro(self) -> list[float]:
-        """Lucro ÷ lucro por ação de cada período próprio, do mais longo ao mais curto."""
-        achadas: dict[tuple, float] = {}
-        for (inicio, fim, proprio), contas in self.periodos.items():
-            lucro = _parte_do_controlador(contas, "3")
-            por_acao = next((v for c, (_, v) in sorted(contas.items()) if c.startswith("3.99.01.") and v), None)
-            if proprio and lucro and por_acao:
-                achadas[_meses(inicio, fim), fim] = abs(lucro / por_acao)
-        return [achadas[c] for c in sorted(achadas, reverse=True)]
+    @property
+    def patrimonio(self) -> float | None:
+        return next((v[1] for (fim, _, proprio), v in self.periodos.items()
+                     if proprio and fim == self.data and v[1] is not None), None)
+
+
+def _acoes_pelo_lucro(periodos: dict[tuple, Contas]) -> list[float]:
+    """Lucro ÷ lucro por ação de cada período próprio, do mais longo ao mais curto."""
+    achadas: dict[tuple, float] = {}
+    for (inicio, fim, proprio), contas in periodos.items():
+        lucro = _parte_do_controlador(contas, "3")
+        por_acao = next((v for c, (_, v) in sorted(contas.items()) if c.startswith("3.99.01.") and v), None)
+        if proprio and lucro and por_acao:
+            achadas[_meses(inicio, fim), fim] = abs(lucro / por_acao)
+    return [achadas[c] for c in sorted(achadas, reverse=True)]
 
 
 def _tem_valor(contas: Contas) -> bool:
@@ -293,7 +340,16 @@ def _ler_documentos(z: zipfile.ZipFile, tipo: str, ano: int, grupo: str) -> dict
                 em_unidades.add(doc)
             chave = ("" if periodo == "DT_FIM_EXERC" else inicio, fim, _simples(ordem) == "ultimo")
             lidos.setdefault(doc, {}).setdefault(chave, {})[conta] = (_simples(descricao), valor)
-    return {doc: Documento(*doc, doc in em_unidades, _periodos(contas)) for doc, contas in lidos.items()}
+    documentos = {}
+    for doc, lido in lidos.items():
+        periodos = _periodos(lido)
+        cnpj, refer, versao = doc
+        documentos[doc] = Documento(
+            cnpj, refer, tipo, versao, doc in em_unidades,
+            {(fim, _meses(inicio, fim), proprio): _campos(contas)
+             for (inicio, fim, proprio), contas in periodos.items()},
+            _acoes_pelo_lucro(periodos))
+    return documentos
 
 
 def _periodos(lido: dict) -> dict[tuple, Contas]:
@@ -305,11 +361,11 @@ def _periodos(lido: dict) -> dict[tuple, Contas]:
 
 
 def _ler_balancos(z: zipfile.ZipFile, tipo: str, ano: int) -> list[Documento]:
-    """Documentos em ordem de empresa, data e versão: a versão maior é gravada por último."""
+    """Os documentos do arquivo, só a maior versão de cada um."""
     documentos = _ler_documentos(z, tipo, ano, "ind")
     for doc, consolidado in _ler_documentos(z, tipo, ano, "con").items():
         # vale o consolidado, menos quando a empresa entrega o período atual dele todo zerado
-        if doc not in documentos or any(_tem_valor(c) for p, c in consolidado.periodos.items() if p[2]):
+        if doc not in documentos or any(any(v) for p, v in consolidado.periodos.items() if p[2]):
             documentos[doc] = consolidado
     for cnpj, refer, versao, total, tesouraria in _ler(
             z, f"{tipo}_cia_aberta_composicao_capital_{ano}.csv",
@@ -317,97 +373,164 @@ def _ler_balancos(z: zipfile.ZipFile, tipo: str, ano: int) -> list[Documento]:
         doc, quantidade = (cnpj, refer, _versao(versao)), _numero(total)
         if doc in documentos and quantidade is not None:
             documentos[doc].acoes_informadas = quantidade - (_numero(tesouraria) or 0)
-    return [documentos[doc] for doc in sorted(documentos)]
+    maiores = {(d.cnpj, d.data): d for _, d in sorted(documentos.items(), key=lambda i: i[0])}
+    return list(maiores.values())
 
 
-def _fator_do_dinheiro(con: sqlite3.Connection, doc: Documento) -> int | None:
-    """Quanto multiplicar os valores: 1, ou 1000 se a empresa declarou UNIDADE e escreveu em milhares.
+# --- conferência: funções puras, que olham todos os documentos da empresa de uma vez ---
 
-    A suspeita vem do lucro por ação; quem confirma é o patrimônio de outra data da empresa.
-    None = suspeito e sem confirmação."""
+def _dinheiro_suspeito(doc: Documento) -> bool:
+    """Declarou UNIDADE, mas o lucro por ação indica que escreveu em milhares."""
     if not doc.em_unidades or not doc.acoes_informadas or doc.acoes_informadas < 0:
-        return 1
-    razoes = [doc.acoes_informadas / acoes for acoes in doc.acoes_pelo_lucro()]
-    if any(_entre(r, CONFERE) for r in razoes) or not any(_entre(r, MIL_VEZES) for r in razoes):
-        return 1
-    patrimonio = next((v for (_, fim, proprio), c in doc.periodos.items()
-                       if proprio and fim == doc.data and (v := _parte_do_controlador(c, "2"))), None)
-    outro = con.execute(
-        "SELECT patrimonio FROM lp_balancos WHERE cnpj=? AND fim<>? AND versao>0 AND patrimonio IS NOT NULL "
-        "ORDER BY ABS(JULIANDAY(fim) - JULIANDAY(?)) LIMIT 1", (doc.cnpj, doc.data, doc.data)).fetchone()
-    if patrimonio and outro and _entre(abs(outro[0] / patrimonio), MIL_VEZES):
-        return 1000
-    log.warning("%s em %s: valores parecem em milhares e não há como confirmar; ficam sem dado", doc.cnpj, doc.data)
-    return None
+        return False
+    razoes = [doc.acoes_informadas / acoes for acoes in doc.acoes_pelo_lucro]
+    return any(_entre(r, MIL_VEZES) for r in razoes) and not any(_entre(r, CONFERE) for r in razoes)
 
 
-def _corrigida(informada: float, pelo_lucro: list[float], conhecida: float | None) -> float | None:
+def _fator_do_dinheiro(doc: Documento, documentos: list[Documento]) -> int | None:
+    """Quanto multiplicar os valores: 1, ou 1000 se o patrimônio do documento sem suspeita mais próximo confirmar.
+
+    None = suspeito e sem confirmação."""
+    if not _dinheiro_suspeito(doc):
+        return 1
+    dia = date.fromisoformat(doc.data)
+    outros = [d for d in documentos if d.data != doc.data and d.patrimonio and not _dinheiro_suspeito(d)]
+    if not outros or not doc.patrimonio:
+        return None
+    perto = min(outros, key=lambda d: (abs((date.fromisoformat(d.data) - dia).days), d.data, d.tipo))
+    return 1000 if _entre(abs(perto.patrimonio / doc.patrimonio), MIL_VEZES) else None
+
+
+def _corrigida(informada: float, pelo_lucro: list[float], conhecida: float | None, absurda: bool) -> float | None:
     """A quantidade informada com o erro de escala (10x, 1000x...) desfeito, ou None.
 
-    O lucro por ação precisa apontar a potência de dez e o histórico, se houver, concordar.
-    Sem histórico só vale o erro comum, de milhares: o lucro por ação também pode estar errado."""
+    O lucro por ação precisa apontar a potência de dez e o histórico, se houver, concordar. Sem histórico
+    só vale o erro comum, de milhares, e se o patrimônio por ação for absurdo: o lucro por ação também erra."""
     for acoes in pelo_lucro:
         razao = acoes / informada
         potencia = round(math.log10(razao))
         if _entre(razao, MIL_VEZES):
             potencia = 3
-        elif conhecida is None or abs(math.log10(razao) - potencia) > FOLGA_POTENCIA:
+        elif potencia == 0 or abs(math.log10(razao) - potencia) > FOLGA_POTENCIA:
             continue
         certa = informada * 10.0 ** potencia
-        if conhecida is None or _entre(conhecida / certa, CONFERE):
+        if conhecida is None:
+            confirma = potencia == 3 and absurda
+        else:
+            confirma = _entre(conhecida / certa, CONFERE)
+        if confirma:
             return certa
     return None
 
 
-def _quantidade(con: sqlite3.Connection, doc: Documento, pelo_lucro: list[float]) -> float | None:
-    """Quantidade de ações, que às vezes vem na escala errada. None = duvidosa."""
-    informada = doc.acoes_informadas
-    if not informada or informada < 0:
+def _quantidade(informada: float, pelo_lucro: list[float], conhecida: float | None,
+                patrimonio: float | None) -> float | None:
+    """Quantidade de ações, que às vezes vem na escala errada. None = duvidosa.
+
+    `conhecida` é a última quantidade aceita da empresa, de uma data anterior."""
+    if informada <= 0:
         return None
-    linha = con.execute("SELECT quantidade FROM lp_acoes WHERE cnpj=? AND fim<? AND quantidade IS NOT NULL "
-                        "ORDER BY fim DESC LIMIT 1", (doc.cnpj, doc.data)).fetchone()
-    conhecida = linha[0] if linha else None
-    if any(_entre(acoes / informada, CONFERE) for acoes in pelo_lucro):
+    por_acao = abs(patrimonio or 0) / informada
+    absurda, impossivel = por_acao > PATRIMONIO_POR_ACAO_DUVIDOSO, por_acao > PATRIMONIO_POR_ACAO_IMPOSSIVEL
+    razoes = [acoes / informada for acoes in pelo_lucro]
+    lucro_confirma = any(_entre(r, BATE_EM_CHEIO if absurda else CONFERE) for r in razoes)
+    historico_confirma = conhecida is not None and _entre(conhecida / informada, CONFERE)
+    if absurda and conhecida is not None and _entre(conhecida / informada, MIL_VEZES):
+        if lucro_confirma and not impossivel:
+            return None                     # um diz que está certa, o outro que está em milhares
+        # vale mesmo com o lucro por ação também em milhares (CBAV3)
+        aceita = not razoes or any(_entre(r, CONFERE) or _entre(r, MIL_VEZES) for r in razoes)
+        return informada * 1000 if aceita else None
+    if lucro_confirma and not impossivel:   # patrimônio alto por ação pode ser verdade (HAPV3, BAZA3)
         return informada
-    if conhecida and _entre(conhecida / informada, CONFERE):
+    if historico_confirma and not absurda:
         return informada
-    if pelo_lucro:                          # o lucro por ação contradiz a quantidade
-        return _corrigida(informada, pelo_lucro, conhecida)
-    if conhecida and _entre(conhecida / informada, MIL_VEZES):
-        return informada * 1000
-    patrimonio = con.execute("SELECT patrimonio FROM lp_balancos WHERE cnpj=? AND fim=? AND patrimonio IS NOT NULL",
-                             (doc.cnpj, doc.data)).fetchone()
-    if patrimonio and abs(patrimonio[0]) / informada > PATRIMONIO_POR_ACAO_DUVIDOSO:
-        return None
-    return informada
+    if razoes:                              # o lucro por ação contradiz a quantidade
+        return _corrigida(informada, pelo_lucro, conhecida, absurda)
+    return informada if conhecida is None and not absurda else None
 
 
-def _gravar_documento(con: sqlite3.Connection, doc: Documento) -> int:
-    """A versão maior substitui a menor. O "ano anterior" tem versão 0: só preenche o que falta."""
-    fator, gravadas = _fator_do_dinheiro(con, doc), 0
-    for (inicio, fim, proprio), contas in doc.periodos.items():
-        if fator is None and not proprio:
+def _sem_campos_em_branco(valores: tuple) -> tuple:
+    """Formulário entregue em branco chega como zero. Zero sozinho vale; o bloco inteiro zerado é falta de dado:
+    lucro, EBIT e receita, ou patrimônio, dívida e caixa."""
+    lucro, patrimonio, ebit, depreciacao, divida, caixa, receita = valores
+    if not any(valores):
+        return (None,) * len(valores)
+    if not any((lucro, ebit, receita)):
+        lucro = ebit = receita = None
+    if not any((patrimonio, divida, caixa)):
+        patrimonio = divida = caixa = None
+    return lucro, patrimonio, ebit, depreciacao, divida, caixa, receita
+
+
+def resolver(documentos: Iterable[Documento]) -> tuple[list[tuple], list[tuple], list[str]]:
+    """De todos os documentos de uma empresa: linhas de lp_balancos, de lp_acoes e datas com valor duvidoso.
+
+    Função pura: o resultado só depende do conjunto de documentos, não da ordem em que foram lidos."""
+    documentos = sorted(documentos, key=lambda d: (d.data, d.versao, d.tipo == "dfp"))
+    balancos: dict[tuple, tuple] = {}
+    acoes: list[tuple] = []
+    fatores = [_fator_do_dinheiro(doc, documentos) for doc in documentos]
+    # primeiro o "ano anterior" (vale o do documento mais novo); depois os próprios, por cima (vale a maior versão)
+    pares = list(zip(documentos, fatores))
+    for so_proprios, lista in ((False, pares), (True, sorted(pares, key=lambda p: p[0].versao))):
+        for doc, fator in lista:
+            for (fim, meses, proprio), valores in doc.periodos.items():
+                if proprio is so_proprios and (proprio or fator):
+                    balancos[fim, meses] = (
+                        doc.cnpj, fim, meses, doc.versao if proprio else VERSAO_DO_ANO_ANTERIOR,
+                        *(None if v is None or fator is None else v * fator for v in _sem_campos_em_branco(valores)))
+    conhecida = None
+    for data, da_data in groupby(pares, key=lambda p: p[0].data):
+        informados = [(d, f) for d, f in da_data if d.acoes_informadas is not None]
+        if not informados:
             continue
-        valores = [None if v is None or fator is None else v * fator for v in _campos(contas)]
-        gravadas += con.execute(
-            "INSERT INTO lp_balancos (cnpj, fim, meses, versao, lucro, patrimonio, ebit, depreciacao, "
-            "divida_bruta, caixa, receita) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(cnpj, fim, meses) DO UPDATE SET versao=excluded.versao, lucro=excluded.lucro, "
-            "patrimonio=excluded.patrimonio, ebit=excluded.ebit, depreciacao=excluded.depreciacao, "
-            "divida_bruta=excluded.divida_bruta, caixa=excluded.caixa, receita=excluded.receita "
-            "WHERE excluded.versao >= lp_balancos.versao",
-            (doc.cnpj, fim, _meses(inicio, fim), doc.versao if proprio else 0, *valores)).rowcount
-    maior = con.execute("SELECT MAX(versao) FROM lp_balancos WHERE cnpj=? AND fim=?",
-                        (doc.cnpj, doc.data)).fetchone()[0]
-    if doc.acoes_informadas is not None and (maior is None or doc.versao >= maior):
-        pelo_lucro = [] if fator is None else [acoes * fator for acoes in doc.acoes_pelo_lucro()]
-        con.execute("INSERT OR REPLACE INTO lp_acoes VALUES (?, ?, ?)",
-                    (doc.cnpj, doc.data, _quantidade(con, doc, pelo_lucro)))
-    return gravadas
+        doc, fator = informados[-1]
+        patrimonio = doc.patrimonio * fator if fator and doc.patrimonio is not None else None
+        pelo_lucro = [a * fator for a in doc.acoes_pelo_lucro] if fator else []
+        quantidade = _quantidade(doc.acoes_informadas, pelo_lucro, conhecida, patrimonio)
+        acoes.append((doc.cnpj, data, quantidade))
+        conhecida = quantidade or conhecida
+    return list(balancos.values()), acoes, [d.data for d, f in pares if f is None]
+
+
+# --- gravação ---
+
+def _guardar(con: sqlite3.Connection, doc: Documento) -> int:
+    """Guarda o documento como foi entregue. Devolve quantos períodos entraram (0 se já há versão maior)."""
+    entrou = con.execute(
+        "INSERT INTO lp_documentos VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(cnpj, data, tipo) DO UPDATE SET "
+        "versao=excluded.versao, em_unidades=excluded.em_unidades, acoes_informadas=excluded.acoes_informadas, "
+        "acoes_pelo_lucro=excluded.acoes_pelo_lucro, periodos=excluded.periodos "
+        "WHERE excluded.versao >= lp_documentos.versao",
+        (doc.cnpj, doc.data, doc.tipo, doc.versao, doc.em_unidades, doc.acoes_informadas,
+         json.dumps(doc.acoes_pelo_lucro), json.dumps([[*p, *v] for p, v in doc.periodos.items()]))).rowcount
+    return len(doc.periodos) if entrou else 0
+
+
+def _guardados(con: sqlite3.Connection, cnpj: str) -> list[Documento]:
+    return [Documento(r["cnpj"], r["data"], r["tipo"], r["versao"], bool(r["em_unidades"]),
+                      {(p[0], p[1], p[2]): tuple(p[3:]) for p in json.loads(r["periodos"])},
+                      json.loads(r["acoes_pelo_lucro"]), r["acoes_informadas"])
+            for r in con.execute("SELECT * FROM lp_documentos WHERE cnpj=?", (cnpj,))]
+
+
+def _refazer(con: sqlite3.Connection, cnpj: str) -> None:
+    """Refaz as linhas da empresa a partir de tudo o que ela entregou."""
+    balancos, acoes, duvidosas = resolver(_guardados(con, cnpj))
+    if duvidosas:
+        log.warning("%s em %s: valores parecem em milhares e não há como confirmar; ficam sem dado",
+                    cnpj, ", ".join(duvidosas))
+    con.execute("DELETE FROM lp_balancos WHERE cnpj=?", (cnpj,))
+    con.execute("DELETE FROM lp_acoes WHERE cnpj=?", (cnpj,))
+    con.executemany(
+        "INSERT INTO lp_balancos (cnpj, fim, meses, versao, lucro, patrimonio, ebit, depreciacao, "
+        "divida_bruta, caixa, receita) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", balancos)
+    con.executemany("INSERT INTO lp_acoes VALUES (?, ?, ?)", acoes)
 
 
 def atualizar_balancos(con: sqlite3.Connection, anos: list[int], baixar: Baixar = _baixar) -> int:
-    """Balanços do ano (DFP) e do trimestre (ITR). Devolve quantas linhas de balanço gravou."""
+    """Balanços do ano (DFP) e do trimestre (ITR). Devolve quantos períodos guardou."""
     gravadas, achou = 0, False
     for ano in sorted(anos):
         for tipo in ("dfp", "itr"):
@@ -417,7 +540,9 @@ def atualizar_balancos(con: sqlite3.Connection, anos: list[int], baixar: Baixar 
                 achou = True
                 documentos = _ler_balancos(z, tipo, ano)
             with con:
-                gravadas += sum(_gravar_documento(con, doc) for doc in documentos)
+                gravadas += sum(_guardar(con, doc) for doc in documentos)
+                for cnpj in sorted({doc.cnpj for doc in documentos}):
+                    _refazer(con, cnpj)
     _exigir_algum(achou, f"balanços da CVM de {anos}")
     return gravadas
 
@@ -425,7 +550,7 @@ def atualizar_balancos(con: sqlite3.Connection, anos: list[int], baixar: Baixar 
 # ---------- FIIs (informe mensal) ----------
 
 def _ler_fiis(z: zipfile.ZipFile, ano: int) -> tuple[dict, dict]:
-    """{(cnpj, mês): linha de lp_fii_mes} e {cnpj: (nome, segmento)} do mês mais novo."""
+    """{(cnpj, mês): linha de lp_fii_mes} e {cnpj: (origem, nome, segmento)} do mês mais novo."""
     valores = {(cnpj, data, versao): (_numero(vp), _numero(cotas)) for cnpj, data, versao, vp, cotas in _ler(
         z, f"inf_mensal_fii_complemento_{ano}.csv",
         "CNPJ_Fundo_Classe Data_Referencia Versao Valor_Patrimonial_Cotas Cotas_Emitidas")}
@@ -440,7 +565,7 @@ def _ler_fiis(z: zipfile.ZipFile, ano: int) -> tuple[dict, dict]:
         if vp is not None and vp <= 0:
             vp = None                           # cota não vale zero nem menos: não serve para comparar com o preço
         meses[cnpj, data[:7]] = (isin if ISIN.fullmatch(isin) else None, vp, cotas, segmento)
-        fundos[cnpj] = (nome.strip(), segmento)
+        fundos[cnpj] = (_origem(data, _versao(versao)), nome.strip(), segmento)
     return meses, fundos
 
 
@@ -457,7 +582,7 @@ def atualizar_fiis(con: sqlite3.Connection, anos: list[int], baixar: Baixar = _b
             con.executemany("INSERT OR REPLACE INTO lp_fii_mes VALUES (?, ?, ?, ?, ?, ?)",
                             [(*chave, *m) for chave, m in meses.items()])
             con.executemany("INSERT OR REPLACE INTO lp_empresas VALUES (?, ?, ?, 'fii', NULL)",
-                            [(cnpj, *f) for cnpj, f in fundos.items()])
+                            _mais_novos(con, fundos))
         gravadas += len(meses)
     _exigir_algum(achou, f"informes de FII de {anos}")
     return gravadas

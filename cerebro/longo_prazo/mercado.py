@@ -37,6 +37,19 @@ CREATE TABLE IF NOT EXISTS lp_acoes (
     cnpj TEXT, fim TEXT,
     quantidade REAL,                    -- sem as da tesouraria; NULL se a escala for duvidosa
     PRIMARY KEY (cnpj, fim));
+-- Cada balanço como a empresa entregou. lp_balancos e lp_acoes são refeitas a partir daqui (coleta/cvm.py):
+-- assim o resultado não depende da ordem em que os arquivos chegam.
+CREATE TABLE IF NOT EXISTS lp_documentos (
+    cnpj TEXT, data TEXT, tipo TEXT,    -- dfp | itr
+    versao INTEGER NOT NULL,
+    em_unidades INTEGER NOT NULL,       -- escala declarada: 1 = UNIDADE, 0 = MIL
+    acoes_informadas REAL,
+    acoes_pelo_lucro TEXT NOT NULL,     -- JSON: lucro ÷ lucro por ação de cada período
+    periodos TEXT NOT NULL,             -- JSON: [fim, meses, é do próprio período, os 7 valores]
+    PRIMARY KEY (cnpj, data, tipo));
+CREATE TABLE IF NOT EXISTS lp_cadastro_origem (
+    chave TEXT PRIMARY KEY,             -- cnpj da empresa ou código do papel
+    origem TEXT NOT NULL);              -- data e versão do cadastro lido: o mais velho não apaga o novo
 CREATE TABLE IF NOT EXISTS lp_fii_mes (
     cnpj TEXT, mes TEXT,                -- AAAA-MM
     isin TEXT, vp_cota REAL, cotas REAL, segmento TEXT,
