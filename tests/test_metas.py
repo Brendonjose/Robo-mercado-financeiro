@@ -107,6 +107,40 @@ def test_crescimento_separa_dividendo_e_preco(con):
     assert m["faltam"] == []
 
 
+def _venda(con, data, ticker, q, preco):
+    banco.registrar_operacao(con, data, ticker, "venda", q, preco)
+
+
+def test_compra_na_vespera_quase_nao_pesa(con):
+    _compra(con, "2025-01-10", "AAAA3", 100, 1000)
+    _compra(con, "2026-06-09", "AAAA3", 100, 1100)
+    _precos(con, "AAAA3", {"2025-06-10": 10.0, "2026-06-09": 11.0, HOJE: 11.0})
+    m = metas.medir(con, HOJE)
+    assert m["crescimento_12m"] == pytest.approx(10000 / (100000 + 110000 / 365))
+    assert m["crescimento_12m"] == pytest.approx(0.10, abs=0.001)
+
+
+def test_venda_no_meio_do_ano_tira_dinheiro_da_base_e_partes_somam(con):
+    _compra(con, "2025-01-10", "AAAA3", 100, 1000)
+    _venda(con, "2025-12-10", "AAAA3", 50, 1000)                # faltavam 182 dos 365 dias
+    _precos(con, "AAAA3", {"2025-06-10": 10.0, "2025-12-10": 10.0, HOJE: 11.0})
+    _provento(con, "2026-02-01", "AAAA3", 2000)
+    m = metas.medir(con, HOJE)
+    base = 100000 - 50000 * 182 / 365
+    assert m["crescimento_12m"] == pytest.approx(7000 / base)
+    assert m["parte_dividendo"] == pytest.approx(2000 / base)
+    assert m["parte_preco"] == pytest.approx(5000 / base)
+
+
+def test_base_negativa_e_sem_dado_com_motivo(con):
+    _compra(con, "2025-01-10", "AAAA3", 100, 1000)
+    _venda(con, "2025-06-12", "AAAA3", 90, 3000)
+    _precos(con, "AAAA3", {"2025-06-10": 10.0, "2025-06-12": 30.0, HOJE: 30.0})
+    m = metas.medir(con, HOJE)
+    assert m["crescimento_12m"] is m["parte_dividendo"] is m["parte_preco"] is None
+    assert any(f.startswith("Crescimento") and "saiu" in f for f in m["faltam"])
+
+
 def test_menos_de_12_meses_diz_que_falta_historico(con):
     _compra(con, "2025-06-11", "AAAA3", 10, 1000)
     _precos(con, "AAAA3", {"2025-06-11": 10.0, HOJE: 12.0})

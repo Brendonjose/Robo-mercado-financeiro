@@ -66,9 +66,20 @@ def _recebido(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str) -> 
     return sum(i["valor"] for i in itens) / 12 / valor
 
 
+def _aportes_pesados(ops, inicio: str, hoje: str) -> float:
+    """Compras menos o que saiu, cada uma pesada pela parte dos 12 meses que ainda faltava (Dietz modificado)."""
+    fim = date.fromisoformat(hoje)
+    periodo = (fim - date.fromisoformat(inicio)).days
+    return sum((1 if o["operacao"] == "compra" else -1) * carteira.total_da_operacao(o)
+               * (fim - date.fromisoformat(o["data"][:10])).days / periodo for o in ops)
+
+
 def _crescimento(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str,
                  faltam: list[str]) -> tuple[float | None, float | None, float | None]:
-    """(total, parte do dividendo, parte do preço) em 12 meses, com a conta de `evolucao.rendimento`."""
+    """(total, parte do dividendo, parte do preço) em 12 meses.
+
+    O ganho é o de `evolucao.rendimento`; a base pesa cada aporte pelo tempo na carteira, então a porcentagem
+    pode ser diferente da que a tela de investimentos mostra."""
     antes = carteira.calcular(con, ate=inicio)
     if not antes:
         primeira = con.execute("SELECT MIN(data) FROM inv_operacoes").fetchone()[0]
@@ -87,14 +98,13 @@ def _crescimento(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str,
     de = _dia_seguinte(inicio)
     ops = con.execute("SELECT * FROM inv_operacoes WHERE data <= ?", (hoje,)).fetchall()
     tickers = sorted({o["ticker"] for o in ops} - fora) if fora else None
-    pct = evolucao.rendimento(con, de, hoje, tickers=tickers)["pct"]
-    if pct is None:
+    ganho = evolucao.rendimento(con, de, hoje, tickers=tickers)["valor"]
+    base = inicial + _aportes_pesados([o for o in ops if o["data"] >= de and o["ticker"] not in fora], inicio, hoje)
+    if base <= 0:
+        faltam.append("Crescimento: saiu mais dinheiro do que havia no começo dos 12 meses; não dá para medir.")
         return None, None, None
-    # a mesma base de evolucao.rendimento: valor inicial + compras
-    base = inicial + sum(carteira.total_da_operacao(o) for o in ops
-                         if o["operacao"] == "compra" and o["data"] >= de and o["ticker"] not in fora)
-    parte = sum(i["valor"] for i in dividendos.recebidos(con, de, hoje, tickers=tickers)) / base
-    return pct / 100, parte, pct / 100 - parte
+    proventos = sum(i["valor"] for i in dividendos.recebidos(con, de, hoje, tickers=tickers))
+    return ganho / base, proventos / base, (ganho - proventos) / base
 
 
 def medir(con, hoje: date | str) -> dict:
