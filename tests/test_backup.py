@@ -4,6 +4,8 @@ import sqlite3
 import tarfile
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from comum import backup as B
 
 
@@ -94,3 +96,22 @@ def test_pacote_inclui_banco_do_longo_prazo(tmp_path):
         tar.extract("longo_prazo.db", tmp_path / "x", filter="data")
     with sqlite3.connect(tmp_path / "x" / "longo_prazo.db") as c:
         assert c.execute("SELECT x FROM t").fetchone()[0] == 7
+
+
+def test_banco_do_longo_prazo_quebrado_nao_impede_os_outros(tmp_path, caplog):
+    banco = _banco(tmp_path)
+    with sqlite3.connect(tmp_path / "pessoal.db") as c:
+        c.execute("CREATE TABLE t (x)")
+    (tmp_path / "longo_prazo.db").write_bytes(b"isto nao e um banco" * 500)
+    pacote = B.montar_pacote(banco, tmp_path / "sem_modelos", tmp_path / "bk")
+    with tarfile.open(pacote) as tar:
+        assert sorted(tar.getnames()) == ["pessoal.db", "robo.db"]
+    assert "longo_prazo.db" in caplog.text
+
+
+def test_banco_pessoal_quebrado_da_erro_e_nao_deixa_pacote_pela_metade(tmp_path):
+    banco = _banco(tmp_path)
+    (tmp_path / "pessoal.db").write_bytes(b"isto nao e um banco" * 500)
+    with pytest.raises(sqlite3.DatabaseError):
+        B.montar_pacote(banco, tmp_path / "sem_modelos", tmp_path / "bk")
+    assert list((tmp_path / "bk").iterdir()) == []

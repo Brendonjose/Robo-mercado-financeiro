@@ -238,6 +238,82 @@ def test_acoes_sem_lucro_por_acao_comparam_com_a_ultima_quantidade_conhecida(con
     assert acoes(con) == esperada
 
 
+def _ano(ano, lucro, patrimonio, total, lpa=None, escala="UNIDADE", anterior=None):
+    """DFP de um ano; `anterior` = (lucro, patrimônio) que o documento informa do ano de antes."""
+    def contas(a, valores, ordem):
+        datas = dict(ini=f"{a}-01-01", fim=f"{a}-12-31", refer=f"{ano}-12-31", ordem=ordem, escala=escala)
+        extra = [conta("3.99.01.01", "ON", lpa, **datas)] if lpa and a == ano else []
+        return [conta("3.11", PERIODO, valores[0], **datas), *extra], [conta("2.03", PL, valores[1], **datas)]
+    dre, bpp = contas(ano, (lucro, patrimonio), "ÚLTIMO")
+    if anterior:
+        dre_a, bpp_a = contas(ano - 1, anterior, "PENÚLTIMO")
+        dre, bpp = dre + dre_a, bpp + bpp_a
+    return balanco(ano=ano, dre_con=dre, bpp_con=bpp, capitais=[capital(total, refer=f"{ano}-12-31")])
+
+
+HISTORICO = _ano(2024, 5_000_000, 9_000_000, 1_000_000, lpa=5)
+
+
+@pytest.mark.parametrize("informada, lpa, esperada", [
+    (10_000_000, 5, 1_000_000),         # dez vezes a mais: lucro por ação e histórico concordam
+    (10_000_000, "0.05", None),         # cada um aponta um número diferente
+    (20_000_000, 5, None)])             # nem perto de uma potência de dez
+def test_acoes_contraditas_pelo_lucro_por_acao(con, informada, lpa, esperada):
+    agora = _ano(2025, 5_000_000, 9_000_000, informada, lpa=lpa)
+    cvm.atualizar_balancos(con, [2024, 2025], baixador(HISTORICO, agora))
+    assert acoes(con) == esperada
+
+
+def test_acoes_contraditas_sem_historico_ficam_sem_dado(con):
+    cvm.atualizar_balancos(con, [2025], baixador(_ano(2025, 5_000_000, 9_000_000, 10_000_000, lpa=5)))
+    assert acoes(con) is None
+
+
+def test_dinheiro_em_milhares_marcado_como_unidade_e_corrigido(con):
+    errado = _ano(2025, 5_000, 9_500, 1_000_000, lpa=5, anterior=(4_000, 8_800))
+    cvm.atualizar_balancos(con, [2024, 2025], baixador(HISTORICO, errado))
+    assert (linha(con)["lucro"], linha(con)["patrimonio"], acoes(con)) == (5_000_000, 9_500_000, 1_000_000)
+
+
+def test_dinheiro_em_escala_duvidosa_sem_confirmacao_fica_sem_dado(con, caplog):
+    errado = _ano(2025, 5_000, 9_500, 1_000_000, lpa=5, anterior=(4_000, 8_800))
+    cvm.atualizar_balancos(con, [2025], baixador(errado))
+    assert linha(con)["versao"] == 1 and linha(con)["lucro"] is None and linha(con)["patrimonio"] is None
+    assert linha(con, "2024-12-31") is None
+    assert CNPJ in caplog.text
+
+
+def test_lucro_por_acao_errado_nao_mexe_no_dinheiro_em_escala_mil(con):
+    pacote = _ano(2025, 5_000, 9_000, 1_000_000, lpa=5000, escala="MIL")
+    cvm.atualizar_balancos(con, [2024, 2025], baixador(HISTORICO, pacote))
+    assert (linha(con)["lucro"], acoes(con)) == (5_000_000, 1_000_000)
+
+
+def test_ano_anterior_todo_zerado_nao_e_gravado(con):
+    cvm.atualizar_balancos(con, [2025], baixador(_ano(2025, 100, 900, 10, anterior=(0, 0))))
+    assert linha(con)["lucro"] == 100 and linha(con, "2024-12-31") is None
+
+
+def test_consolidado_so_com_o_ano_anterior_usa_o_individual(con):
+    """Empresa que parou de consolidar: o ano atual vem zerado no consolidado."""
+    velho = dict(ini="2024-01-01", fim="2024-12-31", refer="2025-12-31", ordem="PENÚLTIMO")
+    pacote = balanco(dre_con=[conta("3.11", PERIODO, 0), conta("3.11", PERIODO, 70, **velho)],
+                     dre_ind=[conta("3.11", "Lucro/Prejuízo do Período", 40)])
+    cvm.atualizar_balancos(con, [2025], baixador(pacote))
+    assert linha(con)["lucro"] == 40
+
+
+def test_linha_com_colunas_a_mais_e_contada_no_registro(con, caplog):
+    boa = conta("3.11", PERIODO, 100)
+    assert cvm.atualizar_balancos(con, [2025], baixador(balanco(dre_con=[boa, boa + ";sobra", "curta"]))) == 1
+    assert "2 linha(s)" in caplog.text
+
+
+def test_versao_invalida_da_erro_claro(con):
+    with pytest.raises(cvm.ErroCVM, match="versão"):
+        cvm.atualizar_balancos(con, [2025], baixador(balanco(dre_con=[conta("3.11", PERIODO, 1, versao="x")])))
+
+
 def test_zip_quebrado_nao_apaga_dados(con):
     bom = balanco(dre_con=[conta("3.11", PERIODO, 100)])
     cvm.atualizar_balancos(con, [2025], baixador(bom))
@@ -347,6 +423,12 @@ def test_fii_grava_mes_e_empresa(con):
         "5", "2026-11", "BRABCDCTF001", 98.5, 1000, "Logística")
     assert tuple(con.execute("SELECT nome, setor, tipo FROM lp_empresas").fetchone()) == (
         "FUNDO INVENTADO", "Logística", "fii")
+
+
+@pytest.mark.parametrize("vp", ["0", "-35.4"])
+def test_fii_com_valor_patrimonial_zero_ou_negativo_vira_none(con, vp):
+    cvm.atualizar_fiis(con, [2026], _fii(1, vp))
+    assert con.execute("SELECT vp_cota FROM lp_fii_mes").fetchone()[0] is None
 
 
 def test_fii_valor_vazio_e_isin_invalido_viram_none(con):

@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS lp_codigos (
 CREATE TABLE IF NOT EXISTS lp_balancos (
     cnpj TEXT, fim TEXT, meses INTEGER,
     versao INTEGER NOT NULL,            -- 0 = veio como "ano anterior" de outro documento
-    lucro REAL, patrimonio REAL,        -- parte do controlador
+    lucro REAL, patrimonio REAL,        -- parte do controlador; tudo NULL se a escala for duvidosa
     ebit REAL,
     depreciacao REAL,                   -- como na CVM: negativa
     divida_bruta REAL, caixa REAL, receita REAL,

@@ -26,8 +26,6 @@ from comum.logs import configurar_logs
 log = logging.getLogger("backup")
 PASTA_LOCAL = RAIZ / "data" / "backups"
 PASTA_MODELOS = RAIZ / "models"
-# finanças, dívidas e investimentos; dados do robô de longo prazo
-OUTROS_BANCOS = ("pessoal.db", "longo_prazo.db")
 PREFIXO = "robo-trader/"
 MANTER_LOCAL = 7
 MANTER_DIAS_S3 = 30
@@ -43,22 +41,42 @@ def copiar_banco(origem: Path, destino: Path) -> None:
         o.close()
 
 
+def _juntar_longo_prazo(tar: tarfile.TarFile, origem: Path, tmp: Path) -> None:
+    """Dados públicos, que dá para baixar de novo: se o arquivo estiver ruim, avisa e segue sem ele."""
+    copia = tmp / origem.name
+    try:
+        copiar_banco(origem, copia)
+    except (sqlite3.Error, OSError) as e:
+        texto = f"Backup feito sem o {origem.name}, que não pôde ser lido: {e}"
+        log.warning(texto)
+        avisos.enviar(f"⚠️ {texto}")
+        return
+    tar.add(copia, arcname=origem.name)
+
+
 def montar_pacote(banco: Path = CAMINHO_PADRAO, modelos: Path = PASTA_MODELOS,
                   pasta: Path = PASTA_LOCAL, quando: datetime | None = None) -> Path:
     quando = quando or datetime.now(FUSO)
     pasta.mkdir(parents=True, exist_ok=True)
     pacote = pasta / f"robo_{quando:%Y-%m-%d_%H%M}.tar.gz"
-    with tempfile.TemporaryDirectory() as tmp:
-        copia = Path(tmp) / "robo.db"
-        copiar_banco(banco, copia)
-        with tarfile.open(pacote, "w:gz") as tar:
-            tar.add(copia, arcname="robo.db")
+    parcial = pacote.with_name(pacote.name + ".parcial")      # só ganha o nome final depois de pronto
+    try:
+        with tempfile.TemporaryDirectory() as pasta_tmp, tarfile.open(parcial, "w:gz") as tar:
+            tmp = Path(pasta_tmp)
+            copiar_banco(banco, tmp / "robo.db")
+            tar.add(tmp / "robo.db", arcname="robo.db")
             if modelos.exists():
                 tar.add(modelos, arcname="models")
-            for nome in OUTROS_BANCOS:
-                if (banco.parent / nome).exists():
-                    copiar_banco(banco.parent / nome, Path(tmp) / nome)
-                    tar.add(Path(tmp) / nome, arcname=nome)
+            pessoal = banco.parent / "pessoal.db"     # finanças, dívidas e investimentos
+            if pessoal.exists():
+                copiar_banco(pessoal, tmp / "pessoal.db")
+                tar.add(tmp / "pessoal.db", arcname="pessoal.db")
+            longo_prazo = banco.parent / "longo_prazo.db"
+            if longo_prazo.exists():
+                _juntar_longo_prazo(tar, longo_prazo, tmp)
+        parcial.replace(pacote)
+    finally:
+        parcial.unlink(missing_ok=True)
     return pacote
 
 
