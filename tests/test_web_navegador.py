@@ -81,11 +81,12 @@ def test_inicio_no_navegador(con, endereco):  # noqa: F811
     _roteiro("navegador_inicio.js", endereco)
 
 
-def test_robo_e_cabecalho_estreito_no_navegador(con, endereco, monkeypatch):  # noqa: F811
+def test_robo_e_cabecalho_estreito_no_navegador(con, endereco, monkeypatch, tmp_path):  # noqa: F811
     from comum import estado
     from tests.robo_inventado import parar_relogio, semear
     _semear(con)
     parar_relogio(monkeypatch)
+    monkeypatch.setattr(envios, "PASTA", tmp_path / "envios")
     semear(estado.CAMINHO_PADRAO)
     _roteiro("navegador_robo.js", endereco, "", "apagar", "gastos", "investimentos", "dividendos", "gastos/contas")
 

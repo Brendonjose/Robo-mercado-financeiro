@@ -23,6 +23,15 @@ VALIDADE = 2 * 60 * 60                  # segundos
 VENCIDO = "Esta conferência não está mais guardada. Envie o arquivo de novo."
 
 
+def aviso_grande(limite: int, conselho: str = "") -> str:
+    return f"O arquivo passa de {limite // 1_000_000} MB. {conselho}".strip()
+
+
+def campo_arquivo(conselho: str = "", limite: int = LIMITE) -> dict:
+    """Atributos do <input type="file">: site.js avisa, antes de enviar, com o mesmo texto do servidor."""
+    return {"data-limite": limite, "data-limite-aviso": aviso_grande(limite, conselho)}
+
+
 def receber(arquivo, conselho: str = "") -> tuple[str, bytes]:
     """(nome, conteúdo) do campo de arquivo; ValueError se está vazio ou é grande demais (`conselho`: o que fazer aí)."""
     nome = getattr(arquivo, "filename", "") or ""
@@ -30,7 +39,7 @@ def receber(arquivo, conselho: str = "") -> tuple[str, bytes]:
     if not conteudo:
         raise ValueError("O arquivo veio vazio. Escolha o arquivo e envie de novo.")
     if len(conteudo) > LIMITE:
-        raise ValueError(f"O arquivo passa de 5 MB. {conselho}".strip())
+        raise ValueError(aviso_grande(LIMITE, conselho))
     try:
         aberto = sum(x.file_size for x in zipfile.ZipFile(BytesIO(conteudo)).infolist())
     except zipfile.BadZipFile:          # não é planilha, ou está estragada: quem lê explica

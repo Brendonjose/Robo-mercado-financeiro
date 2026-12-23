@@ -40,5 +40,5 @@ def enviar(texto: str, arquivo: Path | None = None) -> bool:
         r.raise_for_status()
         return True
     except Exception as e:  # aviso nunca pode derrubar o robô
-        log.error("Falha ao enviar aviso no Telegram: %s", e)
+        log.error("Falha ao enviar aviso no Telegram: %s", str(e).replace(token, "***"))   # o erro traz o endereço, com a senha do bot
         return False

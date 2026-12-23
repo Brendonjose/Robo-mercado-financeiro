@@ -30,6 +30,9 @@
 
 {% block conteudo %}
 {% set sem_stop = posicoes|rejectattr('stop')|map(attribute='ativo')|list %}
+{% set com_stop = posicoes|selectattr('stop')|map(attribute='ativo')|list %}
+{# só promete stop para quem tem #}
+{% set stops %}{% if not sem_stop %}Os stops continuam na corretora.{% elif com_stop|length == 1 %}O stop de {{ com_stop[0] }} continua na corretora.{% elif com_stop %}Os stops de {{ com_stop|join(', ') }} continuam na corretora.{% endif %}{% endset %}
 <div class="grade">
 
   {% if sinal != 'ok' or sem_stop %}
@@ -37,9 +40,9 @@
     {% if sinal == 'nunca' %}
     <p class="aviso atencao">O computador do robô ainda não mandou nada. As compras e vendas saem dele, em dias de pregão às 10h05: deixe o computador ligado, com o MetaTrader 5 aberto e na conta demo.</p>
     {% elif sinal == 'sem sinal' %}
-    <p class="aviso atencao">O computador do robô não deu sinal desde {{ contato.data_hora|data }}. Ligue o computador, abra o MetaTrader 5 e confira se ele está na conta demo. Enquanto isso não há compra nem venda por prazo, e os stops continuam na corretora.</p>
+    <p class="aviso atencao">O computador do robô não deu sinal desde {{ contato.data_hora|data }}. Ligue o computador, abra o MetaTrader 5 e confira se ele está na conta demo. Enquanto isso não há compra nem venda por prazo. {{ stops }}</p>
     {% elif sinal == 'sem mt5' %}
-    <p class="aviso atencao">O computador deu sinal, mas o MetaTrader 5 estava desconectado. Abra o programa e entre de novo na conta demo. Os stops continuam na corretora.</p>
+    <p class="aviso atencao">O computador deu sinal, mas o MetaTrader 5 estava desconectado. Abra o programa e entre de novo na conta demo. {{ stops }}</p>
     {% endif %}
     {% if sem_stop %}<p class="aviso erro">{{ sem_stop|join(', ') }} {{ 'está' if sem_stop|length == 1 else 'estão' }} sem stop na corretora. Abra o MetaTrader 5 e confira.</p>{% endif %}
   </div>
@@ -85,7 +88,8 @@
 
   {% call p.bloco('Parar compras novas' if status.ligado else 'Retomar compras', '', 'larga-5 controle', 'controle') %}
   {% if status.ligado %}
-  <p>O robô deixa de comprar até você retomar. O que já foi comprado continua com stop e alvo na corretora, e ainda é vendido no prazo de 10 pregões.</p>
+  <p>O robô deixa de comprar até você retomar. {% if sem_stop %}{{ stops }} O que já foi comprado ainda é vendido no prazo de 10 pregões.{% else %}O que já foi comprado continua com stop e alvo na corretora, e ainda é vendido no prazo de 10 pregões.{% endif %}</p>
+  <p class="nota">Ligado desde {{ quando(status.atualizado_em) }}. Motivo: {{ status.motivo }}</p>
   {% else %}
   <p>O robô está sem comprar desde {{ quando(status.atualizado_em) }}. Ao retomar, ele volta a comprar no próximo pregão em que houver sinal.</p>
   <p class="nota">Motivo: {{ status.motivo }}</p>

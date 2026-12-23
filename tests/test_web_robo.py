@@ -152,3 +152,19 @@ def test_backtest(site, robo, tmp_path):  # noqa: F811
     painel.PASTA_RELATORIOS.mkdir(exist_ok=True)
     (painel.PASTA_RELATORIOS / "backtest_2026.html").write_text("<p>teste</p>", encoding="utf-8")
     assert "/robo/backtest" in site.get("/robo").text and "teste" in site.get("/robo/backtest").text
+
+
+def test_ligado_mostra_o_ultimo_comando(site, robo):  # noqa: F811
+    t = _texto(_bloco(site.get("/robo").text, "controle"))
+    assert "Ligado desde" in t and "Motivo: liberado pelo comando /retomar no Telegram" in t
+
+
+@pytest.mark.parametrize("quando", ["2026-12-22 10:05:12", "2026-12-23 11:00:00"])
+def test_nao_promete_stop_para_quem_esta_sem(site, monkeypatch, quando):  # noqa: F811
+    parar_relogio(monkeypatch)
+    semear(est.CAMINHO_PADRAO, sem_stop=True)
+    parar_relogio(monkeypatch, quando)
+    t = _texto(site.get("/robo").text)
+    assert "BETA4 está sem stop na corretora" in t
+    assert "stops continuam na corretora" not in t and "O que já foi comprado continua com stop" not in t
+    assert "O stop de ALFA3 continua na corretora" in t

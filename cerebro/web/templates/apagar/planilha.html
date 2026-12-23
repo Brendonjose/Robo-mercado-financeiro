@@ -6,7 +6,7 @@
 {{ f.titulo('Trazer dívidas da planilha', '/apagar#dividas', 'A pagar', 'O site lê a aba "Controle Financeiro" e mostra cada dívida para você conferir. Nada é gravado antes disso.') }}
 <section class="bloco">
   <form class="ficha" method="post" action="/apagar/dividas/planilha" enctype="multipart/form-data">
-    <label class="campo inteiro"><span>Planilha do Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx,.xlsm" required></label>
+    <label class="campo inteiro"><span>Planilha do Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx,.xlsm" required {{ campo_arquivo|xmlattr }}></label>
     <p class="acoes"><button class="botao">Enviar e conferir</button></p>
   </form>
   <p class="nota">Pode enviar a mesma planilha de novo: a dívida que já foi trazida não entra duas vezes nem perde o que você mudou aqui.</p>

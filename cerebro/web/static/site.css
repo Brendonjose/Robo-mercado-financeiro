@@ -731,10 +731,20 @@ fieldset.par { display: block; }
 
 @media (min-width: 1080px) { .previstas .cartao-valor { font-weight: 400; } }
 
+.saldo-depois { line-height: 1.45; }
+.saldo-depois b { white-space: nowrap; }
+.bloco .saldo-depois ~ .campo { margin-top: 18px; }
+
 /* cabeçalho nos celulares mais estreitos: o nome cede para os botões caberem */
 @media (max-width: 359px) {
   .marca { font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .ferramentas { flex: none; }
   .ferramentas .botao-lancar { padding: 0 11px 0 6px; font-size: 14px; }
   .ferramentas .botao-icone { width: 40px; }
+  /* cartões: a coluna fica do tamanho do texto, para datas e "de confiança" não encostarem */
+  .cartoes.operacoes tbody tr { grid-template-columns: auto auto minmax(0, 1fr); }
+  .cartoes.operacoes .cartao-nome { grid-column: 1; }
+  .cartoes.operacoes .cartao-valor, .cartoes.operacoes .cartao-resultado { grid-column: 2 / 4; }
+  .cartoes td .etiqueta { padding-left: 4px; padding-right: 4px; }
+  .cartoes.previstas tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
 }

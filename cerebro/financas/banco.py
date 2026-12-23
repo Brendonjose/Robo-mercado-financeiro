@@ -279,21 +279,36 @@ def _ler_conta(r) -> dict:
 
 
 def tem_lancamento_futuro(con) -> bool:
-    """O saldo das contas já conta o que foi lançado com data depois de hoje: a tela avisa quando há."""
-    return bool(con.execute("SELECT 1 FROM fin_lancamentos WHERE data > ? LIMIT 1", (hoje().isoformat(),)).fetchone())
+    """O saldo das contas em uso (sem os cartões) já conta algo com data depois de hoje? A tela avisa quando sim."""
+    return bool(con.execute("""
+        SELECT 1 FROM fin_lancamentos l JOIN fin_contas c
+            ON c.id = l.conta_id OR (l.tipo = 'transferencia' AND c.id = l.conta_destino_id)
+        WHERE l.data > ? AND c.ativa = 1 AND c.tipo <> 'cartao' LIMIT 1""", (hoje().isoformat(),)).fetchone())
 
 
-def contas(con, so_ativas: bool = True) -> list[dict]:
-    """Contas com o saldo atual (saldo inicial + lançamentos)."""
+def contas(con, so_ativas: bool = True, ate: str = "9999-12-31") -> list[dict]:
+    """Contas com o saldo atual (saldo inicial + lançamentos com data até `ate`)."""
     filtro = "WHERE c.ativa = 1" if so_ativas else ""
     linhas = con.execute(f"""
         SELECT c.*, c.saldo_inicial
             + {soma("CASE WHEN l.tipo = 'receita' THEN l.valor ELSE -l.valor END",
-                    "FROM fin_lancamentos l WHERE l.conta_id = c.id")}
-            + {soma("l.valor", "FROM fin_lancamentos l WHERE l.tipo = 'transferencia' AND l.conta_destino_id = c.id")}
+                    "FROM fin_lancamentos l WHERE l.conta_id = c.id AND l.data <= :ate")}
+            + {soma("l.valor", "FROM fin_lancamentos l WHERE l.tipo = 'transferencia' AND l.conta_destino_id = c.id "
+                    "AND l.data <= :ate")}
             AS saldo
-        FROM fin_contas c {filtro} ORDER BY c.id""").fetchall()
+        FROM fin_contas c {filtro} ORDER BY c.id""", {"ate": ate}).fetchall()
     return [_ler_conta(r) for r in linhas]
+
+
+def saldo_ate_hoje(con, conta_id: int) -> int:
+    """O que o banco mostraria agora: sem os lançamentos com data depois de hoje."""
+    return next(c["saldo"] for c in contas(con, so_ativas=False, ate=hoje().isoformat()) if c["id"] == conta_id)
+
+
+def acertar_saldo(con, conta_id: int, informado: int) -> None:
+    """Muda o saldo inicial para o saldo de hoje ser o `informado`. Não fecha a transação de quem chamou."""
+    inicial = conta(con, conta_id)["saldo_inicial"] + limitar(informado) - saldo_ate_hoje(con, conta_id)
+    con.execute("UPDATE fin_contas SET saldo_inicial = ? WHERE id = ?", (limitar(inicial), conta_id))
 
 
 def conta(con, conta_id: int) -> dict | None:

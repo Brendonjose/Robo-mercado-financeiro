@@ -25,7 +25,7 @@
     <div class="topo-outros">
       {% call p.numero('Recebeu em ' ~ mes_atual|mes, totais.receitas) %}{% if futuro_do_mes.receitas %}Inclui {{ futuro_do_mes.receitas|dinheiro }} com data depois de hoje{% else %}Salário e outras entradas{% endif %}{% endcall %}
       {% call p.numero('Sobrou' if totais.sobra >= 0 else 'Gastou a mais', totais.sobra|abs) %}O que recebeu menos o que gastou{% endcall %}
-      {% call p.numero('Saldo nas contas', saldo) %}Sem os cartões{% if total_futuro_geral %}, já com os lançamentos futuros{% endif %}{% endcall %}
+      {% call p.numero('Saldo nas contas', saldo) %}Sem os cartões{% if tem_futuro %}, já com os lançamentos futuros{% endif %}{% endcall %}
     </div>
   </div>
 </section>

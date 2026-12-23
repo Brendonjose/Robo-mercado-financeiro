@@ -15,7 +15,9 @@ from __future__ import annotations
 import csv
 import io
 import re
+import sqlite3
 from collections import Counter
+from contextlib import closing
 from decimal import Decimal, InvalidOperation
 
 from cerebro.financas import banco
@@ -142,11 +144,13 @@ def _descrever(t: dict) -> str:
 
 
 def importar(con, conta_id: int, transacoes: list[dict],
-             confirmados: dict[int, tuple[str, str]] | None = None) -> dict:
+             confirmados: dict[int, tuple[str, str]] | None = None, saldo_no_banco: int | None = None) -> dict:
     """Grava as transações na conta, tudo ou nada.
 
     `confirmados`: {posição da linha: (ação, alvo)} dos pares de `conciliar.propor` que a pessoa aceitou.
     A linha confirmada se liga ao que já existe em vez de criar outra despesa.
+
+    `saldo_no_banco`: quanto o banco mostra hoje. Depois de gravar, o saldo inicial muda para bater com ele.
 
     Devolve {'novos', 'duplicados', 'ignorados', 'ligados', 'pagamentos_ignorados'}. O último conta os
     pagamentos vistos no extrato do cartão sem a saída correspondente numa conta: não viram receita, e o
@@ -193,4 +197,16 @@ def importar(con, conta_id: int, transacoes: list[dict],
         # só depois das compras: a fatura precisa estar completa para saber se ficou quitada
         for lid in transferencias:
             apagar.registrar_transferencia(con, lid)
+        if saldo_no_banco is not None and conta["tipo"] != "cartao":
+            banco.acertar_saldo(con, conta_id, saldo_no_banco)
     return r
+
+
+def saldo_depois(con, conta_id: int, transacoes: list[dict], confirmados: dict[int, tuple[str, str]]) -> int:
+    """Saldo de hoje da conta se este extrato fosse gravado com essas respostas. Importa numa cópia em memória:
+    é a mesma conta da gravação, e o banco de verdade não é tocado."""
+    with closing(sqlite3.connect(":memory:")) as copia:
+        copia.row_factory = con.row_factory
+        con.backup(copia)
+        importar(copia, conta_id, transacoes, confirmados)
+        return banco.saldo_ate_hoje(copia, conta_id)

@@ -59,6 +59,22 @@
   condicionais();
   document.addEventListener('change', (e) => { if (e.target.form?.dataset.condicional !== undefined) condicional(e.target.form); });
 
+  // <input type="file" data-limite="bytes" data-limite-aviso="texto">: arquivo grande nem sai do computador
+  function conferirArquivo(campo) {
+    const grande = campo.files[0]?.size > +campo.dataset.limite, caixa = campo.closest('label');
+    caixa.querySelector('.campo-erro')?.remove();
+    if (!grande) return true;
+    const aviso = Object.assign(document.createElement('strong'), { className: 'campo-erro', textContent: campo.dataset.limiteAviso });
+    aviso.setAttribute('role', 'alert');
+    caixa.append(aviso);
+    return false;
+  }
+  document.addEventListener('change', (e) => { if (e.target.dataset?.limite) conferirArquivo(e.target); });
+  document.addEventListener('submit', (e) => {
+    const campo = e.target.querySelector('input[data-limite]');
+    if (campo && !conferirArquivo(campo)) { e.preventDefault(); campo.focus(); }
+  });
+
   // dois toques seguidos em "Salvar" não gravam duas vezes
   document.addEventListener('submit', (e) => {
     const form = e.target;

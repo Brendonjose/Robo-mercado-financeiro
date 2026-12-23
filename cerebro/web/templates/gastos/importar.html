@@ -7,7 +7,7 @@
 <section class="bloco">
   <form class="ficha" method="post" action="/gastos/importar" enctype="multipart/form-data">
     {{ f.conta('conta_id', 'De qual conta ou cartão é o extrato', contas, conta_id or '', vazio='Escolha', classe='inteiro', required=true) }}
-    <label class="campo inteiro"><span>Arquivo do banco (.ofx ou .csv)</span><input type="file" name="arquivo" accept=".ofx,.qfx,.csv,text/csv" required></label>
+    <label class="campo inteiro"><span>Arquivo do banco (.ofx ou .csv)</span><input type="file" name="arquivo" accept=".ofx,.qfx,.csv,text/csv" required {{ campo_arquivo|xmlattr }}></label>
     <p class="acoes"><button class="botao">Enviar e conferir</button></p>
   </form>
   <p class="nota">Pode mandar períodos que se repetem: o que já foi importado não entra de novo. Use sempre o mesmo formato para a mesma conta.</p>
