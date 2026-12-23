@@ -1,0 +1,83 @@
+"""Banco dos dados públicos de mercado do robô de longo prazo: data/longo_prazo.db.
+
+Só dado público (CVM, B3). As escolhas do Brendon ficam em data/pessoal.db.
+Valores em reais; datas em texto ISO (AAAA-MM-DD). NULL = sem dado.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+
+from comum import pessoal_db
+from comum.config import RAIZ
+from comum.estado import FUSO
+
+CAMINHO_PADRAO = RAIZ / "data" / "longo_prazo.db"
+
+TABELAS = """
+CREATE TABLE IF NOT EXISTS lp_empresas (
+    cnpj TEXT PRIMARY KEY, nome TEXT, setor TEXT,
+    tipo TEXT NOT NULL,                 -- comum | financeira | fii
+    recuperacao_judicial INTEGER);      -- 1, 0 ou NULL (não informado)
+CREATE TABLE IF NOT EXISTS lp_codigos (
+    ticker TEXT PRIMARY KEY, cnpj TEXT NOT NULL,
+    acoes_por_papel INTEGER);           -- 1; na unit, a soma; NULL se ilegível
+CREATE TABLE IF NOT EXISTS lp_balancos (
+    cnpj TEXT, fim TEXT, meses INTEGER,
+    versao INTEGER NOT NULL,            -- 0 = veio como "ano anterior" de outro documento
+    lucro REAL, patrimonio REAL,        -- parte do controlador
+    ebit REAL,
+    depreciacao REAL,                   -- como na CVM: negativa
+    divida_bruta REAL, caixa REAL, receita REAL,
+    PRIMARY KEY (cnpj, fim, meses));
+CREATE TABLE IF NOT EXISTS lp_acoes (
+    cnpj TEXT, fim TEXT,
+    quantidade REAL,                    -- sem as da tesouraria; NULL se a escala for duvidosa
+    PRIMARY KEY (cnpj, fim));
+CREATE TABLE IF NOT EXISTS lp_fii_mes (
+    cnpj TEXT, mes TEXT,                -- AAAA-MM
+    isin TEXT, vp_cota REAL, cotas REAL, segmento TEXT,
+    PRIMARY KEY (cnpj, mes));
+CREATE TABLE IF NOT EXISTS lp_fatos (
+    protocolo TEXT PRIMARY KEY, cnpj TEXT, data TEXT, assunto TEXT, link TEXT,
+    resumo TEXT, peso TEXT);            -- os dois últimos são da IA
+CREATE INDEX IF NOT EXISTS lp_fatos_empresa ON lp_fatos (cnpj, data);
+CREATE TABLE IF NOT EXISTS lp_fontes (
+    fonte TEXT PRIMARY KEY, ultima_ok TEXT, dados_ate TEXT,
+    falhas_seguidas INTEGER NOT NULL DEFAULT 0, erro TEXT, ultima_falha TEXT);
+"""
+
+
+def conectar(caminho: Path | str | None = None) -> sqlite3.Connection:
+    con = pessoal_db.conectar(caminho or CAMINHO_PADRAO)
+    con.executescript(TABELAS)
+    return con
+
+
+# ---------- estado das fontes ----------
+
+def fonte_ok(con: sqlite3.Connection, fonte: str, dados_ate: str) -> None:
+    agora = datetime.now(FUSO).isoformat(timespec="seconds")
+    with con:
+        con.execute(
+            "INSERT INTO lp_fontes (fonte, ultima_ok, dados_ate) VALUES (?, ?, ?) "
+            "ON CONFLICT(fonte) DO UPDATE SET ultima_ok=excluded.ultima_ok, dados_ate=excluded.dados_ate, "
+            "falhas_seguidas=0, erro=NULL, ultima_falha=NULL", (fonte, agora, dados_ate))
+
+
+def fonte_falhou(con: sqlite3.Connection, fonte: str, erro: str, hoje: date | None = None) -> int:
+    """Anota a falha e devolve quantos dias seguidos a fonte falhou (conta uma por dia)."""
+    dia = (hoje or datetime.now(FUSO).date()).isoformat()
+    with con:
+        con.execute(
+            "INSERT INTO lp_fontes (fonte, falhas_seguidas, erro, ultima_falha) VALUES (?, 1, ?, ?) "
+            "ON CONFLICT(fonte) DO UPDATE SET erro=excluded.erro, ultima_falha=excluded.ultima_falha, "
+            "falhas_seguidas=falhas_seguidas + (lp_fontes.ultima_falha IS NOT excluded.ultima_falha)",
+            (fonte, erro, dia))
+    return con.execute("SELECT falhas_seguidas FROM lp_fontes WHERE fonte=?", (fonte,)).fetchone()[0]
+
+
+def fontes(con: sqlite3.Connection) -> dict[str, sqlite3.Row]:
+    return {r["fonte"]: r for r in con.execute("SELECT * FROM lp_fontes")}

@@ -82,3 +82,15 @@ def test_pacote_inclui_banco_pessoal(tmp_path):
     pacote = B.montar_pacote(banco, tmp_path / "sem_modelos", tmp_path / "bk")
     with tarfile.open(pacote) as tar:
         assert "pessoal.db" in tar.getnames()
+
+
+def test_pacote_inclui_banco_do_longo_prazo(tmp_path):
+    banco = _banco(tmp_path)
+    with sqlite3.connect(banco.parent / "longo_prazo.db") as c:
+        c.execute("CREATE TABLE t (x)")
+        c.execute("INSERT INTO t VALUES (7)")
+    pacote = B.montar_pacote(banco, tmp_path / "sem_modelos", tmp_path / "bk")
+    with tarfile.open(pacote) as tar:
+        tar.extract("longo_prazo.db", tmp_path / "x", filter="data")
+    with sqlite3.connect(tmp_path / "x" / "longo_prazo.db") as c:
+        assert c.execute("SELECT x FROM t").fetchone()[0] == 7

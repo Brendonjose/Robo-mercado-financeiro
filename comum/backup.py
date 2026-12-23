@@ -1,4 +1,4 @@
-"""Backup diário dos bancos (robo.db e pessoal.db) e dos modelos treinados.
+"""Backup diário dos bancos (robo.db, pessoal.db e longo_prazo.db) e dos modelos treinados.
 
 1. Faz uma cópia segura do banco (sem travar o robô) e junta com a pasta models/ num .tar.gz.
 2. Guarda as 7 últimas cópias em data/backups/ (no próprio servidor).
@@ -26,6 +26,8 @@ from comum.logs import configurar_logs
 log = logging.getLogger("backup")
 PASTA_LOCAL = RAIZ / "data" / "backups"
 PASTA_MODELOS = RAIZ / "models"
+# finanças, dívidas e investimentos; dados do robô de longo prazo
+OUTROS_BANCOS = ("pessoal.db", "longo_prazo.db")
 PREFIXO = "robo-trader/"
 MANTER_LOCAL = 7
 MANTER_DIAS_S3 = 30
@@ -53,11 +55,10 @@ def montar_pacote(banco: Path = CAMINHO_PADRAO, modelos: Path = PASTA_MODELOS,
             tar.add(copia, arcname="robo.db")
             if modelos.exists():
                 tar.add(modelos, arcname="models")
-            pessoal = banco.parent / "pessoal.db"     # finanças, dívidas e investimentos
-            if pessoal.exists():
-                copia_p = Path(tmp) / "pessoal.db"
-                copiar_banco(pessoal, copia_p)
-                tar.add(copia_p, arcname="pessoal.db")
+            for nome in OUTROS_BANCOS:
+                if (banco.parent / nome).exists():
+                    copiar_banco(banco.parent / nome, Path(tmp) / nome)
+                    tar.add(Path(tmp) / nome, arcname=nome)
     return pacote
 
 
