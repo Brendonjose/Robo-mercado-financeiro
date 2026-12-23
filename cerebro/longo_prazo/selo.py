@@ -24,6 +24,10 @@ OUTROS = ("anos_com_dividendo_min", "meses_pagos_min", "payout_max_comum",
           "payout_max_financeira", "divida_ebitda_max", "pvp_min", "pvp_max",
           "alerta_divida_ebitda")
 
+# seções de metas e carteira (desenho, seções 2 e 3.3); os números são todos fração
+SECOES = {"metas": ("dividendo_mes", "crescimento_min", "crescimento_max", "inflacao"),
+          "carteira": ("ativo_max", "setor_max")}
+
 NOMES = {
     "dividendos": ("Dividendos em 12 meses", "Quanto o papel pagou em relação ao preço de hoje."),
     "constancia": ("Constância", "Quem paga sempre tende a continuar pagando."),
@@ -54,6 +58,28 @@ class Selo:
     alertas: tuple[str, ...]
 
 
+def _problemas_secoes(dados: dict) -> list[str]:
+    """Confere as seções metas e carteira."""
+    problemas = []
+    for secao, campos in SECOES.items():
+        valores = dados.get(secao)
+        if not isinstance(valores, dict):
+            problemas.append(f"falta a seção {secao}")
+            continue
+        problemas += [f"{secao}.{c} precisa ser um número maior que zero e no máximo 1 (15% se escreve 0.15)"
+                      for c in campos if type(valores.get(c)) not in (int, float) or not 0 < valores[c] <= 1]
+    if problemas:
+        return problemas
+    if dados["metas"]["crescimento_min"] >= dados["metas"]["crescimento_max"]:
+        problemas.append("metas.crescimento_min precisa ser menor que metas.crescimento_max")
+    setores = dados["carteira"].get("setores_classicos")
+    if not (isinstance(setores, dict) and setores and all(
+            isinstance(trechos, list) and trechos and all(isinstance(t, str) and t.strip() for t in trechos)
+            for trechos in setores.values())):
+        problemas.append("carteira.setores_classicos precisa ter setores no formato 'nome: [trecho]'")
+    return problemas
+
+
 def carregar_limites(caminho=None) -> dict:
     """Lê config/longo_prazo.yaml e confere os valores."""
     caminho = Path(caminho or PASTA_CONFIG / "longo_prazo.yaml")
@@ -78,6 +104,7 @@ def carregar_limites(caminho=None) -> dict:
             problemas.append("pvp_min precisa ser menor que pvp_max")
         if not dados["nota_atencao"] < dados["nota_quase"] < dados["nota_aprovada"]:
             problemas.append("precisa valer nota_atencao < nota_quase < nota_aprovada")
+    problemas += _problemas_secoes(dados)
     if problemas:
         raise ErroConfiguracao(f"{caminho.name} inválido: " + "; ".join(problemas))
     return dados

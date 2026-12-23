@@ -225,6 +225,11 @@ def test_limites_com_erro_explicam_em_portugues(tmp_path):
         ({**bom, "dy_min_fii": 9}, "dy_min_fii"),
         ({**bom, "pvp_min": 2}, "pvp_min"),
         ({**bom, "nota_quase": 0.9}, "nota_quase"),
+        ({k: v for k, v in bom.items() if k != "metas"}, "falta a seção metas"),
+        ({**bom, "carteira": {**bom["carteira"], "ativo_max": 15}}, "carteira.ativo_max"),
+        ({**bom, "metas": {**bom["metas"], "inflacao": None}}, "metas.inflacao"),
+        ({**bom, "metas": {**bom["metas"], "crescimento_min": 0.2}}, "crescimento_min"),
+        ({**bom, "carteira": {**bom["carteira"], "setores_classicos": ["bancos"]}}, "setores_classicos"),
     ]:
         caminho.write_text(yaml.safe_dump(ruim), encoding="utf-8")
         with pytest.raises(ErroConfiguracao, match=trecho):

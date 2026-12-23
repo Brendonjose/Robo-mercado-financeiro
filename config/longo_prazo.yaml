@@ -31,3 +31,20 @@ sem_dado_max: 0.30               # faltando mais que isso, o selo é "sem dados"
 # Alertas graves (acima destes valores)
 alerta_dy_max: 0.15
 alerta_divida_ebitda: 5
+
+# Metas da carteira (desenho, seção 2)
+metas:
+  dividendo_mes: 0.008           # 0,8% ao mês, só ações e FIIs
+  crescimento_min: 0.08          # total em 12 meses, já com dividendos
+  crescimento_max: 0.15
+  inflacao: 0.04                 # ao ano, para mostrar a projeção em dinheiro de hoje
+
+# Limites da carteira (desenho, seção 3.3): exatamente no limite ainda pode
+carteira:
+  ativo_max: 0.15                # parte da carteira num ativo só (renda fixa não tem limite)
+  setor_max: 0.30                # parte da carteira num setor só; FIIs contam como um setor
+  setores_classicos:             # setores que costumam pagar dividendos: trechos do nome na CVM
+    bancos: [banco]
+    energia elétrica: [energia eletrica]
+    saneamento: [saneamento]
+    seguros: [seguro, seguradora, seguridade]
