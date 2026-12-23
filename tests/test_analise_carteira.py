@@ -1,11 +1,14 @@
 """Análise da carteira: o que falta, o que passou do limite, o que piorou e a estratégia."""
 
+from dataclasses import asdict, replace
+
 import pytest
 
 from cerebro.investimentos import banco, cotacoes
 from cerebro.longo_prazo import analise
-from cerebro.longo_prazo.selo import carregar_limites
+from cerebro.longo_prazo.selo import avaliar, carregar_limites
 from comum import pessoal_db
+from tests.test_selo import BANCO, COMUM, FII
 
 HOJE = "2026-06-10"
 LIMITES = carregar_limites()
@@ -42,10 +45,10 @@ def _analisar(con, selos=(), **k):
     for grupo in ("falta", "passou", "piorou"):
         assert all(set(i) == {"titulo", "texto", "numeros"} for i in r[grupo])
     textos = [t for g in ("falta", "passou", "piorou") for i in r[g] for t in (i["titulo"], i["texto"])]
-    textos += r["estrategia"]
+    textos += r["estrategia"] + r["faltam"]
     # vale para todos os casos deste arquivo (test_nenhum_texto_manda_vender junta os piores)
     assert not [t for t in textos if "venda" in t.lower() or "vender" in t.lower()]
-    assert not [t for t in textos if "R$" in t]
+    assert "R$" not in str(r)
     return r
 
 
@@ -152,6 +155,7 @@ def test_ativo_sem_cotacao(con):
     _tem(con, "AAAA3", 100, cotado=False)
     r = _analisar(con)
     assert r["por_ativo"] == {"AAAA3": 1.0}         # vale o custo
+    assert any("AAAA3" in f and "vale o que custou" in f for f in r["faltam"])
 
 
 def test_carteira_que_vale_zero_nao_quebra(con):
@@ -196,3 +200,59 @@ def test_nenhum_texto_manda_vender(con):
     r = _analisar(con, [_selo("AAAA3", nivel="fora"), _selo("BBBB3", nivel="sem_dados")],
                   selos_antes=[_selo("AAAA3"), _selo("BBBB3")])       # _analisar confere os textos
     assert all(r[g] for g in ("falta", "passou", "piorou", "estrategia"))
+
+
+def test_crescimento_sem_os_dividendos_nao_e_julgado(con):
+    banco.registrar_operacao(con, "2025-01-10", "AAAA3", "compra", 100, 1000)
+    con.executemany("INSERT INTO inv_precos_dia VALUES ('AAAA3', ?, ?)", [("2025-01-10", 10.0), (HOJE, 10.5)])
+    con.execute("INSERT INTO inv_eventos_cota (ticker, data, tipo, valor) VALUES ('AAAA3', '2025-12-01', 'dividendo', 1)")
+    con.commit()
+    r = _analisar(con)
+    assert "Crescimento" not in _titulos(r["falta"])
+    assert any("AAAA3" in f and "provento" in f for f in r["faltam"])
+
+
+def test_percentual_acima_do_limite_nao_parece_igual_a_ele(con):
+    _tem(con, "AAAA3", 15002)
+    _tem(con, "TESOURO IPCA+ 2035", 84998, "Renda fixa")
+    r = _analisar(con)
+    assert "15,002%" in r["passou"][0]["titulo"]
+
+
+# o que reprova e o que deixa sem dado cada item de cada tipo de papel
+SEM_DADO = {"dividendos": {"dy_12m": None}, "constancia": {"anos_com_dividendo": None, "meses_pagos_12": None},
+            "sustentacao": {"payout": None, "rendimento_6m": None}, "rentabilidade": {"roe": None},
+            "lucro": {"lucros_anuais": ()}, "divida": {"divida_liquida": None, "divida_ebitda": None},
+            "preco": {"preco_justo": None, "pvp": None}}
+REPROVA = {"dividendos": {"dy_12m": 0.01}, "constancia": {"anos_com_dividendo": 1, "meses_pagos_12": 1},
+           "sustentacao": {"payout": 2.0, "rendimento_6m": 1.0}, "rentabilidade": {"roe": 0.01},
+           "lucro": {"lucros_anuais": (5.0, 4.0, 3.0, 2.0, 1.0)}, "divida": {"divida_liquida": 800.0},
+           "preco": {"preco": 30.0, "pvp": 2.0}}
+CASOS = [(base, chave) for base in (COMUM, BANCO, FII) for chave in REPROVA
+         if chave in {i.chave for i in avaliar(base, LIMITES).itens}]
+
+
+def _de_verdade(base, nivel, **mudancas):
+    s = avaliar(replace(base, **mudancas), LIMITES)
+    return {**_selo("AAAA3", tipo=base.tipo, nivel=nivel, alertas=s.alertas, nota=s.nota),
+            "itens": [asdict(i) for i in s.itens]}
+
+
+@pytest.mark.parametrize("base, chave", CASOS)
+@pytest.mark.parametrize("de, para", [({}, REPROVA), (SEM_DADO, REPROVA), ({}, SEM_DADO)])
+def test_motivo_de_cada_item_sem_valor_em_reais(con, base, chave, de, para):
+    _tem(con, "AAAA3", 100, "FII" if base.tipo == "fii" else "Ações")
+    antes = _de_verdade(base, "aprovada", **de.get(chave, {}))
+    agora = _de_verdade(base, "quase", **para[chave])
+    r = _analisar(con, [agora], selos_antes=[antes])            # _analisar confere que não há R$
+    nome = next(i["nome"] for i in agora["itens"] if i["chave"] == chave)
+    assert f"{nome}: " in r["piorou"][0]["texto"]
+    if chave == "preco" and base.tipo != "fii" and para is REPROVA:
+        assert "não está abaixo do preço justo" in r["piorou"][0]["texto"]
+
+
+def test_queda_sem_item_novo_mostra_o_que_nao_passa_hoje(con):
+    _tem(con, "AAAA3", 100)
+    r = _analisar(con, [_selo("AAAA3", nivel="sem_dados", itens=[_item("sem_dado", "sem dado")])],
+                  selos_antes=[_selo("AAAA3", nivel="quase", itens=[_item("reprovou")])])
+    assert "Dívida: sem dado" in r["piorou"][0]["texto"]

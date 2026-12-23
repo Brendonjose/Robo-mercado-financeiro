@@ -10,7 +10,7 @@ from datetime import date
 
 from cerebro.investimentos import banco, carteira
 from cerebro.longo_prazo import metas
-from cerebro.longo_prazo.selo import FOLGA, NIVEIS, _pct
+from cerebro.longo_prazo.selo import FOLGA, NIVEIS, _numero, _pct
 
 MAXIMO_FALTA = 5
 SEM_SETOR = "Sem setor"
@@ -82,11 +82,21 @@ def _acima(partes: dict[str, float], limite: float, livres: set[str]) -> dict[st
     return {k: v for k, v in partes.items() if v > limite + FOLGA and k not in livres}
 
 
+def _pct_acima(v: float, limite: float) -> str:
+    """Percentual com as casas que faltarem para não parecer igual ao limite (15,002%, não 15%)."""
+    texto = _pct(v)
+    for casas in range(3, 8):
+        if texto != _pct(limite):
+            break
+        texto = _numero(v * 100, casas).rstrip("0").rstrip(",") + "%"
+    return texto
+
+
 def _passou(ativos: dict[str, float], setores: dict[str, float], lim: dict) -> list[dict]:
-    itens = [_item(f"{t}: {_pct(v)} da carteira",
+    itens = [_item(f"{t}: {_pct_acima(v, lim['ativo_max'])} da carteira",
                    f"O limite por ativo é {_pct(lim['ativo_max'])}. Reveja esta posição.",
                    {"parte": v, "limite": lim["ativo_max"]}) for t, v in ativos.items()]
-    return itens + [_item(f"Setor {s}: {_pct(v)} da carteira",
+    return itens + [_item(f"Setor {s}: {_pct_acima(v, lim['setor_max'])} da carteira",
                           f"O limite por setor é {_pct(lim['setor_max'])}. Reveja as posições deste setor.",
                           {"parte": v, "limite": lim["setor_max"]}) for s, v in setores.items()]
 
@@ -100,13 +110,27 @@ def _caiu(antes: str, agora: str) -> bool:
     return NIVEIS.index(agora) > NIVEIS.index(antes)
 
 
+def _motivo(i: dict) -> str:
+    """Um item do selo em texto, sem nenhum valor em reais (o preço das ações vem em reais)."""
+    if "R$" not in i["valor"] + i["limite"]:
+        return f"{i['nome']}: {i['valor']} ({i['limite']})"
+    if i["situacao"] == "sem_dado":
+        return f"{i['nome']}: sem dado para comparar com o preço justo"
+    return f"{i['nome']}: não está abaixo do preço justo"
+
+
 def _motivos(antes: dict, agora: dict) -> str:
-    """Itens que deixaram de passar e alertas novos."""
-    passavam = {i["chave"] for i in antes["itens"] if i["situacao"] == "passou"}
-    motivos = [f"{i['nome']}: {i['valor']} ({i['limite']})" for i in agora["itens"]
-               if i["chave"] in passavam and i["situacao"] != "passou"]
-    motivos += [a for a in agora["alertas"] if a not in antes["alertas"]]
-    return "; ".join(motivos) or "nenhum item mudou sozinho; veja a tabela do selo"
+    """O que passou a reprovar, o que passava e ficou sem dado, e os alertas novos.
+    Se nada disso explica a queda, tudo o que não passa hoje."""
+    era = {i["chave"]: i["situacao"] for i in antes["itens"]}
+    novos = [_motivo(i) for i in agora["itens"]
+             if (i["situacao"] == "reprovou" and era.get(i["chave"]) != "reprovou")
+             or (i["situacao"] == "sem_dado" and era.get(i["chave"]) == "passou")]
+    novos += [a for a in agora["alertas"] if a not in antes["alertas"]]
+    if novos:
+        return "Motivo: " + "; ".join(novos)
+    hoje = [_motivo(i) for i in agora["itens"] if i["situacao"] != "passou"] + list(agora["alertas"])
+    return "Hoje não passa em: " + "; ".join(hoje) if hoje else "O selo não informou o motivo"
 
 
 def _piorou(selos: dict[str, dict], selos_antes: dict[str, dict], tickers) -> dict[str, dict]:
@@ -117,7 +141,7 @@ def _piorou(selos: dict[str, dict], selos_antes: dict[str, dict], tickers) -> di
             continue
         sem_dados = " Com os dados de hoje, não dá para avaliar." if agora["nivel"] == "sem_dados" else ""
         itens[t] = _item(f"{t}: de {NOME_NIVEL[antes['nivel']]} para {NOME_NIVEL[agora['nivel']]}",
-                         f"Motivo: {_motivos(antes, agora)}.{sem_dados} Reveja esta posição.",
+                         f"{_motivos(antes, agora)}.{sem_dados} Reveja esta posição.",
                          {"nivel_antes": antes["nivel"], "nivel": agora["nivel"],
                           "nota_antes": antes["nota"], "nota": agora["nota"]})
     return itens
@@ -158,6 +182,7 @@ def _estrategia(medidas: dict, tipos: list[str], falta: list[dict], acima: list[
 def analisar(con, selos: list[dict], limites: dict, hoje: date | str, selos_antes: list[dict] | None = None) -> dict:
     """Compara a carteira com as metas e os limites. `por_ativo` e `por_setor` são frações da carteira inteira.
 
+    `faltam`: o que não deu para medir (cotação, histórico, proventos).
     `selos_antes`: os selos de cerca de um mês atrás. Sem eles, `piorou` vem vazio porque não há comparação."""
     atuais = {s["ticker"]: s for s in selos}
     posicoes = carteira.calcular(con, ate=str(hoje)[:10])
@@ -183,4 +208,4 @@ def analisar(con, selos: list[dict], limites: dict, hoje: date | str, selos_ante
     acima = [*ativos_acima, *(f"setor {s}" for s in setores_acima)]
     return {"falta": falta, "passou": _passou(ativos_acima, setores_acima, lim), "piorou": list(piorou.values()),
             "estrategia": _estrategia(medidas, tipos, falta, acima, list(piorou), limites),
-            "por_ativo": por_ativo, "por_setor": por_setor}
+            "por_ativo": por_ativo, "por_setor": por_setor, "faltam": medidas["faltam"]}

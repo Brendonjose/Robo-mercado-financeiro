@@ -12,6 +12,7 @@ from cerebro.investimentos import banco, carteira, dividendos, evolucao
 from cerebro.longo_prazo.selo import carregar_limites
 
 TIPOS_QUE_PAGAM = ("Ações", "FII")
+DIAS_COTACAO_VELHA = 10
 
 
 def um_ano_antes(hoje: date | str) -> str:
@@ -23,8 +24,8 @@ def um_ano_antes(hoje: date | str) -> str:
         return d.replace(year=d.year - 1, day=28).isoformat()
 
 
-def _dia_seguinte(dia: str) -> str:
-    return (date.fromisoformat(dia) + timedelta(days=1)).isoformat()
+def _mais_dias(dia: str, n: int) -> str:
+    return (date.fromisoformat(dia) + timedelta(days=n)).isoformat()
 
 
 def _br(dia: str) -> str:
@@ -34,6 +35,39 @@ def _br(dia: str) -> str:
 def _com_cotacao(p: carteira.Posicao, inicio: str) -> bool:
     """Tem preço de mercado, e ele não é de mais de um ano atrás."""
     return p.cotacao is not None and (p.data_cotacao or "") > inicio
+
+
+def _avisos_de_cotacao(posicoes: list[carteira.Posicao], hoje: str) -> list[str]:
+    sem = sorted(p.ticker for p in posicoes if not p.data_cotacao)
+    velhas = sorted(f"{p.ticker} ({_br(p.data_cotacao)})" for p in posicoes
+                    if p.data_cotacao and p.data_cotacao < _mais_dias(hoje, -DIAS_COTACAO_VELHA))
+    avisos = []
+    if sem:
+        avisos.append(f"Ativo sem cotação, que no peso da carteira vale o que custou: {', '.join(sem)}.")
+    if velhas:
+        avisos.append(f"Cotação antiga: {', '.join(velhas)}.")
+    return avisos
+
+
+def _sem_provento_lancado(con, fora: set[str], inicio: str, hoje: str) -> list[str]:
+    """Quem pagou no período, ou não se sabe se pagou, e não tem nenhum provento lançado nele.
+
+    O que foi anunciado há pouco ainda pode não ter caído na conta: não conta como falta."""
+    lancados = {i["ticker"] for i in dividendos.recebidos(con, _mais_dias(inicio, 1), hoje)}
+    limite = _mais_dias(hoje, -dividendos.DIAS_ATE_PAGAR)
+    buscados = {r[0] for r in con.execute("SELECT DISTINCT ticker FROM inv_precos_dia")}
+    pagamentos: dict[str, list[str]] = {}
+    for r in con.execute("SELECT ticker, data FROM inv_eventos_cota WHERE tipo = 'dividendo' AND data > ? AND data <= ?",
+                         (inicio, limite)):
+        pagamentos.setdefault(r["ticker"], []).append(r["data"])
+
+    def falta(p: carteira.Posicao) -> bool:
+        if p.ticker in pagamentos or p.ticker in buscados:      # recebe quem tinha a cota na véspera
+            return any(p.quantidade_em(_mais_dias(d, -1)) > 0 for d in pagamentos.get(p.ticker, []))
+        return p.quantidade_em(inicio) > 0 or any(inicio < d <= limite and q > 0 for d, q in p.historico)
+
+    return sorted(p.ticker for p in carteira.calcular(con, incluir_zeradas=True, ate=hoje)
+                  if p.tipo != "Renda fixa" and p.ticker not in fora | lancados and falta(p))
 
 
 def _dividendos(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str, faltam: list[str]) -> float | None:
@@ -58,11 +92,12 @@ def _dividendos(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str, f
 
 
 def _recebido(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str) -> float | None:
-    """O que caiu na conta de ações e FIIs em 12 meses, por mês, sobre o valor de mercado deles."""
-    valor = sum(p.valor_atual for p in posicoes if p.tipo in TIPOS_QUE_PAGAM)
-    if not valor or not dividendos.recebidos(con, ate=hoje, tipos_ativo=TIPOS_QUE_PAGAM):
+    """O que caiu na conta em 12 meses, por mês, sobre o valor de mercado: só ações e FIIs que ainda estão na carteira."""
+    pagam = [p for p in posicoes if p.tipo in TIPOS_QUE_PAGAM]
+    valor, tickers = sum(p.valor_atual for p in pagam), [p.ticker for p in pagam]
+    if not valor or not dividendos.recebidos(con, ate=hoje, tickers=tickers):
         return None
-    itens = dividendos.recebidos(con, _dia_seguinte(inicio), hoje, TIPOS_QUE_PAGAM)
+    itens = dividendos.recebidos(con, _mais_dias(inicio, 1), hoje, tickers=tickers)
     return sum(i["valor"] for i in itens) / 12 / valor
 
 
@@ -79,7 +114,8 @@ def _crescimento(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str,
     """(total, parte do dividendo, parte do preço) em 12 meses.
 
     O ganho é o de `evolucao.rendimento`; a base pesa cada aporte pelo tempo na carteira, então a porcentagem
-    pode ser diferente da que a tela de investimentos mostra."""
+    pode ser diferente da que a tela de investimentos mostra. Se faltam proventos lançados, só a parte do preço é
+    conhecida."""
     antes = carteira.calcular(con, ate=inicio)
     if not antes:
         primeira = con.execute("SELECT MIN(data) FROM inv_operacoes").fetchone()[0]
@@ -92,10 +128,17 @@ def _crescimento(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str,
     if fora:
         faltam.append(f"Crescimento: sem cotação de hoje ou de um ano atrás de {', '.join(sorted(fora))}; "
                       "ficaram fora da conta.")
+    # sem as cotas novas lançadas (ou com a quantidade antiga já corrigida à mão), o valor de um ano atrás sai errado
+    mudaram = {d["ticker"] for d in carteira.desdobramentos_pendentes(con, todos=True)
+               if inicio < d["data"] <= hoje} - fora
+    if mudaram:
+        faltam.append("Crescimento: desdobramento ou grupamento sem lançamento de cotas em "
+                      f"{', '.join(sorted(mudaram))}; ficaram fora da conta.")
+        fora |= mudaram
     inicial = sum(p.valor_atual for p in antes if p.ticker not in fora)
     if not inicial:
         return None, None, None
-    de = _dia_seguinte(inicio)
+    de = _mais_dias(inicio, 1)
     ops = con.execute("SELECT * FROM inv_operacoes WHERE data <= ?", (hoje,)).fetchall()
     tickers = sorted({o["ticker"] for o in ops} - fora) if fora else None
     ganho = evolucao.rendimento(con, de, hoje, tickers=tickers)["valor"]
@@ -104,7 +147,13 @@ def _crescimento(con, posicoes: list[carteira.Posicao], inicio: str, hoje: str,
         faltam.append("Crescimento: saiu mais dinheiro do que havia no começo dos 12 meses; não dá para medir.")
         return None, None, None
     proventos = sum(i["valor"] for i in dividendos.recebidos(con, de, hoje, tickers=tickers))
-    return ganho / base, proventos / base, (ganho - proventos) / base
+    preco = (ganho - proventos) / base
+    sem_provento = _sem_provento_lancado(con, fora, inicio, hoje)
+    if sem_provento:
+        faltam.append("Crescimento: só dá para medir a parte do preço. Falta lançar provento de "
+                      f"{', '.join(sem_provento)}, ou confirmar que não pagou.")
+        return None, None, preco
+    return ganho / base, proventos / base, preco
 
 
 def medir(con, hoje: date | str) -> dict:
@@ -115,11 +164,11 @@ def medir(con, hoje: date | str) -> dict:
     hoje = str(hoje)[:10]
     inicio = um_ano_antes(hoje)
     posicoes = carteira.calcular(con, ate=hoje)
-    faltam: list[str] = []
+    faltam = _avisos_de_cotacao(posicoes, hoje)
     dividendo = _dividendos(con, posicoes, inicio, hoje, faltam)
     recebido = _recebido(con, posicoes, inicio, hoje)
     if recebido is None and any(p.tipo in TIPOS_QUE_PAGAM for p in posicoes):
-        faltam.append("Recebido: nenhum provento lançado; o crescimento não inclui os dividendos.")
+        faltam.append("Recebido: nenhum provento lançado das ações e FIIs que estão na carteira.")
     total, parte_dividendo, parte_preco = _crescimento(con, posicoes, inicio, hoje, faltam)
     return {"dividendo_mes": dividendo, "recebido_mes": recebido, "crescimento_12m": total,
             "parte_dividendo": parte_dividendo, "parte_preco": parte_preco,

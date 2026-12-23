@@ -176,9 +176,110 @@ def test_ativo_sem_cotacao(con):
     assert m["crescimento_12m"] == pytest.approx(0.10)          # só o que tem preço
     assert m["valor"] == 110000 + 100000
     assert any("sem cotação" in f and "BBBB3" in f for f in m["faltam"])
+    assert any("vale o que custou" in f and "BBBB3" in f and "AAAA3" not in f for f in m["faltam"])
 
 
 def test_aceita_data_e_29_de_fevereiro(con):
     from datetime import date
     assert metas.um_ano_antes(date(2028, 2, 29)) == "2027-02-28"
     assert metas.medir(con, date(2026, 6, 10))["valor"] == 0
+
+
+def _evento(con, ticker, dia, fator):
+    con.execute("INSERT INTO inv_eventos_cota (ticker, data, tipo, valor) VALUES (?, ?, 'desdobramento', ?)",
+                (ticker, dia, fator))
+    con.commit()
+
+
+def _um_ano(con, ticker="AAAA3", antes=10.0, agora=11.0, cotas=100):
+    _compra(con, "2025-01-10", ticker, cotas, 1000)
+    _precos(con, ticker, {"2025-06-10": antes, HOJE: agora})
+
+
+def _crescimento(m):
+    return m["crescimento_12m"], m["parte_dividendo"], m["parte_preco"]
+
+
+def test_dividendo_que_ninguem_lancou_deixa_o_crescimento_sem_dado(con):
+    _um_ano(con)
+    _pagou(con, "AAAA3", {"2025-12-01": 0.5})
+    m = metas.medir(con, HOJE)
+    assert _crescimento(m) == (None, None, pytest.approx(0.10))
+    assert any("AAAA3" in f and "provento" in f for f in m["faltam"])
+
+
+def test_dividendo_recente_ainda_nao_caiu_e_nao_falta(con):
+    _um_ano(con)
+    _pagou(con, "AAAA3", {"2026-05-20": 0.5})
+    assert metas.medir(con, HOJE)["crescimento_12m"] == pytest.approx(0.10)
+
+
+def test_dividendo_de_antes_da_compra_nao_falta(con):
+    _um_ano(con)
+    _compra(con, "2026-01-10", "BBBB3", 10, 1000)
+    _precos(con, "BBBB3", {"2025-06-10": 10.0, HOJE: 10.0})
+    _pagou(con, "BBBB3", {"2025-12-01": 0.5, "2026-01-10": 0.5})        # comprou no próprio dia: não recebe
+    assert metas.medir(con, HOJE)["parte_dividendo"] == 0
+
+
+def test_sem_historico_nao_se_sabe_se_pagou(con):
+    _um_ano(con)
+    _compra(con, "2025-09-10", "BBBB3", 10, 1000)
+    cotacoes.definir_manual(con, "BBBB3", 1000, HOJE)
+    m = metas.medir(con, HOJE)
+    assert m["crescimento_12m"] is None and m["parte_dividendo"] is None
+    assert any("BBBB3" in f and "provento" in f for f in m["faltam"])
+
+
+@pytest.mark.parametrize("fator, antes, agora", [(2, 20.0, 11.0), (0.1, 1.0, 11.0)])
+@pytest.mark.parametrize("dispensado", [False, True])
+def test_desdobramento_nao_lancado_fica_fora(con, fator, antes, agora, dispensado):
+    _um_ano(con, antes=antes, agora=agora)
+    _um_ano(con, "BBBB3")
+    _evento(con, "AAAA3", "2025-12-10", fator)
+    if dispensado:
+        con.execute("INSERT INTO inv_avisos_dispensados VALUES ('AAAA3', '2025-12-10', ?)", (HOJE,))
+    m = metas.medir(con, HOJE)
+    assert m["crescimento_12m"] == pytest.approx(0.10)          # só BBBB3
+    assert any("AAAA3" in f and "desdobramento" in f for f in m["faltam"])
+
+
+def test_desdobramento_nao_lancado_de_quem_ja_saiu_da_carteira(con):
+    _um_ano(con, antes=20.0)
+    _um_ano(con, "BBBB3")
+    _evento(con, "AAAA3", "2025-12-10", 2)
+    _venda(con, "2026-02-10", "AAAA3", 100, 1000)
+    assert metas.medir(con, HOJE)["crescimento_12m"] == pytest.approx(0.10)
+
+
+def test_desdobramento_lancado_continua_na_conta(con):
+    _um_ano(con, antes=20.0)
+    _compra(con, "2025-12-12", "AAAA3", 100, 0)
+    _evento(con, "AAAA3", "2025-12-10", 2)
+    m = metas.medir(con, HOJE)
+    assert m["crescimento_12m"] == pytest.approx(0.10)
+    assert not any("desdobramento" in f for f in m["faltam"])
+
+
+def test_desdobramento_de_antes_dos_12_meses_nao_atrapalha(con):
+    _um_ano(con)
+    _evento(con, "AAAA3", "2025-05-10", 2)
+    assert metas.medir(con, HOJE)["crescimento_12m"] == pytest.approx(0.10)
+
+
+def test_recebido_so_de_quem_ainda_esta_na_carteira(con):
+    _um_ano(con)
+    _um_ano(con, "BBBB3")
+    _venda(con, "2026-03-10", "BBBB3", 100, 1000)
+    _provento(con, "2026-02-01", "AAAA3", 1200)
+    _provento(con, "2026-02-01", "BBBB3", 99900)
+    assert metas.medir(con, HOJE)["recebido_mes"] == pytest.approx(1200 / 12 / 110000)
+
+
+@pytest.mark.parametrize("dia, avisa", [("2026-05-31", False), ("2026-05-30", True)])
+def test_cotacao_velha_aparece_com_a_data(con, dia, avisa):
+    _compra(con, "2026-01-10", "AAAA3", 10, 1000)
+    cotacoes.definir_manual(con, "AAAA3", 1000, dia)
+    achou = [f for f in metas.medir(con, HOJE)["faltam"] if "Cotação antiga" in f]
+    assert bool(achou) is avisa
+    assert not avisa or "AAAA3 (30/05/2026)" in achou[0]

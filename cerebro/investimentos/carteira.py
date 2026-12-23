@@ -198,23 +198,24 @@ DIAS_ANTES = 10         # a cota nova pode ter sido lançada um pouco antes da d
 DIAS_JUNTAS = 45        # cotas que entraram em partes (uma por corretora) contam somadas até aqui
 
 
-def desdobramentos_pendentes(con) -> list[dict]:
+def desdobramentos_pendentes(con, todos: bool = False) -> list[dict]:
     """Desdobramentos e bonificações que o Yahoo mostra e a pessoa não lançou, em ativos que ela ainda tem.
 
     Lançar = compra a preço zero com as cotas novas; cada uma vale para um evento só.
     [{"ticker", "data", "fator" (2 = uma cota virou duas), "cotas_novas"}]. No grupamento (fator menor
-    que 1) `cotas_novas` é None: ainda não há como lançar. Aviso que a pessoa dispensou não volta."""
+    que 1) `cotas_novas` é None: ainda não há como lançar. Aviso que a pessoa dispensou não volta.
+    `todos` inclui os dispensados e os de ativos que já saíram da carteira (para quem compara com o passado)."""
     pos: dict[str, Posicao] = {}
     gratis: dict[str, list] = {}
     for op, p in percorrer(con, pos):
         if op["operacao"] == "compra" and op["valor"] == 0:
             gratis.setdefault(p.ticker, []).append((op["data"], float(op["quantidade"])))
-    dispensados = {tuple(r) for r in con.execute("SELECT ticker, data FROM inv_avisos_dispensados")}
+    dispensados = set() if todos else {tuple(r) for r in con.execute("SELECT ticker, data FROM inv_avisos_dispensados")}
     saida = []
     for r in con.execute("SELECT ticker, data, valor FROM inv_eventos_cota WHERE tipo = 'desdobramento' "
                          "ORDER BY data, ticker"):
         p, fator = pos.get(r["ticker"]), r["valor"]
-        if p is None or p.quantidade <= 0 or fator == 1:
+        if p is None or (p.quantidade <= 0 and not todos) or fator == 1:
             continue
         dia = date.fromisoformat(r["data"])
         vespera, inicio, fim = ((dia + timedelta(days=n)).isoformat() for n in (-1, -DIAS_ANTES, DIAS_JUNTAS))
