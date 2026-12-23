@@ -1,4 +1,53 @@
-# Robô de longo prazo.
+# Robô de longo prazo: limites do selo (desenho, seções 4.1 e 4.2).
+# Percentuais em fração: 0.06 = 6%.
+
+# Dividendos pagos em 12 meses (mínimo)
+dy_min_comum: 0.06
+dy_min_financeira: 0.06
+dy_min_fii: 0.09
+
+# Constância
+anos_com_dividendo_min: 4        # ações: pagou em pelo menos 4 dos últimos 5 anos
+meses_pagos_min: 11              # FII: pagou em pelo menos 11 dos últimos 12 meses
+
+# Dividendo se sustenta
+payout_max_comum: 0.90           # parte do lucro paga como dividendo
+payout_max_financeira: 0.80
+queda_rendimento_max: 0.15       # FII: últimos 6 meses frente aos 6 anteriores
+
+roe_min: 0.12                    # retorno sobre o patrimônio
+divida_ebitda_max: 3             # dívida líquida em vezes o EBITDA
+
+# FII: preço dividido pelo valor patrimonial
+pvp_min: 0.70
+pvp_max: 1.05
+
+# Níveis do selo (parte dos itens que passou)
+nota_aprovada: 0.80
+nota_quase: 0.60
+nota_atencao: 0.40
+sem_dado_max: 0.30               # faltando mais que isso, o selo é "sem dados"
+
+# Alertas graves (acima destes valores)
+alerta_dy_max: 0.15
+alerta_divida_ebitda: 5
+
+# Metas da carteira (desenho, seção 2)
+metas:
+  dividendo_mes: 0.008           # 0,8% ao mês, só ações e FIIs
+  crescimento_min: 0.08          # total em 12 meses, já com dividendos
+  crescimento_max: 0.15
+  inflacao: 0.04                 # ao ano, para mostrar a projeção em dinheiro de hoje
+
+# Limites da carteira (desenho, seção 3.3): exatamente no limite ainda pode
+carteira:
+  ativo_max: 0.15                # parte da carteira num ativo só (renda fixa não tem limite)
+  setor_max: 0.30                # parte da carteira num setor só; FIIs contam como um setor
+  setores_classicos:             # setores que costumam pagar dividendos: trechos do nome na CVM
+    bancos: [banco]
+    energia elétrica: [energia eletrica]
+    saneamento: [saneamento]
+    seguros: [seguro, seguradora, seguridade]
 
 # Porta de entrada: quanto o papel precisa negociar para ser avaliado (desenho, seção 4.1)
 negociacao:
