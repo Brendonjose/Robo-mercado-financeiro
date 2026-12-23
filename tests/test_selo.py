@@ -131,6 +131,24 @@ def test_ebitda_negativo_reprova_divida():
     for ebitda in (-100.0, 0.0):
         s = selo(ebitda=ebitda, divida_ebitda=-3.0)
         assert item(s, "divida").situacao == "reprovou"
+        assert s.alertas == ("Tem dívida e o EBITDA é negativo ou zero",)
+        assert s.nivel == "atencao"
+
+
+def test_alerta_de_ebitda_negativo_so_na_empresa_comum():
+    assert selo(BANCO, ebitda=-100.0, divida_liquida=300.0).alertas == ()
+
+
+def test_patrimonio_negativo_reprova_so_o_roe():
+    s = selo(patrimonio=-50.0, payout=0.5)
+    assert item(s, "rentabilidade").situacao == "reprovou"
+    assert item(s, "sustentacao").situacao == "passou"
+
+
+def test_ebitda_negativo_sem_divida_liquida_fica_sem_dado():
+    for ebitda in (-100.0, 0.0):
+        s = selo(ebitda=ebitda, divida_liquida=None, divida_ebitda=6.0)
+        assert item(s, "divida").situacao == "sem_dado"
         assert s.alertas == ()
 
 
@@ -211,3 +229,10 @@ def test_limites_com_erro_explicam_em_portugues(tmp_path):
         caminho.write_text(yaml.safe_dump(ruim), encoding="utf-8")
         with pytest.raises(ErroConfiguracao, match=trecho):
             carregar_limites(caminho)
+
+
+def test_yaml_mal_escrito_explica_em_portugues(tmp_path):
+    caminho = tmp_path / "longo_prazo.yaml"
+    caminho.write_text("roe_min: [0.12\n", encoding="utf-8")
+    with pytest.raises(ErroConfiguracao, match="mal escrito"):
+        carregar_limites(caminho)

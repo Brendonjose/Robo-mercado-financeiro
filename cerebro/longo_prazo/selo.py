@@ -59,7 +59,11 @@ def carregar_limites(caminho=None) -> dict:
     caminho = Path(caminho or PASTA_CONFIG / "longo_prazo.yaml")
     if not caminho.exists():
         raise ErroConfiguracao(f"Arquivo de configuração não encontrado: {caminho}")
-    dados = yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}
+    try:
+        dados = yaml.safe_load(caminho.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as erro:
+        raise ErroConfiguracao(f"{caminho.name} está mal escrito: confira 'chave: valor' "
+                               f"em cada linha. Detalhe: {erro}") from erro
     if not isinstance(dados, dict):
         raise ErroConfiguracao(f"{caminho.name} precisa ser uma lista de 'chave: valor'.")
     faltando = [c for c in FRACOES + OUTROS if c not in dados]
@@ -123,13 +127,8 @@ def _constancia(ind: Indicadores, lim: dict):
     return pagos >= minimo, f"pagou em {pagos} de {total} {unidade}", limite
 
 
-def _negativo(ind: Indicadores) -> str | None:
-    """Lucro ou patrimônio negativo tornam payout e ROE sem sentido."""
-    if ind.lucro_12m is not None and ind.lucro_12m < 0:
-        return "prejuízo em 12 meses"
-    if ind.patrimonio is not None and ind.patrimonio < 0:
-        return "patrimônio negativo"
-    return None
+def _prejuizo(ind: Indicadores) -> bool:
+    return ind.lucro_12m is not None and ind.lucro_12m < 0
 
 
 def _sustentacao(ind: Indicadores, lim: dict):
@@ -137,8 +136,8 @@ def _sustentacao(ind: Indicadores, lim: dict):
         return _rendimento(ind, lim)
     maximo = lim[f"payout_max_{ind.tipo}"]
     limite = f"paga no máximo {_pct(maximo)} do lucro"
-    if motivo := _negativo(ind):
-        return False, motivo, limite
+    if _prejuizo(ind):
+        return False, "prejuízo em 12 meses", limite
     if ind.payout is None:
         return None, "sem dado", limite
     return 0 <= ind.payout <= maximo + FOLGA, f"paga {_pct(ind.payout)} do lucro", limite
@@ -157,8 +156,10 @@ def _rendimento(ind: Indicadores, lim: dict):
 
 def _rentabilidade(ind: Indicadores, lim: dict):
     limite = f"mínimo {_pct(lim['roe_min'])}"
-    if motivo := _negativo(ind):
-        return False, motivo, limite
+    if _prejuizo(ind):
+        return False, "prejuízo em 12 meses", limite
+    if ind.patrimonio is not None and ind.patrimonio < 0:
+        return False, "patrimônio negativo", limite
     if ind.roe is None:
         return None, "sem dado", limite
     return ind.roe >= lim["roe_min"] - FOLGA, f"{_pct(ind.roe)} ao ano", limite
@@ -180,17 +181,24 @@ def _divida(ind: Indicadores, lim: dict):
     limite = f"no máximo {_curto(maximo)} vezes o EBITDA"
     if ind.divida_liquida is not None and ind.divida_liquida <= 0:
         return True, "caixa maior que a dívida", limite
-    if ind.ebitda is not None and ind.divida_liquida is not None:
-        if ind.ebitda <= 0:
-            return False, "EBITDA negativo ou zero, com dívida", limite
+    if _divida_sem_geracao(ind):
+        return False, "EBITDA negativo ou zero, com dívida", limite
     vezes = _vezes_ebitda(ind)
     if vezes is None:
         return None, "sem dado", limite
     return vezes <= maximo + FOLGA, f"{_curto(vezes)} vezes o EBITDA", limite
 
 
+def _divida_sem_geracao(ind: Indicadores) -> bool:
+    """Tem dívida líquida e a operação não gera caixa para pagar."""
+    return (ind.divida_liquida is not None and ind.divida_liquida > 0
+            and ind.ebitda is not None and ind.ebitda <= 0)
+
+
 def _vezes_ebitda(ind: Indicadores) -> float | None:
     """Dívida líquida ÷ EBITDA. None = sem dado, caixa líquido ou EBITDA sem sentido."""
+    if ind.ebitda is not None and ind.ebitda <= 0:
+        return None
     if ind.divida_liquida is not None and ind.ebitda is not None:
         if ind.divida_liquida > 0 and ind.ebitda > 0:
             return ind.divida_liquida / ind.ebitda
@@ -237,7 +245,7 @@ def _item(chave: str, conta, essencial: bool, ind: Indicadores, lim: dict) -> It
 
 def _alertas(ind: Indicadores, lim: dict) -> tuple[str, ...]:
     alertas = []
-    if ind.lucro_12m is not None and ind.lucro_12m < 0:
+    if _prejuizo(ind):
         alertas.append("Prejuízo nos últimos 12 meses")
     if ind.patrimonio is not None and ind.patrimonio < 0:
         alertas.append("Patrimônio líquido negativo")
@@ -246,9 +254,12 @@ def _alertas(ind: Indicadores, lim: dict) -> tuple[str, ...]:
     if ind.dy_12m is not None and ind.dy_12m > lim["alerta_dy_max"] + FOLGA:
         alertas.append(f"Dividendo acima de {_pct(lim['alerta_dy_max'])} ao ano: "
                        "quase sempre preço em queda ou pagamento único")
-    vezes = _vezes_ebitda(ind) if ind.tipo == "comum" else None
-    if vezes is not None and vezes > lim["alerta_divida_ebitda"] + FOLGA:
-        alertas.append(f"Dívida acima de {_curto(lim['alerta_divida_ebitda'])} vezes o EBITDA")
+    if ind.tipo == "comum":
+        vezes = _vezes_ebitda(ind)
+        if _divida_sem_geracao(ind):
+            alertas.append("Tem dívida e o EBITDA é negativo ou zero")
+        elif vezes is not None and vezes > lim["alerta_divida_ebitda"] + FOLGA:
+            alertas.append(f"Dívida acima de {_curto(lim['alerta_divida_ebitda'])} vezes o EBITDA")
     return tuple(alertas)
 
 
