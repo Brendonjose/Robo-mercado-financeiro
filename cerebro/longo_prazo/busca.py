@@ -111,21 +111,34 @@ def _contem(nome: str, procuradas: list[str]) -> bool:
     return all(any(n == p or (len(p) >= LETRAS_MIN and n.startswith(p)) for n in do_nome) for p in procuradas)
 
 
-def achar_setor(texto: str, selos: list[dict]) -> list[str]:
-    """Nomes oficiais, entre os setores dos selos, que combinam com o que a pessoa escreveu.
-
-    O nome exato vem primeiro. Os setores clássicos do yaml valem como sinônimos: "seguro" acha "Seguradoras"."""
+def _um_setor(texto: str, oficiais: list[str], limites: dict) -> list[str]:
+    """Os nomes oficiais que combinam; o exato vem primeiro."""
     procuradas = _palavras(regras.nome_do_setor(texto)) if texto.strip() else []
     if procuradas == ["fii"]:
         procuradas = _palavras(regras.SETOR_FII)
     if not procuradas:
         return []
     escrito = " ".join(procuradas)
-    classicos = {nome: trechos for nome, trechos in carregar_limites()["carteira"]["setores_classicos"].items()
+    sinonimos = {nome: trechos for nome, trechos in limites["carteira"]["setores_classicos"].items()
                  if _contem(nome, procuradas) or any(sem_acento(t) in escrito for t in trechos)}
-    oficiais = {sem_acento(n): n for n in map(regras.setor_do_selo, selos) if n != regras.SEM_SETOR}
-    achados = [n for n in oficiais.values() if _contem(n, procuradas) or regras.tem_classico({n}, classicos)]
+    sinonimos |= {nome: s["cvm"] for nome, s in limites.get("sinonimos_setor", {}).items()
+                  if _contem(" ".join(s["digitado"]), procuradas)}
+    achados = [n for n in oficiais if _contem(n, procuradas) or regras.tem_classico({n}, sinonimos)]
     return sorted(achados, key=lambda n: (_palavras(n) != procuradas, sem_acento(n)))
+
+
+def achar_setor(texto: str, selos: list[dict]) -> list[str]:
+    """Nomes oficiais, entre os setores dos selos, que combinam com o que a pessoa escreveu.
+
+    Os setores clássicos e os sinônimos do yaml ajudam: "seguro" acha "Seguradoras". "Energia e bancos" são dois
+    setores, na ordem escrita; "petróleo e gás" é um só, porque existe um nome oficial com a frase inteira."""
+    limites = carregar_limites()
+    oficiais = list({sem_acento(n): n for n in map(regras.setor_do_selo, selos) if n != regras.SEM_SETOR}.values())
+    todas = _palavras(regras.nome_do_setor(texto))
+    if any(_contem(n, todas) for n in oficiais):
+        return _um_setor(texto, oficiais, limites)
+    partes = re.split(r",|\be\b", texto, flags=re.IGNORECASE)
+    return list(dict.fromkeys(n for parte in partes for n in _um_setor(parte, oficiais, limites)))
 
 
 # ---------- filtros ----------

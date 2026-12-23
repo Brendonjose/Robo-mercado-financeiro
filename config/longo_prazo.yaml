@@ -61,6 +61,40 @@ objetivo:
   compras_max: 3                 # compras sugeridas por mês
   compra_min: 100                # em reais: só divide o dinheiro se cada compra tiver pelo menos isso
 
+# O que o Brendon costuma digitar -> trechos do nome do setor na CVM (sem acento), além dos setores clássicos.
+# Só servem para entender o pedido do mês; não mudam a análise da carteira.
+sinonimos_setor:
+  tecnologia:
+    digitado: [tecnologia, informação, TI, software, informática]
+    cvm: [informatica]
+  saúde:
+    digitado: [saúde, hospital, médico, farmácia, laboratório, remédio, medicamento]
+    cvm: [servicos medicos, farmaceutico]
+  mineração:
+    digitado: [mineração, mineradora, minério]
+    cvm: [extracao mineral]
+  construção:                    # a CVM escreve este setor de dois jeitos
+    digitado: [construção, construtora, incorporadora, civil, material, mat, const, constr, decoração]
+    cvm: [construcao civil, const. civil]
+  petróleo:
+    digitado: [petróleo, petroleira, óleo, combustível]
+    cvm: [petroleo]
+  varejo:
+    digitado: [varejo, varejista, comércio, loja, supermercado]
+    cvm: [varejo]
+  telecom:
+    digitado: [telecom, telecomunicação, telefonia, telefone, internet]
+    cvm: [telecomunicac]
+  agro:
+    digitado: [agro, agronegócio, agricultura, agrícola, agropecuária]
+    cvm: [agricultura]
+  papel e celulose:
+    digitado: [papel, celulose]
+    cvm: [papel e celulose]
+  transporte:
+    digitado: [transporte, transportadora, logística, rodovia, ferrovia, aérea]
+    cvm: [transporte]
+
 # Porta de entrada: quanto o papel precisa negociar para ser avaliado (desenho, seção 4.1)
 negociacao:
   volume_min_dia: 1000000        # em reais, média por pregão

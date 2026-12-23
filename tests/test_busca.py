@@ -305,3 +305,42 @@ def test_pedido_com_varios_setores_aceita_qualquer_um():
     assert busca.mais_proximos(pedido, OFICIAIS)[0]["faltou"] == [
         "O setor é Bancos; você pediu Seguradoras e Corretoras ou Seguridade"]
     assert busca.juntar_setores([]) is None
+
+
+# nomes do cadastro da CVM (FCA 2026)
+CVM = ("Agricultura (Açúcar, Álcool e Cana)", "Alimentos", "Bancos", "Comunicação e Informática",
+       "Comércio (Atacado e Varejo)", "Emp. Adm. Part. - Const. Civil, Mat. Const. e Decoração",
+       "Construção Civil, Mat. Constr. e Decoração", "Energia Elétrica", "Extração Mineral", "Farmacêutico e Higiene",
+       "Hospedagem e Turismo", "Metalurgia e Siderurgia", "Papel e Celulose", "Petroquímicos e Borracha",
+       "Petróleo e Gás", "Saneamento, Serv. Água e Gás", "Seguradoras e Corretoras", "Serviços Transporte e Logística",
+       "Serviços médicos", "Telecomunicações")
+SELOS_CVM = [selo(f"{chr(65 + i) * 4}3", setor=n) for i, n in enumerate(CVM)] + [selo("FUNA11", tipo="fii")]
+CONSTRUCAO = ["Const. Civil, Mat. Const. e Decoração", "Construção Civil, Mat. Constr. e Decoração"]
+
+
+@pytest.mark.parametrize("texto,nomes", [
+    ("tecnologia", ["Comunicação e Informática"]), ("TI", ["Comunicação e Informática"]),
+    ("tecnologia da informação", ["Comunicação e Informática"]),
+    ("saúde", ["Farmacêutico e Higiene", "Serviços médicos"]), ("hospitais", ["Farmacêutico e Higiene", "Serviços médicos"]),
+    ("mineração", ["Extração Mineral"]), ("mineradoras", ["Extração Mineral"]),
+    ("construção", CONSTRUCAO), ("construtoras", CONSTRUCAO), ("construção civil", CONSTRUCAO),
+    (CONSTRUCAO[0], CONSTRUCAO), (CONSTRUCAO[1], CONSTRUCAO[::-1]),
+    ("petróleo", ["Petróleo e Gás"]), ("combustíveis", ["Petróleo e Gás"]),
+    ("varejo", ["Comércio (Atacado e Varejo)"]), ("lojas", ["Comércio (Atacado e Varejo)"]),
+    ("telecom", ["Telecomunicações"]), ("telefonia", ["Telecomunicações"]),
+    ("agro", ["Agricultura (Açúcar, Álcool e Cana)"]), ("agronegócio", ["Agricultura (Açúcar, Álcool e Cana)"]),
+    ("papel e celulose", ["Papel e Celulose"]), ("celulose", ["Papel e Celulose"]),
+    ("transportes", ["Serviços Transporte e Logística"]), ("rodovias", ["Serviços Transporte e Logística"]),
+    # dois setores numa frase, na ordem em que foram escritos
+    ("energia e bancos", ["Energia Elétrica", "Bancos"]), ("setor de bancos E energia", ["Bancos", "Energia Elétrica"]),
+    ("energia, saneamento", ["Energia Elétrica", "Saneamento, Serv. Água e Gás"]),
+    ("bancos, seguros e fundos imobiliários", ["Bancos", "Seguradoras e Corretoras", "Fundos imobiliários"]),
+    ("saúde e hospitais", ["Farmacêutico e Higiene", "Serviços médicos"]),
+    ("energia e astronomia", ["Energia Elétrica"]), ("energia e", ["Energia Elétrica"]),
+    # a frase inteira já é o nome de um setor: não divide
+    ("petróleo e gás", ["Petróleo e Gás"]), ("água e gás", ["Saneamento, Serv. Água e Gás"]),
+    ("saneamento, serv. água e gás", ["Saneamento, Serv. Água e Gás"]),
+    ("astronomia", []), (", e", []),
+])
+def test_achar_setor_com_os_nomes_da_cvm(texto, nomes):
+    assert busca.achar_setor(texto, SELOS_CVM) == nomes
