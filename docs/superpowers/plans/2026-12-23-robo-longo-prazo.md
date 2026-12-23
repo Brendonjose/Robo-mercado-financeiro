@@ -64,7 +64,7 @@
 | `cerebro/telegram/cmd_longo_prazo.py` | conversa e botões |
 | `cerebro/relatorios/longo_prazo_pdf.py` | PDF do mês |
 
-Duas frentes ao mesmo tempo, em cópias separadas: **A** = 1, 2, 3, 5; **B** = 8, 4, 6. Juntar. Depois 7, 9, 10, 11, 12 em ordem.
+Duas frentes ao mesmo tempo, em cópias separadas: **A** = 1, 2, 3, 5; **B** = 4, 6, 8. A frente A recebe a B (Tarefa 4) antes da 3. Juntar tudo antes da 5 terminar. Depois 7, 9, 10, 11, 12 em ordem.
 
 ---
 
@@ -106,7 +106,7 @@ Tabelas: `lp_mercado(ticker PK, data, preco, volume_medio)`, `lp_dividendos(tick
 
 ### Task 3: Indicadores e preço justo
 
-**Files:** Create `cerebro/longo_prazo/indicadores.py`; Test `tests/test_indicadores_lp.py`
+**Files:** Modify `cerebro/longo_prazo/indicadores.py` (a dataclass já existe, da Tarefa 4); Test `tests/test_indicadores_lp.py`
 
 **Interfaces — Consumes:** tabelas das tarefas 1 e 2; `Papel`.
 **Produces:**
@@ -135,7 +135,7 @@ Percentuais como fração (0,06). `preco_justo` = média dos que existem.
 
 **Files:** Create `cerebro/longo_prazo/selo.py`, `config/longo_prazo.yaml`; Test `tests/test_selo.py`
 
-**Interfaces — Consumes:** `Indicadores` (contrato acima; na frente B, criar o arquivo só com a dataclass e avisar no relatório).
+**Interfaces — Consumes:** `Indicadores` (contrato da Tarefa 3, copiado no despacho: criar `indicadores.py` só com a dataclass).
 **Produces:**
 ```python
 NIVEIS = ("aprovada", "quase", "atencao", "fora", "sem_dados")
