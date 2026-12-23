@@ -9,7 +9,7 @@ Tempo estimado: 10 minutos. Tudo no **servidor** (EC2), menos o passo 1.
 | 📅 **Semanal** | Segunda às 11h (fala da semana anterior) | Carteira simulada × conta do MT5: patrimônio, operações encerradas e se as compras do MT5 bateram com as do simulado (preço e se aconteceram) |
 | 🧾 **IR do mês** | Dia 5 de cada mês às 11h (fala do mês anterior) | Vendas, lucro, isenção de R$ 20 mil, prejuízo a abater, day trade e DARF a pagar |
 
-Também aparecem no painel (seção **Relatórios**) e a qualquer hora pelos comandos `/semana` e `/ir` no Telegram.
+Também aparecem no site (página **Robô**, bloco **Teste e modelo**) e a qualquer hora pelos comandos `/semana` e `/ir` no Telegram.
 
 **Por que segunda-feira?** As vendas feitas pelo stop ou pelo alvo durante o pregão só chegam ao servidor na manhã seguinte, quando o executor roda às 10h05. Assim, as vendas de sexta entram no relatório.
 
@@ -51,7 +51,7 @@ O relatório de IR também grava duas planilhas (abrem no Excel) no servidor, em
 - `ir_meses.csv`: um mês por linha (vendas, lucro, isenção, prejuízo acumulado, DARF);
 - `ir_vendas.csv`: cada venda com o preço médio e o resultado.
 
-No painel, a seção **IR mês a mês** mostra a mesma tabela e tem o botão **Baixar vendas (CSV)**.
+No site, o texto do último mês fica em **Robô**, no bloco **Teste e modelo**. As planilhas ficam só no servidor.
 
 ## Regras usadas (`config/impostos.yaml`)
 

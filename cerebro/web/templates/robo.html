@@ -1,73 +1,151 @@
 {% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% macro quando(dh) %}{% if dh[:10] == hoje %}hoje{% else %}{{ dh|data }}{% endif %} às {{ dh[11:16] }}{% endmacro %}
 {% block titulo %}Robô{% endblock %}
+
+{% block topo %}
+<section class="topo" aria-label="Situação do robô">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Robô trader <span class="etiqueta">Conta demo</span></h1>
+      <p class="topo-numero">{{ 'Ligado' if status.ligado else 'Parado' }}</p>
+      {% if fase %}
+      <div class="andamento" role="img" aria-label="{{ fase.n }} de {{ fase.total }} pregões do teste"><i style="width:{{ 100 * fase.n // fase.total }}%"></i></div>
+      <p class="topo-nota">{% if fase.terminou %}Os {{ fase.total }} pregões do teste terminaram em {{ fase.fim|data }}{% else %}Pregão {{ fase.n }} de {{ fase.total }} do teste, que vai até {{ fase.fim|data }}{% endif %}</p>
+      {% endif %}
+      <p class="topo-nota">O dinheiro aqui é de mentira e fica fora do seu patrimônio.</p>
+    </div>
+    <div class="topo-outros">
+      {% call p.numero('Capital da conta demo', real.capital if real else none) %}{% if real %}Dinheiro mais ações{% else %}Ainda sem dado{% endif %}{% endcall %}
+      {% call p.numero('Caixa livre', real.caixa if real else none) %}{% if real %}Fora das ações{% else %}Ainda sem dado{% endif %}{% endcall %}
+      <div class="indicador">
+        <p class="indicador-rotulo">Último sinal</p>
+        <p class="indicador-valor">{% if contato %}{{ quando(contato.data_hora)|capitalize }}{% else %}—{% endif %}</p>
+        <p class="indicador-nota">{% if sinal == 'ok' %}Computador e MetaTrader conectados{% elif sinal == 'nunca' %}Nunca deu sinal{% elif sinal == 'sem sinal' %}Computador sem sinal{% else %}MetaTrader desconectado{% endif %}</p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
 {% block conteudo %}
-<h1>Robô trader</h1>
-<p class="sub">Conta demo: nada daqui entra no seu patrimônio. Swing trade em ações, e cada compra nasce com stop registrado na corretora.</p>
+{% set sem_stop = posicoes|rejectattr('stop')|map(attribute='ativo')|list %}
+<div class="grade">
 
-<dl class="indicadores">
-  <div><dt>Situação</dt><dd class="{{ 'positivo' if status.ligado else 'negativo' }}">{{ 'Ligado' if status.ligado else 'Parado' }}</dd></div>
-  <div><dt>Capital da conta</dt><dd>{{ real.capital|reais if real else '—' }}</dd></div>
-  <div><dt>Caixa livre</dt><dd>{{ real.caixa|reais if real else '—' }}</dd></div>
-  <div><dt>Último contato do executor</dt><dd style="font-size:20px">{{ contato.data_hora|data if contato else '—' }}{% if contato %} {{ contato.data_hora[11:16] }}{% endif %}</dd></div>
-</dl>
-<p class="discreto">{{ status.motivo }}</p>
+  {% if sinal != 'ok' or sem_stop %}
+  <div class="larga-12 pilha alertas">
+    {% if sinal == 'nunca' %}
+    <p class="aviso atencao">O computador do robô ainda não mandou nada. As compras e vendas saem dele, em dias de pregão às 10h05: deixe o computador ligado, com o MetaTrader 5 aberto e na conta demo.</p>
+    {% elif sinal == 'sem sinal' %}
+    <p class="aviso atencao">O computador do robô não deu sinal desde {{ contato.data_hora|data }}. Ligue o computador, abra o MetaTrader 5 e confira se ele está na conta demo. Enquanto isso não há compra nem venda por prazo, e os stops continuam na corretora.</p>
+    {% elif sinal == 'sem mt5' %}
+    <p class="aviso atencao">O computador deu sinal, mas o MetaTrader 5 estava desconectado. Abra o programa e entre de novo na conta demo. Os stops continuam na corretora.</p>
+    {% endif %}
+    {% if sem_stop %}<p class="aviso erro">{{ sem_stop|join(', ') }} {{ 'está' if sem_stop|length == 1 else 'estão' }} sem stop na corretora. Abra o MetaTrader 5 e confira.</p>{% endif %}
+  </div>
+  {% endif %}
 
-<h2>Posições abertas</h2>
-{% if posicoes %}
-<div class="tabela-rolagem"><table class="tabela">
-  <thead><tr><th>Ação</th><th class="num">Qtd</th><th class="num">Preço médio</th><th class="num">Atual</th><th class="num">Resultado</th><th class="num">Stop</th><th class="num">Alvo</th></tr></thead>
-  <tbody>{% for p in posicoes %}<tr>
-    <td>{{ p.ativo }}</td><td class="num">{{ p.qtd }}</td><td class="num">{{ p.preco_medio|reais }}</td>
-    <td class="num">{{ p.preco_atual|reais if p.preco_atual else '—' }}</td>
-    <td class="num {{ 'positivo' if (p.resultado or 0) >= 0 else 'negativo' }}">{{ p.resultado|reais if p.resultado is not none else '—' }}</td>
-    <td class="num">{% if p.stop %}{{ p.stop|reais }}{% else %}<span class="etiqueta ruim">sem stop</span>{% endif %}</td>
-    <td class="num">{{ p.alvo|reais if p.alvo else '—' }}</td></tr>{% endfor %}</tbody>
-</table></div>
-<p class="discreto">Foto enviada pelo executor em {{ real.data_hora|data }} {{ real.data_hora[11:16] }}.</p>
-{% else %}<p class="vazio">Nenhuma posição aberta agora. O robô só compra quando um sinal está entre os 1% mais confiáveis; semanas sem compra são normais.</p>{% endif %}
+  {% set sub_posicoes %}{% if posicoes %}Como estavam em {{ real.data_hora|data }} às {{ real.data_hora[11:16] }}, quando o computador mandou{% endif %}{% endset %}
+  {% call p.bloco('Posições abertas', sub_posicoes, 'larga-12', 'posicoes') %}
+  {% if posicoes %}
+  <table class="tabela cartoes">
+    <thead><tr><th scope="col">Ação</th><th scope="col" class="num">Quantidade</th><th scope="col" class="num">Preço médio</th><th scope="col" class="num">Preço atual</th><th scope="col" class="num">Stop</th><th scope="col" class="num">Alvo</th><th scope="col" class="num">Variação</th><th scope="col" class="num">Resultado</th></tr></thead>
+    <tbody>{% for x in posicoes %}<tr>
+      <th scope="row" class="cartao-nome"><b class="ativo-codigo">{{ x.ativo }}</b></th>
+      <td class="num" data-rotulo="Quantidade">{{ x.qtd }}</td>
+      <td class="num" data-rotulo="Preço médio">{{ x.preco_medio|dinheiro }}</td>
+      <td class="num" data-rotulo="Preço atual">{{ x.preco_atual|dinheiro }}</td>
+      <td class="num" data-rotulo="Stop">{% if x.stop %}{{ x.stop|dinheiro }}{% else %}<span class="etiqueta ruim">Sem stop</span>{% endif %}</td>
+      <td class="num" data-rotulo="Alvo">{{ x.alvo|dinheiro }}</td>
+      <td class="num cartao-resultado">{{ x.resultado_pct|pct }}</td>
+      <td class="num cartao-valor">{{ x.resultado|dinheiro(true) }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% else %}{{ p.vazio('Nenhuma posição aberta. O robô só compra quando o sinal está entre os 1% mais confiáveis, então semanas sem compra são normais.') }}{% endif %}
+  {% endcall %}
 
-<h2>Compras previstas para o próximo pregão</h2>
-{% if candidatos %}
-<div class="tabela-rolagem"><table class="tabela">
-  <thead><tr><th>Ação</th><th class="num">Qtd aprox.</th><th class="num">Preço ref.</th><th class="num">Stop</th><th class="num">Alvo</th><th class="num">Confiança</th></tr></thead>
-  <tbody>{% for c in candidatos %}<tr><td>{{ c.ativo }}</td><td class="num">{{ c.qtd }}</td><td class="num">{{ c.preco_ref|reais }}</td>
-    <td class="num">{{ c.stop_ref|reais }}</td><td class="num">{{ c.alvo_ref|reais }}</td><td class="num">{{ (100*c.prob)|round|int }}%</td></tr>{% endfor %}</tbody>
-</table></div>
-{% else %}<p class="vazio">Nenhuma ação passou na régua hoje.</p>{% endif %}
+  {% set sub_compras %}{% if decisao %}Escolhidas depois do pregão de {{ decisao.data|data }}{% endif %}{% endset %}
+  {% call p.bloco('Compras previstas para o próximo pregão', sub_compras, 'larga-7', 'compras') %}
+  {% if candidatos %}
+  {% if not status.ligado %}<p class="lembrete">{{ icone('alerta') }}<span>O robô está parado, então estas compras não vão ser feitas.</span></p>{% endif %}
+  <table class="tabela cartoes previstas">
+    <thead><tr><th scope="col">Ação</th><th scope="col" class="num">Quantidade</th><th scope="col" class="num">Preço</th><th scope="col" class="num">Stop</th><th scope="col" class="num">Alvo</th><th scope="col" class="num">Confiança</th></tr></thead>
+    <tbody>{% for c in candidatos %}<tr>
+      <th scope="row" class="cartao-nome"><b class="ativo-codigo">{{ c.ativo }}</b></th>
+      <td class="num" data-rotulo="Quantidade">{{ c.qtd }}</td>
+      <td class="num cartao-valor">{{ c.preco|dinheiro }}</td>
+      <td class="num" data-rotulo="Stop">{{ c.stop|dinheiro }}</td>
+      <td class="num" data-rotulo="Alvo">{{ c.alvo|dinheiro }}</td>
+      <td class="num cartao-resultado">{{ (100 * c.prob)|round|int }}%<span class="so-cartoes"> de confiança</span></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  <p class="nota">Quantidade e preços aproximados, pelo fechamento. Valem os da hora da compra.</p>
+  {% else %}{{ p.vazio('Nenhuma compra prevista. Nenhuma ação ficou entre os 1% de sinais mais confiáveis.' if decisao else 'Nenhuma compra prevista. A primeira escolha sai depois da coleta de dados, às 21h30 de um dia de pregão.') }}{% endif %}
+  {% endcall %}
 
-<h2>Carteira simulada</h2>
-{% if curva %}
-<p class="discreto" style="margin:0">Capital desde {{ curva_ini|data }}: <strong>{{ curva_fim|reais }}</strong></p>
-<div style="margin:8px 0 4px">{{ curva|safe }}</div>
-{% else %}<p class="vazio">A curva aparece depois de alguns pregões de simulação.</p>{% endif %}
+  {% call p.bloco('Parar compras novas' if status.ligado else 'Retomar compras', '', 'larga-5 controle', 'controle') %}
+  {% if status.ligado %}
+  <p>O robô deixa de comprar até você retomar. O que já foi comprado continua com stop e alvo na corretora, e ainda é vendido no prazo de 10 pregões.</p>
+  {% else %}
+  <p>O robô está sem comprar desde {{ quando(status.atualizado_em) }}. Ao retomar, ele volta a comprar no próximo pregão em que houver sinal.</p>
+  <p class="nota">Motivo: {{ status.motivo }}</p>
+  {% endif %}
+  <form method="post" action="/robo/chave">
+    <input type="hidden" name="acao" value="{{ 'parar' if status.ligado else 'retomar' }}">
+    <label class="marcar"><input type="checkbox" name="confirmo" value="sim" required><span>{{ 'Quero parar as compras novas' if status.ligado else 'Quero que o robô volte a comprar' }}</span></label>
+    <button class="botao {{ 'perigo' if status.ligado }}">{{ 'Parar compras novas' if status.ligado else 'Retomar compras' }}</button>
+  </form>
+  {% endcall %}
 
-<h2>Operações encerradas</h2>
-{% if historico %}
-<p class="discreto">{{ resumo_op.n }} operações, {{ resumo_op.acerto|round|int }}% de acerto, resultado <strong class="{{ 'positivo' if resumo_op.total >= 0 else 'negativo' }}">{{ resumo_op.total|reais }}</strong>.</p>
-<div class="tabela-rolagem"><table class="tabela">
-  <thead><tr><th>Ação</th><th>Entrada</th><th>Saída</th><th class="num">Qtd</th><th class="num">Resultado</th><th class="num">Retorno</th><th>Motivo</th></tr></thead>
-  <tbody>{% for o in historico %}<tr><td>{{ o.ativo }}</td><td>{{ o.entrada|data }}</td><td>{{ o.saida|data }}</td><td class="num">{{ o.qtd }}</td>
-    <td class="num {{ 'positivo' if o.resultado >= 0 else 'negativo' }}">{{ o.resultado|reais }}</td><td class="num">{{ o.retorno_pct|pct }}</td><td>{{ o.motivo }}</td></tr>{% endfor %}</tbody>
-</table></div>
-{% else %}<p class="vazio">Nenhuma operação encerrada ainda.</p>{% endif %}
+  {% call p.bloco('Carteira simulada', 'O que o modelo faria sozinho, sem depender do computador', 'larga-12', 'curva') %}
+  {% if tem_curva %}
+  <div class="numeros">
+    {{ p.numero('Capital simulado hoje', none, chave='valor') }}
+    <div class="indicador" data-se="resultado"><p class="indicador-rotulo">Resultado desde o começo</p>
+      <p class="indicador-valor">{{ none|dinheiro(true, 'resultado') }} <span class="indicador-pct" data-pct="resultado_pct"></span></p></div>
+  </div>
+  {{ p.grafico('linha', '/dados/robo', 'grafico-robo', 'Capital da carteira simulada por pregão', 280) }}
+  {% else %}{{ p.vazio('A curva aparece depois de dois pregões de simulação.') }}{% endif %}
+  {% endcall %}
 
-<h2>Modelo e relatórios</h2>
-<p>{% if decisao %}Última decisão: pregão de {{ decisao.data|data }}, {{ decisao.sinais|int }} sinal(is).<br>{% endif %}
-{% if modelo %}Modelo {{ modelo.versao }}, treinado em {{ modelo.treinado_em|data }}. Próximo retreino: {{ retreino }}.{% endif %}</p>
-{% if rel_semanal %}<details><summary>Relatório semanal ({{ rel_semanal.data_hora|data }})</summary><pre style="white-space:pre-wrap;font:14px/1.5 var(--fonte)">{{ rel_semanal.texto }}</pre></details>{% endif %}
-{% if rel_ir %}<details><summary>Imposto de renda do mês ({{ rel_ir.data_hora|data }})</summary><pre style="white-space:pre-wrap;font:14px/1.5 var(--fonte)">{{ rel_ir.texto }}</pre></details>{% endif %}
-{% if tem_backtest %}<p><a href="/robo/backtest">Abrir o relatório do backtest</a></p>{% endif %}
+  {% set sub_encerradas %}{% if encerradas %}{{ encerradas.n }} {{ 'operação' if encerradas.n == 1 else 'operações' }}, {{ encerradas.acerto|round|int }}% com lucro, resultado de {{ encerradas.total|dinheiro(true) }}{% endif %}{% endset %}
+  {% call p.bloco('Operações encerradas na simulação', sub_encerradas, 'larga-12', 'encerradas') %}
+  {% if encerradas %}
+  <table class="tabela cartoes operacoes">
+    <thead><tr><th scope="col">Ação</th><th scope="col">Por que vendeu</th><th scope="col">Compra</th><th scope="col">Venda</th><th scope="col" class="num">Quantidade</th><th scope="col" class="num">Retorno</th><th scope="col" class="num">Resultado</th></tr></thead>
+    <tbody>{% for o in encerradas.itens %}<tr>
+      <th scope="row" class="cartao-nome"><b class="ativo-codigo">{{ o.ativo }}</b><small class="so-cartoes">{{ o.qtd }} {{ 'ação' if o.qtd == 1 else 'ações' }}</small></th>
+      <td class="cartao-resultado">{{ o.motivo }}</td>
+      <td data-rotulo="Compra">{{ o.entrada|data }}</td>
+      <td data-rotulo="Venda">{{ o.saida|data }}</td>
+      <td class="num so-tabela">{{ o.qtd }}</td>
+      <td class="num" data-rotulo="Retorno">{{ o.retorno_pct|pct }}</td>
+      <td class="num cartao-valor">{{ o.resultado|dinheiro(true) }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% if encerradas.itens|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ encerradas.itens|length - 12 }}</span><span class="se-aberto">Mostrar só as 12 mais novas</span></summary></details>{% endif %}
+  {% else %}{{ p.vazio('Nenhuma operação encerrada ainda. Cada uma aparece aqui com o motivo da venda: alvo, stop ou prazo.') }}{% endif %}
+  {% endcall %}
 
-<h2>Últimos acontecimentos</h2>
-{% if eventos %}<div class="tabela-rolagem"><table class="tabela"><tbody>
-  {% for e in eventos %}<tr><td class="discreto" style="white-space:nowrap;width:1%">{{ e.data_hora|data }} {{ e.data_hora[11:16] }}</td><td>{{ e.detalhe }}</td></tr>{% endfor %}
-</tbody></table></div>{% else %}<p class="vazio">Nada registrado ainda.</p>{% endif %}
+  {% call p.bloco('Teste e modelo', '', 'larga-5 ao-alto', 'modelo') %}
+  {% if fase or decisao or modelo %}
+  {% if fase %}<p class="nota">{% if fase.rodou == fase.n %}O computador do robô rodou {{ 'no único pregão' if fase.n == 1 else 'nos ' ~ fase.n ~ ' pregões' }} do teste até agora.{% else %}O computador do robô rodou em {{ fase.rodou }} de {{ fase.n }} {{ 'pregão' if fase.n == 1 else 'pregões' }} do teste até agora.{% endif %}</p>{% endif %}
+  <dl class="dados">
+    {% if decisao %}<dt>Última escolha</dt><dd>{{ decisao.data|data }}</dd><dt>Sinais nesse dia</dt><dd>{{ decisao.sinais|int }}</dd>{% endif %}
+    {% if modelo %}<dt>Modelo</dt><dd>{{ modelo.nome }}</dd><dt>Treinado em</dt><dd>{{ modelo.treinado_em|data }}</dd><dt>Próximo treino</dt><dd>{{ retreino }}</dd>{% endif %}
+  </dl>
+  {% else %}{{ p.vazio('O modelo e a contagem do teste aparecem depois da primeira escolha do robô.') }}{% endif %}
+  {% if rel_semanal %}<details class="dobra"><summary>Relatório da semana, de {{ rel_semanal.data_hora|data }}</summary><p class="texto-pronto">{{ rel_semanal.texto|com_valores }}</p></details>{% endif %}
+  {% if rel_ir %}<details class="dobra"><summary>Imposto de renda do robô, de {{ rel_ir.data_hora|data }}</summary><p class="texto-pronto">{{ rel_ir.texto|com_valores }}</p></details>{% endif %}
+  {% if tem_backtest %}<p class="ver-todas"><a href="/robo/backtest">Ver o teste com dados antigos (backtest)</a></p>{% endif %}
+  {% endcall %}
 
-<h2>{{ 'Parar o robô' if status.ligado else 'Retomar o robô' }}</h2>
-<form method="post" action="/robo/chave" class="linha-acoes">
-  <input type="hidden" name="acao" value="{{ 'parar' if status.ligado else 'retomar' }}">
-  <label><input type="checkbox" name="confirmo" value="sim" style="width:auto;min-height:0"> Confirmo</label>
-  <button class="botao {{ 'perigo' if status.ligado else '' }}">{{ 'Parar o robô' if status.ligado else 'Retomar o robô' }}</button>
-</form>
-<p class="discreto">Parar impede compras novas. As posições abertas continuam com stop e alvo na corretora.</p>
+  {% call p.bloco('Últimos acontecimentos', '', 'larga-7 ao-alto', 'acontecimentos') %}
+  {% if eventos %}
+  <ul class="acontecimentos">{% for e in eventos %}<li><time datetime="{{ e.data_hora }}">{{ quando(e.data_hora)|capitalize }}</time><b>{{ e.titulo|com_valores }}</b>
+    {% if e.resto %}<details class="dobra"><summary>Ver detalhes</summary><p class="texto-pronto">{{ e.resto|com_valores }}</p></details>{% endif %}</li>{% endfor %}</ul>
+  {% else %}{{ p.vazio('Nada registrado ainda. Compras, vendas e avisos do robô aparecem aqui.') }}{% endif %}
+  {% endcall %}
+
+</div>
 {% endblock %}

@@ -5,7 +5,7 @@
 {% block classe %}{% endblock %}
 {% block conteudo %}
 <div class="abertura">
-  <p><a href="/investimentos">Voltar para Investimentos</a></p>
+  <p class="voltar"><a href="/investimentos">{{ icone('antes') }}Investimentos</a></p>
   <h1>Compras, vendas e dividendos</h1>
 </div>
 <form class="filtros filtros-soltos" data-filtros="#operacoes, #proventos" action="/investimentos/lancamentos">

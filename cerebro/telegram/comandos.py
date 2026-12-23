@@ -13,8 +13,8 @@ from comum.estado import EstadoRobo
 AJUDA = (
     "Comandos disponíveis:\n"
     "/status — situação do robô\n"
-    "/parar — para o robô (botão de emergência)\n"
-    "/retomar — libera o robô\n"
+    "/parar — para as compras novas do robô (stops continuam na corretora)\n"
+    "/retomar — o robô volta a comprar\n"
     "/resumo — resumo do dia\n"
     "/posicao — posições do robô na conta do MT5 (última foto enviada pelo executor)\n"
     "/semana — relatório da semana passada (simulado x MT5)\n"
@@ -32,7 +32,8 @@ AJUDA = (
     "/provento BBAS3 12,34 dividendo — registra um provento\n"
     "/carteira — posições e resultado\n"
     "/proventos — proventos do mês e de 12 meses\n"
-    "/desfazerinv 7 — apaga a operação nº 7"
+    "/desfazerinv 7 — apaga a operação nº 7 (para um provento, /desfazerinv p7)\n"
+    "\n/ajuda — esta lista"
 )
 
 
@@ -80,8 +81,8 @@ def executar_parar(estado: EstadoRobo) -> str:
     if not estado.ligado():
         return "O robô já estava PARADO. Nada mudou."
     estado.parar("parado pelo comando /parar no Telegram")
-    return ("🛑 Robô PARADO.\nNenhuma posição nova será aberta. "
-            "(Quando houver operações, as posições também serão zeradas.)\n"
+    return ("🛑 Robô PARADO.\nNenhuma compra nova será feita. "
+            "O que já foi comprado continua com stop e alvo na corretora, e ainda é vendido no prazo.\n"
             "Use /retomar para liberar.")
 
 

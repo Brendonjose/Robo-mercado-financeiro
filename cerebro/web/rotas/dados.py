@@ -81,8 +81,8 @@ def proximos(conta: str = "", origem: str = "", situacao: str = ""):
 
 # ---------------------------------------------------------------- investimentos
 def _evolucao_total(con, serie: str, de: str | None, ate: str, passo: str) -> dict:
-    pontos = evolucao.total(con, de, ate, passo)
-    primeira = next(iter(evolucao.total(con, None, None)), None)
+    pontos = evolucao.total(con, de, ate, passo, serie)
+    primeira = next(iter(evolucao.total(con, None, None, serie=serie)), None)
     nota = frase = None
     if primeira:
         nota = (f"Saldo e dívidas só têm dado desde {data_br(primeira['data'])}, quando o sistema começou a "

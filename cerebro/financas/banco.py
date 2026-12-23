@@ -278,6 +278,11 @@ def _ler_conta(r) -> dict:
     return {**c, "fatura_desde": no_limite(c["fatura_desde"])} if c["fatura_desde"] else c
 
 
+def tem_lancamento_futuro(con) -> bool:
+    """O saldo das contas já conta o que foi lançado com data depois de hoje: a tela avisa quando há."""
+    return bool(con.execute("SELECT 1 FROM fin_lancamentos WHERE data > ? LIMIT 1", (hoje().isoformat(),)).fetchone())
+
+
 def contas(con, so_ativas: bool = True) -> list[dict]:
     """Contas com o saldo atual (saldo inicial + lançamentos)."""
     filtro = "WHERE c.ativa = 1" if so_ativas else ""

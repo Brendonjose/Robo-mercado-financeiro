@@ -57,6 +57,7 @@ def pagina(request: Request, mes: str = "", p: str = "", de: str = "", ate: str 
             "do_mes": r_hoje, "atrasadas_hoje": len(r_hoje["atrasadas"]) + sum(i["situacao"] == "atrasada" for i in r_hoje["itens"]),
             "lista": _lista(r), "lista_total": r,
             "divida": apagar.divida_total(con), "saldo": res_fin.saldo_contas(con),
+            "tem_futuro": fin.tem_lancamento_futuro(con),
             "contas_com_saldo": sum(1 for c in contas if c["saldo"]),
             "investido": carteira.totais(posicoes), "tem_carteira": bool(posicoes),
             "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),

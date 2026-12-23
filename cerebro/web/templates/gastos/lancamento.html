@@ -37,7 +37,7 @@
     {{ f.conta('conta_id', 'Conta', contas, v.conta_id) }}
     <div class="condicional" data-so-se="tipo=transferencia"{% if v.tipo != 'transferencia' %} hidden{% endif %}>
       {{ f.conta('conta_destino_id', 'Para a conta', contas, v.conta_destino_id, vazio='Escolha', required=true, **({'disabled': true} if v.tipo != 'transferencia' else {})) }}</div>
-    <label class="campo"><span>Data</span><input type="date" name="data" value="{{ v.data }}" required></label>
+    <label class="campo"><span>Data</span><input type="date" max="2100-12-31" name="data" value="{{ v.data }}" required></label>
     <p class="acoes"><button class="botao">Salvar{{ ' lançamento' if not l }}</button></p>
   </form>
 </section>

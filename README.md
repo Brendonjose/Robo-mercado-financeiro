@@ -5,7 +5,7 @@ Robô em Python que coleta dados da B3, aprende com o histórico (machine learni
 O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md).
 
 ## Situação atual
-**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade) concluída: estratégia escolhida, regressão logística. Fase 4 (servidor) concluída: decisão diária simulada, regras de risco, painel no celular com HTTPS e senha, API com token e backup diário. Fase 5 em andamento: executor no computador com o MT5, operando só na **conta demo**; relatório semanal (simulado × MT5) e relatório mensal de IR para o contador.
+**Fase 1 — Ambiente: concluída.** Estrutura do projeto, configuração, bot do Telegram básico (`/status`, `/parar`, `/retomar`, `/resumo`). Fase 2A (servidor na AWS) concluída. Fase 2B (dados) concluída: histórico diário da B3 desde 2010, preços ajustados, Banco Central, Ibovespa e relatório de qualidade. Fase 3 (backtest do swing trade) concluída: estratégia escolhida, regressão logística. Fase 4 (servidor) concluída: decisão diária simulada, regras de risco, painel no celular com HTTPS e senha, API com token e backup diário. Fase 5 em andamento: executor no computador com o MT5, operando só na **conta demo**; relatório semanal (simulado × MT5) e relatório mensal de IR para o contador. Em paralelo, o site pessoal (contas, dívidas, investimentos, relatórios e robô) está pronto para uso: [guia 14](docs/guias/14-site-pessoal.md).
 
 ## Como instalar e usar
 1. [Instalar no Windows](docs/guias/01-instalar-no-windows.md)
@@ -21,6 +21,7 @@ O briefing completo e as decisões do projeto estão em [`CLAUDE.md`](CLAUDE.md)
 11. [Executor na conta demo do MT5 (Fase 5)](docs/guias/11-executor-demo.md)
 12. [Relatório semanal e relatório mensal de IR](docs/guias/12-relatorios-semanal-e-ir.md)
 13. [Dados do MT5 para o estudo de tendência (ETFs e futuros)](docs/guias/13-tendencia-dados-mt5.md)
+14. [Site pessoal: contas, dívidas, investimentos e robô](docs/guias/14-site-pessoal.md)
 
 Comandos principais (na pasta do projeto, com o ambiente virtual ativado):
 

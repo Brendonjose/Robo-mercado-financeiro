@@ -1,6 +1,7 @@
 """Site pessoal: páginas abrem (vazias e com dados), menu, arquivos estáticos e tela inicial."""
 
 import re
+from html import unescape
 from datetime import date, timedelta
 
 import pytest
@@ -9,7 +10,8 @@ from fastapi.testclient import TestClient
 from cerebro.financas import apagar, banco as fin, dividas, fixas, resumo as res_fin
 from cerebro.investimentos import banco as inv, carteira
 from cerebro.web.app import app
-from comum import pessoal_db
+from cerebro.painel import dados as painel
+from comum import estado, pessoal_db
 from comum.dinheiro import brl
 
 HOJE = date(2026, 12, 22)
@@ -21,6 +23,9 @@ PAGINAS = ["/", "/apagar", "/gastos", "/gastos/contas", "/gastos/importar", "/in
 def site(tmp_path, monkeypatch):
     """Cliente do site com banco vazio em pasta temporária e o dia parado em 22/12/2026."""
     monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
+    monkeypatch.setattr(estado, "CAMINHO_PADRAO", tmp_path / "robo.db")
+    monkeypatch.setattr(painel, "PASTA_MODELOS", tmp_path / "models")
+    monkeypatch.setattr(painel, "PASTA_RELATORIOS", tmp_path / "relatorios")
     monkeypatch.setattr(fin, "hoje", lambda: HOJE)
     monkeypatch.setattr(inv, "agora", lambda: f"{HOJE}T12:00:00-03:00")
     monkeypatch.setattr(carteira, "_hoje", lambda: HOJE)
@@ -94,6 +99,70 @@ def test_menu_so_mostra_rota_que_existe(site):
     assert [(m["nome"], m["href"]) for m in completo] == [
         ("Início", "/"), ("A pagar", "/apagar"), ("Gastos", "/gastos"), ("Investimentos", "/investimentos"),
         ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
+
+
+def test_menu_tem_as_sete_telas(site):
+    from cerebro.web.base import MENU
+    assert [(nome, enderecos[0]) for _, nome, _, enderecos in MENU] == [
+        ("Início", "/"), ("A pagar", "/apagar"), ("Gastos", "/gastos"), ("Investimentos", "/investimentos"),
+        ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
+    existem = [(nome, e[0]) for _, nome, _, e in MENU if e[0] in app.state.rotas]
+    assert len(existem) >= 6                    # Relatórios entra sozinho quando a página existir
+    for _, url in existem:
+        html = site.get(url).text
+        for nav in ("menu", "barra"):           # no computador e no celular, com "Mais"
+            pedaco = re.search(rf'<nav class="{nav}".*?</nav>', html, re.S)[0]
+            assert sorted(re.findall(r'<a href="([^"]+)"', pedaco)) == sorted(u for _, u in existem), (url, nav)
+
+
+def _seguir_links(site, extra=()):
+    """Todo link de dentro do site abre (200) e, com #âncora, o lugar existe na página de destino."""
+    vistos, fila = {}, [r for r in sorted(app.state.rotas) if "{" not in r and not r.startswith("/dados")] + list(extra)
+    while fila:
+        url = fila.pop()
+        if url in vistos or len(vistos) > 400:
+            continue
+        r = site.get(url)
+        vistos[url] = r
+        if "html" not in r.headers.get("content-type", ""):
+            continue
+        for href in re.findall(r'<a\b[^>]*\bhref="([^"]+)"', r.text):
+            href = unescape(href)
+            if href.startswith(("https://", "#")):
+                alvo, ancora = url, href[1:] if href.startswith("#") else ""
+            else:
+                assert href.startswith(("/", "?")), (url, href)
+                alvo, _, ancora = (href if href.startswith("/") else url.split("?")[0] + href).partition("#")
+            # links de filtro e de mês formam uma lista sem fim: só um passo a partir das páginas
+            if alvo not in vistos and (url.count("?") == 0 or alvo.count("?") == 0):
+                fila.append(alvo)
+            if ancora:
+                destino = vistos.get(alvo) or site.get(alvo)
+                assert f'id="{ancora}"' in destino.text, (url, href)
+    for url, r in vistos.items():
+        assert r.status_code == 200 or url == "/robo/backtest", (url, r.status_code)
+    return vistos
+
+
+def test_nenhum_link_quebrado(site, con, monkeypatch):
+    from tests.robo_inventado import parar_relogio, semear
+    parar_relogio(monkeypatch)
+    vazio = _seguir_links(site)
+    assert "/robo" in vazio and "/gastos/contas/nova" in vazio
+    c1 = fin.contas(con)[0]["id"]
+    cartao = fin.salvar_conta(con, "Cartão Azul", "cartao", 0, dia_fechamento=3, dia_vencimento=10, fatura_desde="2026-12")
+    sem_dias = fin.salvar_conta(con, "Cartão novo", "cartao", 0)
+    dividas.salvar(con, "Carro", "2026-10-01", 90_000, 12, 5, c1, pagas_inicio=1)
+    fixas.salvar(con, "Internet", 11_990, 28, c1, "Contas da casa", "2026-12")
+    fin.lancar(con, "2026-12-01", "Loja", 30_00, "despesa", cartao)
+    fin.lancar(con, "2026-12-30", "Matrícula", 30_00, "despesa", c1)
+    _investir(con)
+    inv.registrar_provento(con, "2026-02-14", "ALFA3", "Dividendo", 1_000)
+    semear(estado.CAMINHO_PADRAO)
+    painel.PASTA_RELATORIOS.mkdir()
+    (painel.PASTA_RELATORIOS / "backtest_1.html").write_text("<p>ok</p>", encoding="utf-8")
+    cheio = _seguir_links(site)
+    assert cheio["/robo/backtest"].status_code == 200 and f"/gastos/contas/{sem_dias}" in cheio
 
 
 def test_menu_marca_a_pagina(site):
@@ -200,6 +269,34 @@ def test_grafico_do_inicio_comeca_pelo_investido(site, con):
     html = site.get("/?serie=liquido&p=6m").text
     assert re.search(r'<option value="liquido" selected', html)
     assert re.search(r'value="6m"[^>]*checked', html)
+
+
+def test_robo_mostra_conta_demo(site, con):
+    html = site.get("/robo").text
+    topo = _texto(re.search(r'<section class="topo".*?</section>', html, re.S)[0])
+    assert "conta demo" in topo.lower() and "fora do seu patrimônio" in topo
+    assert "antiga" not in html and ".antiga" not in site.get("/static/site.css").text
+
+
+def test_saldo_do_inicio_diz_que_conta_o_futuro(site, con):
+    c1 = fin.contas(con)[0]["id"]
+    fin.salvar_conta(con, "Bradesco", "corrente", 100_000, conta_id=c1)
+    topo = lambda: _texto(re.search(r'<section class="topo".*?</section>', site.get("/").text, re.S)[0])  # noqa: E731
+    fin.lancar(con, HOJE.isoformat(), "Feira", 1_000, "despesa", c1)
+    assert "sem os cartões" in topo() and "lançamentos futuros" not in topo()
+    fin.lancar(con, "2027-01-10", "Matrícula", 40_000, "despesa", c1)
+    assert "R$ 590,00" in topo() and "sem os cartões, já com os lançamentos futuros" in topo()
+
+
+def test_campos_de_data_param_em_2100(site, con):
+    """Sem o limite, o navegador aceita ano com seis algarismos."""
+    fixas.salvar(con, "Internet", 11_990, 28, None, "Outros", "2026-12")
+    vistos = 0
+    for url in PAGINAS + ["/gastos/lancamentos/novo"]:
+        for campo in re.findall(r'<input[^>]*type="date"[^>]*>', site.get(url).text):
+            assert 'max="2100-12-31"' in campo, (url, campo)
+            vistos += 1
+    assert vistos >= 8
 
 
 def test_robo_chave_exige_confirmacao(site):

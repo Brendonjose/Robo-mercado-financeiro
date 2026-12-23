@@ -1,0 +1,183 @@
+# Guia 14 — Seu site pessoal: contas, dívidas, investimentos e robô
+
+Tempo estimado: 1 hora e meia, e dá para parar entre um passo e outro. O passo 1 é na **janela do `ssh`** (servidor).
+Os outros são no **navegador**, de preferência no computador, porque há arquivos para enviar.
+
+**A melhor ordem é a deste guia.** Dívidas e contas fixas vêm antes dos extratos, porque assim o site reconhece no
+extrato o que já é parcela ou conta fixa e marca como pago, sem contar duas vezes.
+
+> 🔐 No site, use só apelidos ("Nubank", "Cartão roxo"). **Nunca** escreva senha, número de conta ou de cartão, nem aqui,
+> nem no Telegram, nem para mim. Senhas e chaves do robô ficam só no arquivo `.env` do servidor.
+
+---
+
+## 1. Atualizar o servidor
+
+1. Conecte com `ssh`, como sempre.
+2. Este comando baixa o site novo, roda os testes e reinicia tudo (leva alguns minutos):
+   ```
+   cd ~/robo-trader && bash deploy/atualizar.sh
+   ```
+   ✅ Deve aparecer uma linha terminando em `passed` e, no fim, `Atualizado.`
+3. **Só desta vez**, porque a configuração do endereço mudou, este comando a reinstala sem trocar a sua senha:
+   ```
+   bash deploy/instalar_painel.sh --manter-senha
+   ```
+   ✅ Deve terminar com `PRONTO! Abra no celular: https://...`
+4. Abra o endereço e entre com o mesmo usuário e senha.
+   ✅ Aparece **Início**, com o topo azul e "Falta pagar em" com o mês. O que você ainda não lançou aparece zerado.
+
+No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **Relatórios** e **Robô** estão em **Mais**.
+
+## 2. Informar o saldo de cada conta
+
+1. Abra **Gastos**, desça até o bloco **Contas** e toque em **Contas e cartões**. Aparece a lista das suas contas.
+2. Toque no nome de uma conta. Abre a página dela.
+3. Em **Saldo de hoje**, escreva quanto o aplicativo do banco mostra agora e toque em **Salvar conta**.
+   ✅ Aparece "Conta ... salva." e o valor novo na lista.
+4. Repita nas outras. Se faltar alguma, use **Nova conta ou cartão**, no fim da página.
+5. Conta que você não usa: abra, desmarque **Em uso** e salve. Ela sai do saldo e das listas, sem perder nada.
+
+> Depois de importar os extratos (passo 8), confira o saldo **de novo**.
+
+## 3. Cadastrar os cartões
+
+1. Em **Contas e cartões**, toque em **Nova conta ou cartão**.
+2. Em **Apelido**, escreva o nome do cartão. Em **Tipo**, escolha **Cartão de crédito**. Aparecem os campos da fatura.
+3. Preencha **A fatura fecha no dia** e **A fatura vence no dia**. Os dois estão na fatura, no aplicativo do banco.
+4. Em **Acompanhar faturas a partir de**, escolha o mês em que **vence** a primeira fatura que você quer ver no site.
+   Sugestão: a próxima que você vai pagar. **Anote esse mês**: é dele que os extratos começam, no passo 8.
+5. Deixe **Já devia antes do primeiro lançamento** vazio se você vai importar todas as compras dessa fatura.
+   Preencha só com o que está em aberto e não vai aparecer nas compras importadas.
+6. Toque em **Salvar conta** (num cartão que já existe, o botão se chama **Salvar cartão**).
+   ✅ O cartão aparece no bloco **Cartões**, com os dias em que fecha e vence.
+
+## 4. Trazer os investimentos da planilha
+
+1. Abra **Investimentos** e toque em **Importar arquivo**. Abre a página **Importar investimentos**.
+2. No bloco **Sua planilha**, escolha o Excel do Controle de Patrimônio (até 15 MB) e toque em **Importar planilha**.
+   ✅ Aparece um resumo com quantas operações e proventos entraram. A importação não mexe no saldo das contas.
+3. Leia o resumo até o fim. Se ele disser que algo **não** foi importado, anote o nome: você lança à mão em
+   **Lançar**, **Compra ou venda de ativo**.
+4. Volte para **Investimentos** e compare as quantidades com o aplicativo da corretora.
+   ✅ A lista mostra os seus ativos, quanto você colocou e quanto valem hoje.
+
+## 5. Trazer e conferir as dívidas
+
+1. Abra **A pagar**, desça até **Dívidas** e toque em **Trazer da planilha**.
+2. Escolha o Excel que tem a aba **Controle Financeiro** (até 5 MB) e toque em **Enviar e conferir**.
+   ✅ Aparece **Confira as dívidas**, com um quadro para cada uma. Nada foi gravado ainda.
+3. Em cada quadro, confira **Quantas já foram pagas**. O campo começa com o número que daria pelas datas, e ao lado está
+   o que a planilha diz. Vale o que você sabe: corrija se precisar.
+4. Confira **Valor da parcela**, **Vence todo dia** e **Conta ou cartão**. Se escolher um cartão, a parcela entra na
+   fatura dele e não aparece separada.
+5. Desmarque a dívida que não quer trazer e toque em **Salvar dívidas marcadas**.
+   ✅ Aparece "... dívidas gravadas." e cada dívida mostra quanto falta e quando termina.
+6. O que não está na planilha você cadastra em **Nova dívida**.
+
+> Parcela marcada como **Atrasada** que você já pagou? Se ela está no extrato que você vai importar, espere o passo 8. Se não,
+> toque no nome da dívida, aumente **Quantas já estavam pagas** e salve.
+
+## 6. Cadastrar as contas fixas
+
+1. Em **A pagar**, no bloco **Contas fixas**, toque em **Nova conta fixa**.
+2. Preencha **Valor por mês**, **Nome**, **Vence todo dia** e **Paga por qual conta**. Toque em **Salvar conta fixa**.
+   ✅ Aparece "Conta fixa ... criada." e ela entra na lista do mês.
+3. Repita para luz, internet, aluguel, mensalidades. Conta que varia: coloque uma média.
+4. Quando a conta vier com outro valor, toque no nome dela, preencha **Valor nesse mês** e toque em **Salvar valor do mês**.
+
+**No dia a dia:** pagou uma conta? Em **A pagar**, toque em **Paguei**, confira a conta e o dia e toque em **Salvar pagamento**.
+O dinheiro sai do saldo na hora. Errou? Abra as contas já pagas e toque em **Desfazer**. Se a conta estiver no extrato
+que você ainda vai importar, não precisa tocar em nada.
+
+## 7. Trazer os dividendos da B3
+
+1. Entre na **Área do Investidor da B3** (o endereço está na página **Importar investimentos**).
+2. Lá, abra **Extratos** e depois **Movimentação**, escolha o período e baixe em Excel. Comece do último dividendo que está
+   na sua planilha.
+3. No site, em **Investimentos**, **Importar arquivo**, bloco **Dividendos, da B3**, escolha o arquivo e toque em
+   **Importar da B3**.
+   ✅ Aparece quantos proventos entraram e quantos já existiam.
+4. Abra **Dividendos**. ✅ As barras cheias são o que você recebeu; as listradas são uma estimativa do que vem.
+
+Repita uma vez por mês. Pode enviar períodos repetidos: o que já está lá não entra de novo.
+
+## 8. Importar os extratos
+
+**De onde começar:** do mês que você anotou no passo 3. Do cartão, baixe a fatura que vence nesse mês e as seguintes.
+Da conta corrente, baixe a partir do dia em que essa primeira fatura começou. Mais antigo que isso não ajuda: as faturas
+velhas já contam como pagas.
+
+1. Baixe os arquivos no banco. A página de importar explica onde fica em cada um (bloco **Onde baixar**).
+2. Abra **Gastos**, desça até **Trazer do banco** e toque em **Importar extrato**.
+3. Em **De qual conta ou cartão é o extrato**, escolha a conta certa. Escolha o arquivo e toque em **Enviar e conferir**.
+   ✅ Aparece **Confira o extrato**. Nada foi gravado ainda.
+4. Se houver **Responda**, escolha **É o mesmo pagamento** ou **É outro gasto** em cada um. Só você sabe.
+5. Confira o que ele diz que paga uma conta em aberto. Desmarque se não for.
+6. Toque em **Salvar extrato**. ✅ Aparece **Extrato importado**, com quantos lançamentos entraram.
+7. Faça primeiro as **contas correntes** e depois os **cartões**, um arquivo de cada vez.
+8. **Confira o saldo de novo.** O extrato soma e tira dinheiro do saldo que você informou no passo 2. Abra **Contas e
+   cartões**, toque em cada conta, escreva em **Saldo de hoje** o que o banco mostra e toque em **Salvar conta**.
+   ✅ O **Saldo nas contas** do Início fica igual à soma dos seus aplicativos.
+
+> Use sempre o mesmo formato (OFX ou CSV) para a mesma conta. É assim que o site sabe o que já entrou.
+
+## 9. A foto do dia, às 20h
+
+Não precisa fazer nada. Todo dia às 20h o servidor atualiza os preços e guarda uma foto: saldo, dívidas e investimentos.
+
+- No **Início**, em **Evolução do patrimônio**, troque **Investimentos** por **Investimentos + saldo** ou por **Total menos dívidas**.
+  ✅ Essas duas linhas aparecem depois de **dois dias** de fotos. A dos investimentos já vem desde a primeira compra.
+- Se uma parte da foto der erro, chega um aviso no Telegram dizendo o que faltou.
+
+## 10. Baixar relatórios
+
+1. Abra **Relatórios** e escolha o mês, o ano ou as datas.
+2. Toque em **Ver os números** para conferir antes de baixar.
+3. Toque em **Baixar em PDF** (para ler e imprimir) ou **Baixar em Excel** (para filtrar e fazer contas).
+   ✅ O arquivo aparece nos downloads. Ele mostra os valores mesmo que você os tenha escondido na tela.
+
+## 11. Lançar pelo Telegram
+
+Mande para o seu bot, do jeito que está aqui, trocando os valores:
+
+| Mensagem | O que acontece |
+| --- | --- |
+| `/gasto 50 mercado nubank` | Lança um gasto de R$ 50 na conta Nubank |
+| `/receita 3000 salario itau` | Lança uma receita na conta Itaú |
+| `/saldo` | Mostra o saldo das contas e o mês |
+| `/dividas` | Mostra o que falta pagar no mês. As parcelas têm um número, como `#3` |
+| `/pagar 3` | Paga a próxima parcela da dívida nº 3 |
+| `/desfazer 12` | Apaga o lançamento nº 12 (o número vem na resposta de cada lançamento) |
+| `/compra BBAS3 10 25,50 xp` | Registra a compra de 10 cotas a R$ 25,50 e **tira o dinheiro do saldo** da XP |
+| `/provento BBAS3 12,34 dividendo` | Registra um dividendo |
+| `/carteira` | Mostra os seus investimentos |
+| `/ajuda` | Mostra a lista completa |
+
+✅ O bot responde com o que gravou e como desfazer. O que você lança lá aparece no site na mesma hora.
+
+## 12. A página do robô
+
+- **Robô** mostra a **conta demo**. É dinheiro de mentira e não entra em nenhum número do seu patrimônio.
+- **Parar compras novas**: marque **Quero parar as compras novas** e toque no botão. O robô deixa de comprar. O que ele já
+  comprou continua com stop e alvo na corretora e ainda é vendido no prazo.
+- Para voltar, marque a confirmação e toque em **Retomar compras**.
+- Se aparecer que o computador não deu sinal, ligue o computador do robô e abra o MetaTrader 5 na conta demo.
+
+## 13. Se algo parecer errado
+
+| O que você vê | O que fazer |
+| --- | --- |
+| Saldo diferente do banco | **Contas e cartões**, toque na conta, corrija **Saldo de hoje** e salve |
+| Gasto que entrou duas vezes | Em **Gastos**, toque no lançamento, abra **Apagar este lançamento** e confirme |
+| Categoria errada | Toque no lançamento e troque a categoria. Para valer sempre, use **Regras de categoria** |
+| Compra do cartão não aparece em **A pagar** | Abra o cartão e confira os dois dias e o mês em **Acompanhar faturas a partir de** |
+| Conta paga que continua como atrasada | Toque em **Paguei** e escolha o dia em que pagou |
+| "Para desfazer, apague antes a transferência" | A fatura seguinte foi paga por uma transferência: apague-a em **Gastos** e depois desfaça |
+| Dividendo faltando | Repita o passo 7. A B3 pode demorar alguns dias para mostrar |
+| "Preços parados em..." | Em **Investimentos**, toque em **Atualizar preços agora**. Se continuar no dia seguinte, me avise |
+| Valores aparecem como bolinhas | Toque no **olho**, no alto da página |
+| O site não abre | No servidor, rode `sudo journalctl -u robo-painel -n 50`: mostra os últimos erros. Me mande o print |
+
+Antes de apagar muita coisa, **pare e me mande um print** (pode cobrir os valores). O servidor guarda uma cópia de tudo por
+dia ([guia 10](10-api-e-backup.md)), então quase tudo tem volta.

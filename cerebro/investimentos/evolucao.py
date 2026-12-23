@@ -169,14 +169,18 @@ def rendimento(con, de: str | None, ate: str | None, tipos=None, tickers=None) -
     return {"valor": ganho, "pct": 100 * ganho / base if base else None}
 
 
-def total(con, de: str | None, ate: str | None, passo: str = "dia") -> list[dict]:
-    """Evolução do patrimônio pelas fotos diárias (não há dado antes da primeira foto)."""
+def total(con, de: str | None, ate: str | None, passo: str = "dia", serie: str = "total") -> list[dict]:
+    """Evolução do patrimônio pelas fotos diárias (não há dado antes da primeira foto).
+
+    A parte que faltou na foto vem como None, e o dia em que `serie` não pôde ser somada fica de fora."""
     banco.criar_tabelas(con)
-    linhas = con.execute("SELECT * FROM pat_diario WHERE data >= ? AND data <= ? ORDER BY data",
-                         (de or "", ate or "9999")).fetchall()
-    saida = []
-    for r in _ultimos(linhas, passo, lambda r: r["data"]):
-        dividas, soma = r["parcelas"] + r["cartoes"], r["contas"] + r["investido"]
-        saida.append({"data": r["data"], "contas": r["contas"], "dividas": dividas,
-                      "investido": r["investido"], "total": soma, "liquido": soma - dividas})
-    return saida
+    faltou = {(r["data"], r["parte"]) for r in con.execute("SELECT data, parte FROM pat_diario_faltou")}
+    pontos = []
+    for r in con.execute("SELECT * FROM pat_diario WHERE data >= ? AND data <= ? ORDER BY data", (de or "", ate or "9999")):
+        contas, parcelas, cartoes, investido = (None if (r["data"], parte) in faltou else r[parte]
+                                                for parte in ("contas", "parcelas", "cartoes", "investido"))
+        dividas = None if None in (parcelas, cartoes) else parcelas + cartoes
+        soma = None if None in (contas, investido) else contas + investido
+        pontos.append({"data": r["data"], "contas": contas, "dividas": dividas, "investido": investido, "total": soma,
+                       "liquido": None if None in (soma, dividas) else soma - dividas})
+    return _ultimos([p for p in pontos if p[serie] is not None], passo, lambda p: p["data"])

@@ -194,7 +194,9 @@
       },
       xAxis: {
         type: 'category', data: d.eixo, boundaryGap: false, axisTick: { show: false },
-        axisLine: { lineStyle: { color: cor('linha') } }, axisLabel: rotulo({ margin: 12, ...escolherRotulos(d.eixo, largura - 60, false, d.passo) }),
+        axisLine: { lineStyle: { color: cor('linha') } }, axisLabel: rotulo({
+          margin: 12, alignMaxLabel: d.passo === 'ano' ? null : 'right',      // o último dia não corta na borda
+          ...escolherRotulos(d.eixo, largura - 60, false, d.passo) }),
       },
       yAxis: {
         type: 'value', scale: true, splitNumber: 4, splitLine: { lineStyle: { color: cor('linha') } },

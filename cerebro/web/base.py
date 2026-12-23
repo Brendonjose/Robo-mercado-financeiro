@@ -166,22 +166,5 @@ templates.env.filters.update(
     brl=brl, brl_s=lambda c: brl(c, sinal=True), data=data_br, pct=_pct, dinheiro=dinheiro, com_valores=com_valores,
     cartao=fin.cartao_por_extenso,
     mes=mes_por_extenso, mes_curto=lambda m: MESES[int(m[5:7]) - 1][:3],
-    reais=lambda r: brl(round((r or 0) * 100)),     # valores em reais (float) do robô
     digitado=lambda c: "" if c is None else brl(c).replace("−", "-").replace("R$ ", ""))     # para campo de formulário
 templates.env.globals.update(estatico=estatico, icone=icone, situacao=situacao)
-
-
-def curva_svg(valores: list[float], largura: int = 640, altura: int = 140) -> str:
-    """Linha simples em SVG (gerada no servidor, sem JavaScript). Linha tracejada = valor inicial."""
-    if len(valores) < 2:
-        return ""
-    lo, hi = min(valores), max(valores)
-    hi = hi if hi > lo else lo + 1
-    def y(v): return altura - 6 - (v - lo) / (hi - lo) * (altura - 12)
-    passo = largura / (len(valores) - 1)
-    pts = " ".join(f"{i * passo:.1f},{y(v):.1f}" for i, v in enumerate(valores))
-    cor = "var(--positivo)" if valores[-1] >= valores[0] else "var(--negativo)"
-    return (f'<svg viewBox="0 0 {largura} {altura}" width="100%" height="{altura}" preserveAspectRatio="none" '
-            f'role="img" aria-label="Curva de capital"><line x1="0" x2="{largura}" y1="{y(valores[0]):.1f}" '
-            f'y2="{y(valores[0]):.1f}" stroke="var(--linha)" stroke-dasharray="4 4"/><polyline points="{pts}" '
-            f'fill="none" stroke="{cor}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>')

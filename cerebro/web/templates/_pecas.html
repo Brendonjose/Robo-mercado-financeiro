@@ -41,8 +41,8 @@
 {% macro periodo(periodos, p, de='', ate='', padrao='1a') %}
 {{ chips('p', periodos, p, 'Período') }}
 <div class="datas" data-so-se="p=datas" data-padrao="{{ padrao }}"{% if p != 'datas' %} hidden{% endif %}>
-  <label>De <input type="date" name="de" value="{{ de }}"></label>
-  <label>Até <input type="date" name="ate" value="{{ ate }}"></label>
+  <label>De <input type="date" max="2100-12-31" name="de" value="{{ de }}"></label>
+  <label>Até <input type="date" max="2100-12-31" name="ate" value="{{ ate }}"></label>
 </div>
 {% endmacro %}
 

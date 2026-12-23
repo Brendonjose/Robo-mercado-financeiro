@@ -226,7 +226,7 @@ def _carregar(con) -> dict:
             depois = [m for (c, m), f in faturas.items() if c == conta_id and m > mes
                       and any(t["id"] != meu for t in f["pago_por"])]
             if depois:
-                fat["desfazer_antes"] = f"Para desfazer, desfaça antes a fatura de {_mes_br(max(depois))} deste cartão."
+                fat["desfazer_antes"] = _desfazer_antes(faturas[conta_id, max(depois)], max(depois), meu)
 
     # o que tem de ser pago primeiro: parcela e fatura só se pagam em ordem
     primeira: dict[tuple[str, int], dict] = {}
@@ -402,6 +402,16 @@ def _dividas(base: dict) -> tuple[dict, dict[int, int]]:
 
 
 # ---------------------------------------------------------------- pagar e desfazer
+def _desfazer_antes(seguinte: dict, mes: str, meu: int) -> str:
+    """O que tirar primeiro: a fatura seguinte paga pelo "Paguei" ou, sem ele, a transferência digitada."""
+    if "pagamento_id" in seguinte:
+        return f"Para desfazer, desfaça antes a fatura de {_mes_br(mes)} deste cartão."
+    dias = [f"{d[8:10]}/{d[5:7]}" for d in sorted(t["data"] for t in seguinte["pago_por"] if t["id"] != meu)]
+    quais = f"a transferência de {dias[0]}" if len(dias) == 1 else f"as transferências de {', '.join(dias[:-1])} e {dias[-1]}"
+    return (f"Para desfazer, apague antes {quais} que {'pagou' if len(dias) == 1 else 'pagaram'} "
+            f"a fatura de {_mes_br(mes)} deste cartão.")
+
+
 def _mes_br(mes: str) -> str:
     return f"{mes[5:7]}/{mes[:4]}"
 

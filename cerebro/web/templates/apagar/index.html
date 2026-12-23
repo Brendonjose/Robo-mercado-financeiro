@@ -17,7 +17,7 @@
     {% set da_conta = contas|selectattr('id', 'equalto', i.conta_id)|list %}
     {% set usa_a_dela = da_conta and i.origem != 'fatura' and (i.origem == 'fixa' or da_conta[0].tipo != 'cartao') %}
     {{ f.conta('conta_id', 'Saiu da conta', contas, i.conta_id if usa_a_dela else conta_padrao, cartoes=i.origem == 'fixa') }}
-    <label class="campo"><span>Dia do pagamento</span><input type="date" name="data" value="{{ hoje }}" required></label>
+    <label class="campo"><span>Dia do pagamento</span><input type="date" max="2100-12-31" name="data" value="{{ hoje }}" required></label>
     <button class="botao">Salvar pagamento</button>
     {% if i.origem == 'fixa' %}<a class="painel-link" href="/apagar/fixas/{{ i.ref_id }}?mes={{ i.mes }}#valor">O valor deste mês é outro</a>{% endif %}
   </form>
