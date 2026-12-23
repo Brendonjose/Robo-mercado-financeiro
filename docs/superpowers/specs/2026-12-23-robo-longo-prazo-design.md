@@ -1,6 +1,6 @@
 # Robô de longo prazo: desenho
 
-Data: 23/12/2026. Situação: aguardando aprovação do Brendon.
+Data: 23/12/2026. Situação: aprovado pelo Brendon em 23/12/2026.
 Marcação: **[B]** = decidido pelo Brendon. **[C]** = escolha do Claude, para o Brendon conferir.
 
 ## 1. Para quê
@@ -120,7 +120,7 @@ Se duas linhas servem, vale a **pior**. "Sem dados" vem antes de todas, menos qu
 - Essencial sem dado: o selo não passa de 🟡.
 - Lucro, patrimônio ou EBITDA negativo **reprova** os itens que dependem dele. Caixa maior que a dívida passa no item dívida.
 
- Selo e nota (percentual de itens) ficam gravados por dia, para mostrar mudança.
+Selo e nota (percentual de itens) ficam gravados por dia, para mostrar mudança.
 
 O índice de Basileia dos bancos (folga de capital) aparece se houver fonte oficial grátis. Não entra no selo da primeira versão. [C]
 
@@ -176,7 +176,7 @@ Tamanhos dos textos são estimativa, a medir no primeiro mês. O envio em lote c
 | Preço e volume | COTAHIST da B3 e Yahoo | Hoje a coleta guarda só ações. **Falta incluir FIIs**, com histórico |
 | Dividendos | Yahoo (já usado no site) | O campo pronto de rendimento do Yahoo erra; calcular pelos pagamentos |
 | Fatos relevantes: lista | CVM, dados abertos | Parece **semanal** |
-| Fatos relevantes: PDF | site RAD da CVM | **Não testado:** bloqueado no ambiente de desenvolvimento |
+| Fatos relevantes: PDF | site RAD da CVM | Conferido em 23/12/2026: baixa normalmente |
 
 - **Universo:** ações e FIIs da B3 que passam no piso de negociação, mais tudo o que está na carteira. BDR da carteira aparece com "sem dados".
 - **Atraso de fatos:** a tela mostra "fatos até DD/MM". Aviso no mesmo dia só entra se uma fonte oficial grátis for confirmada; não é promessa da primeira versão.
