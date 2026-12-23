@@ -23,7 +23,7 @@ class Objetivo:
     """None = tanto faz. dy_min (por ano) e roe_min em fração: 0.08 = 8%."""
 
     mes: str                    # AAAA-MM
-    setor: str | None
+    setor: str | None           # nome oficial, ou vários juntos por busca.juntar_setores
     tipo: str                   # acoes | fiis | ambos
     dy_min: float | None
     pl_max: float | None        # não se aplica a FII
@@ -112,7 +112,7 @@ def _filtros_que_zeram(o: Objetivo, selos: list[dict], analise: dict | None, lim
     acoes = replace(livre, tipo="acoes")
     frases = []
     if o.setor is not None:
-        frases.append((replace(livre, setor=o.setor), f"é do setor {o.setor}"))
+        frases.append((replace(livre, setor=o.setor), f"é do setor {' ou '.join(busca.setores_pedidos(o))}"))
     if o.o_que_falta:
         frases.append((replace(livre, o_que_falta=True), "preenche o que falta na carteira"))
     if o.dy_min is not None:

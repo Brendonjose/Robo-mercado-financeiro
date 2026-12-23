@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from cerebro.longo_prazo import objetivo
+from cerebro.longo_prazo import busca, objetivo
 from cerebro.longo_prazo.objetivo import Objetivo
 from comum import pessoal_db
 from tests.test_busca import selo
@@ -82,6 +82,13 @@ def test_dois_filtros_que_so_juntos_nao_deixam_nada():
     selos = [selo("AAAA3", pl=6, roe=0.10), selo("BBBB3", pl=20, roe=0.30)]
     dentro, porque = objetivo.dentro_da_meta(replace(QUALQUER, pl_max=10, roe_min=0.2), selos)
     assert not dentro and "juntos" in porque
+
+
+def test_varios_setores_guardados_e_ditos_por_extenso(con):
+    pedido = replace(QUALQUER, setor=busca.juntar_setores(["Bancos", "Seguridade"]))
+    objetivo.gravar(con, pedido)
+    assert objetivo.atual(con, "2026-12") == pedido
+    assert "Bancos ou Seguridade" in objetivo.dentro_da_meta(pedido, [selo("AAAA3")])[1]
 
 
 def test_so_passa_quem_nao_e_aprovada_fica_fora():

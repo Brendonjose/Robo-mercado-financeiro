@@ -117,6 +117,12 @@ def _passou(ativos: dict[str, float], setores: dict[str, float], lim: dict) -> l
                           {"parte": v, "limite": lim["setor_max"]}) for s, v in setores.items()]
 
 
+def passou_do_limite(analise: dict, ticker: str, setor: str) -> bool:
+    """O ativo ou o setor dele está na lista `passou`? Reconhece pelo começo do título."""
+    inicios = tuple(banco.sem_acento(t) + ": " for t in (ticker, f"Setor {setor}"))
+    return any(banco.sem_acento(i["titulo"]).startswith(inicios) for i in analise["passou"])
+
+
 # ---------- o que piorou ----------
 
 def _caiu(antes: str, agora: str) -> bool:

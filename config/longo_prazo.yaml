@@ -47,7 +47,8 @@ carteira:
   # Sem isso, carteira vazia ou pequena nunca poderia comprar: a primeira compra seria 100% dela.
   patrimonio_min_limites: 5000
   setores_classicos:             # setores que costumam pagar dividendos: trechos do nome na CVM
-    bancos: [banco]
+                                 # (valem também para entender o setor que o Brendon digita)
+    bancos: [banco, bancari]
     energia elétrica: [energia eletrica]
     saneamento: [saneamento]
     seguros: [seguro, seguradora, seguridade]

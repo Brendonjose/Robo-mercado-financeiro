@@ -200,9 +200,15 @@ def test_limite_ja_estourado_so_bloqueia_aquele():
 
 def test_carteira_vazia_ou_pequena_usa_o_piso():
     assert sum(c.total for c in sugerir([selo("AAAA3")], patrimonio=0)) == 50000        # 15% de R$ 5.000 = 750
-    analise = {**VAZIA, "por_ativo": {"AAAA3": 1.0}, "por_setor": {"Alimentos": 1.0}}
-    assert sugerir([selo("AAAA3")], analise=analise, patrimonio=60_000)[0].total == 15_000
-    assert sugerir([selo("AAAA3")], analise=analise, patrimonio=75_000) == []
+    analise = {**VAZIA, "por_ativo": {"AAAA3": 0.10}, "por_setor": {"Alimentos": 0.10}}
+    assert sugerir([selo("AAAA3")], analise=analise, patrimonio=60_000)[0].total == 50_000
+
+
+@pytest.mark.parametrize("titulo", ["AAAA3: 40% da carteira", "Setor Alimentos: 40% da carteira"])
+def test_o_que_a_analise_diz_que_passou_nunca_e_sugerido_nem_com_o_piso(titulo):
+    analise = {**VAZIA, "passou": [{"titulo": titulo, "texto": "", "numeros": {}}]}
+    selos = [selo("AAAA3"), selo("AAAB3", setor="Papel")]
+    assert codigos(sugerir(selos, analise=analise, patrimonio=60_000)) == ["AAAB3"]
 
 
 def test_setor_desconhecido_nao_e_sugerido():
@@ -228,3 +234,40 @@ def test_prefere_quem_ajuda_na_meta_que_esta_baixa():
 def test_uma_compra_so_por_empresa():
     compras = sugerir([selo("AAAA3", nota=1.0), selo("AAAA4"), selo("AAAA11"), selo("BBBB3")])
     assert codigos(compras) == ["AAAA3", "BBBB3"]
+
+
+# ---------- setor digitado ----------
+
+NOMES = ("Bancos", "Intermediação Financeira", "Energia Elétrica", "Emp. Adm. Part. - Energia Elétrica",
+         "Petróleo e Gás", "Saneamento, Serv. Água e Gás", "Seguradoras e Corretoras", "Seguridade", "Metalurgia e Siderurgia",
+         "Telecomunicações", "Energia Solar", None)
+OFICIAIS = [selo(f"{chr(65 + i) * 4}3", setor=n) for i, n in enumerate(NOMES)] + [selo("FUNA11", tipo="fii")]
+
+
+@pytest.mark.parametrize("texto,nomes", [
+    ("setor bancário", ["Bancos"]), ("Bancos", ["Bancos"]), ("empresas do setor de banco", ["Bancos"]),
+    ("energia", ["Energia Elétrica", "Energia Solar"]), ("ENERGIA ELETRICA", ["Energia Elétrica"]),
+    ("Emp. Adm. Part. - Energia Elétrica", ["Energia Elétrica"]),
+    ("saneamento", ["Saneamento, Serv. Água e Gás"]), ("gás", ["Petróleo e Gás", "Saneamento, Serv. Água e Gás"]),
+    ("seguro", ["Seguradoras e Corretoras", "Seguridade"]), ("seguradoras", ["Seguradoras e Corretoras", "Seguridade"]),
+    ("Seguridade", ["Seguridade", "Seguradoras e Corretoras"]),         # o nome exato vem primeiro
+    ("telecomunicação", ["Telecomunicações"]), ("telecom", ["Telecomunicações"]),
+    ("fundos imobiliários", ["Fundos imobiliários"]), ("fundo imobiliario", ["Fundos imobiliários"]),
+    ("FIIs", ["Fundos imobiliários"]),
+    ("turismo", []), ("", []), ("setor de empresas", []), ("sem setor", []), ("e", []), ("ban", []),
+])
+def test_achar_setor(texto, nomes):
+    assert busca.achar_setor(texto, OFICIAIS) == nomes
+
+
+def test_achar_setor_so_devolve_o_que_existe_nos_selos():
+    assert busca.achar_setor("bancos", [selo("AAAA3")]) == []
+    assert busca.achar_setor("fundos imobiliários", [selo("AAAA3")]) == []
+
+
+def test_pedido_com_varios_setores_aceita_qualquer_um():
+    pedido = replace(QUALQUER, setor=busca.juntar_setores(busca.achar_setor("seguro", OFICIAIS)))
+    assert codigos(busca.filtrar(pedido, OFICIAIS, VAZIA)) == ["GGGG3", "HHHH3"]
+    assert busca.mais_proximos(pedido, OFICIAIS)[0]["faltou"] == [
+        "O setor é Bancos; você pediu Seguradoras e Corretoras ou Seguridade"]
+    assert busca.juntar_setores([]) is None

@@ -7,6 +7,7 @@ Sem dado nunca passa num filtro pedido nem vira sugestão.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,10 @@ if TYPE_CHECKING:
     from cerebro.longo_prazo.objetivo import Objetivo
 
 SEM_DADO = math.inf         # distância de quem não tem o dado: o mais longe possível
+ENTRE_SETORES = " | "       # Objetivo.setor pode ter vários nomes oficiais num texto só
+PALAVRAS_SOLTAS = {"setor", "empresa", "de", "do", "da", "dos", "das", "e", "o", "a", "os", "as"}
+PLURAIS = (("oes", "ao"), ("ais", "al"), ("eis", "el"), ("res", "r"), ("ns", "m"), ("s", ""))
+LETRAS_MIN = 4              # "telecom" já acha "Telecomunicações"; menos letras que isso só valem se a palavra for igual
 RAIZ_DO_CODIGO = 4          # TAEE3, TAEE4 e TAEE11 são a mesma empresa
 AUSENTES = (regras.FALTA_ACOES, regras.FALTA_FII, regras.FALTA_CLASSICOS)
 MOTIVOS = {regras.FALTA_ACOES: "a carteira ainda não tem ações",
@@ -75,6 +80,54 @@ def _ausentes_pedidos(o: Objetivo, analise: dict | None) -> list[str]:
     return [t for t in _lacunas(analise) if t in AUSENTES and t not in fora]
 
 
+# ---------- setor ----------
+
+def juntar_setores(nomes: list[str]) -> str | None:
+    """Vários nomes oficiais no formato de Objetivo.setor. Lista vazia = None (tanto faz)."""
+    return ENTRE_SETORES.join(nomes) or None
+
+
+def setores_pedidos(o: Objetivo) -> list[str]:
+    return [regras.nome_do_setor(n) for n in (o.setor or "").split(ENTRE_SETORES.strip()) if n.strip()]
+
+
+def _singular(palavra: str) -> str:
+    if len(palavra) >= LETRAS_MIN:
+        for plural, singular in PLURAIS:
+            if palavra.endswith(plural):
+                return palavra.removesuffix(plural) + singular
+    return palavra
+
+
+def _palavras(texto: str) -> list[str]:
+    """'Setor de Bancos' -> ['banco']."""
+    palavras = [_singular(p) for p in re.findall(r"[a-z0-9]+", sem_acento(texto))]
+    return [p for p in palavras if p not in PALAVRAS_SOLTAS]
+
+
+def _contem(nome: str, procuradas: list[str]) -> bool:
+    """Todas as palavras procuradas estão no nome, inteiras ou pelo começo?"""
+    do_nome = _palavras(nome)
+    return all(any(n == p or (len(p) >= LETRAS_MIN and n.startswith(p)) for n in do_nome) for p in procuradas)
+
+
+def achar_setor(texto: str, selos: list[dict]) -> list[str]:
+    """Nomes oficiais, entre os setores dos selos, que combinam com o que a pessoa escreveu.
+
+    O nome exato vem primeiro. Os setores clássicos do yaml valem como sinônimos: "seguro" acha "Seguradoras"."""
+    procuradas = _palavras(regras.nome_do_setor(texto)) if texto.strip() else []
+    if procuradas == ["fii"]:
+        procuradas = _palavras(regras.SETOR_FII)
+    if not procuradas:
+        return []
+    escrito = " ".join(procuradas)
+    classicos = {nome: trechos for nome, trechos in carregar_limites()["carteira"]["setores_classicos"].items()
+                 if _contem(nome, procuradas) or any(sem_acento(t) in escrito for t in trechos)}
+    oficiais = {sem_acento(n): n for n in map(regras.setor_do_selo, selos) if n != regras.SEM_SETOR}
+    achados = [n for n in oficiais.values() if _contem(n, procuradas) or regras.tem_classico({n}, classicos)]
+    return sorted(achados, key=lambda n: (_palavras(n) != procuradas, sem_acento(n)))
+
+
 # ---------- filtros ----------
 
 def _do_tipo(o: Objetivo, s: dict) -> bool:
@@ -103,10 +156,9 @@ def _pl(ind: dict, pedido: float | None) -> list[_Falta]:
 
 def _o_que_faltou(o: Objetivo, s: dict, ausentes: list[str], limites: dict) -> list[_Falta]:
     ind, setor, faltou = s["indicadores"], regras.setor_do_selo(s), []
-    if o.setor is not None:
-        pedido = regras.nome_do_setor(o.setor)
-        if sem_acento(setor) != sem_acento(pedido):
-            faltou.append(_Falta(f"O setor é {setor}; você pediu {pedido}", 1, escolha=True))
+    pedidos = setores_pedidos(o)
+    if pedidos and sem_acento(setor) not in map(sem_acento, pedidos):
+        faltou.append(_Falta(f"O setor é {setor}; você pediu {' ou '.join(pedidos)}", 1, escolha=True))
     if ausentes and not any(_preenche(s, t, limites) for t in ausentes):
         faltou.append(_Falta("Não é de um tipo ou setor que preenche o que falta na carteira", 1, escolha=True))
     faltou += _minimo("Dividendo", ind.get("dy_12m"), o.dy_min)
@@ -232,7 +284,8 @@ def sugerir(o: Objetivo, passaram: list[dict], analise: dict, limites: dict, pat
     só tem percentuais. Divide em mais de uma compra só se cada uma tiver um valor que faça diferença."""
     alvo = limites["objetivo"]
     candidatos = [s for s in passaram if s["nivel"] == "aprovada" and _centavos(s)
-                  and regras.setor_do_selo(s) != regras.SEM_SETOR]      # sem o setor não dá para conferir o limite
+                  and regras.setor_do_selo(s) != regras.SEM_SETOR       # sem o setor não dá para conferir o limite
+                  and not regras.passou_do_limite(analise, s["ticker"], regras.setor_do_selo(s))]
     minimo = round(100 * alvo["compra_min"])
     tentativas = [(n, minimo) for n in range(alvo["compras_max"], 0, -1)] + [(1, 1)]
     for quantas, piso in tentativas:

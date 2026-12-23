@@ -256,3 +256,15 @@ def test_queda_sem_item_novo_mostra_o_que_nao_passa_hoje(con):
     r = _analisar(con, [_selo("AAAA3", nivel="sem_dados", itens=[_item("sem_dado", "sem dado")])],
                   selos_antes=[_selo("AAAA3", nivel="quase", itens=[_item("reprovou")])])
     assert "Dívida: sem dado" in r["piorou"][0]["texto"]
+
+
+def test_o_que_passou_do_limite_e_reconhecido_pelo_ativo_e_pelo_setor(con):
+    for t, v in (("AAAA3", 160), ("BBBB3", 150), ("CCCC3", 100)):
+        _tem(con, t, v)
+    _tem(con, "TESOURO IPCA+ 2035", 590, "Renda fixa")
+    r = _analisar(con, [_selo("AAAA3"), _selo("BBBB3", "Bancos"), _selo("CCCC3", "BANCOS: outros")])
+    assert analise.passou_do_limite(r, "AAAA3", "Alimentos") and not analise.passou_do_limite(r, "AAAA4", "Alimentos")
+    assert not analise.passou_do_limite(r, "BBBB3", "Bancos")
+    _tem(con, "DDDD3", 300)
+    r = _analisar(con, [_selo("AAAA3", "Papel"), _selo("DDDD3", "Papel")])
+    assert analise.passou_do_limite(r, "NOVA3", "PAPEL") and not analise.passou_do_limite(r, "NOVA3", "Papelaria")
