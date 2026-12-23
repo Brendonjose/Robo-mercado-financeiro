@@ -18,11 +18,28 @@ SETOR_FII = banco.NOMES_TIPO["FII"]
 RENDA_FIXA = "Renda fixa"
 TIPO_DO_SELO = {"comum": "Ações", "financeira": "Ações", "fii": "FII"}
 PREFIXO_CVM = "Emp. Adm. Part. - "      # holding: "Emp. Adm. Part. - Energia Elétrica" é energia elétrica
+# títulos do que falta: a estratégia e a busca do mês (busca.py) reconhecem a falta por eles
+FALTA_DIVIDENDOS = "Dividendos abaixo da meta"
+FALTA_CRESCIMENTO = "Crescimento abaixo da meta"
+FALTA_ACOES = "Nenhuma ação"
+FALTA_FII = "Nenhum fundo imobiliário"
+FALTA_CLASSICOS = "Setores que costumam pagar dividendos"
 NOME_NIVEL = dict(zip(NIVEIS, ("Aprovada", "Quase lá", "Atenção", "Fora", "Sem dados")))
 
 
 def _item(titulo: str, texto: str, numeros: dict) -> dict:
     return {"titulo": titulo, "texto": texto, "numeros": numeros}
+
+
+def nome_do_setor(setor: str | None) -> str:
+    """O setor da CVM sem o prefixo de holding; vazio vira "Sem setor"."""
+    setor = (setor or "").strip().removeprefix(PREFIXO_CVM)
+    return SEM_SETOR if not setor or banco.sem_acento(setor).startswith("sem setor") else setor
+
+
+def setor_do_selo(selo: dict) -> str:
+    """FIIs contam como um setor só."""
+    return SETOR_FII if selo["tipo"] == "fii" else nome_do_setor(selo.get("setor"))
 
 
 def _tipo_e_setor(p: carteira.Posicao, selo: dict | None) -> tuple[str, str]:
@@ -31,8 +48,7 @@ def _tipo_e_setor(p: carteira.Posicao, selo: dict | None) -> tuple[str, str]:
         return tipo, SETOR_FII
     if tipo == RENDA_FIXA:
         return tipo, RENDA_FIXA
-    setor = ((selo or {}).get("setor") or "").strip().removeprefix(PREFIXO_CVM)
-    return tipo, SEM_SETOR if not setor or banco.sem_acento(setor).startswith("sem setor") else setor
+    return tipo, nome_do_setor((selo or {}).get("setor"))
 
 
 def _partes(valores: dict[str, int], total: int) -> dict[str, float]:
@@ -42,36 +58,36 @@ def _partes(valores: dict[str, int], total: int) -> dict[str, float]:
 
 # ---------- o que falta ----------
 
-def _abaixo_da_meta(nome: str, atual: float | None, meta: float, periodo: str) -> list[dict]:
+def _abaixo_da_meta(titulo: str, atual: float | None, meta: float, periodo: str) -> list[dict]:
     # compara com as casas que a tela mostra, para não dizer "0,8%, abaixo da meta de 0,8%"
     if atual is None or round(atual, 4) >= meta:
         return []
-    return [_item(f"{nome} abaixo da meta",
+    return [_item(titulo,
                   f"Está em {_pct(atual)} {periodo}. A meta é {_pct(meta)}: faltam {_pct(meta - atual)}.",
                   {"atual": atual, "meta": meta, "falta": meta - atual})]
 
 
-def _tem_classico(setores: set[str], classicos: dict) -> bool:
+def tem_classico(setores: set[str], classicos: dict) -> bool:
     trechos = [banco.sem_acento(t) for lista in classicos.values() for t in lista]
     return any(t in banco.sem_acento(s) for s in setores for t in trechos)
 
 
 def _falta(medidas: dict, tipos: list[str], setores_acoes: list[str], limites: dict) -> list[dict]:
     alvo = limites["metas"]
-    itens = _abaixo_da_meta("Dividendos", medidas["dividendo_mes"], alvo["dividendo_mes"], "ao mês")
-    itens += _abaixo_da_meta("Crescimento", medidas["crescimento_12m"], alvo["crescimento_min"], "em 12 meses")
+    itens = _abaixo_da_meta(FALTA_DIVIDENDOS, medidas["dividendo_mes"], alvo["dividendo_mes"], "ao mês")
+    itens += _abaixo_da_meta(FALTA_CRESCIMENTO, medidas["crescimento_12m"], alvo["crescimento_min"], "em 12 meses")
     if "Ações" not in tipos:
-        itens.append(_item("Nenhuma ação", "A carteira não tem ações.", {"quantidade": 0}))
+        itens.append(_item(FALTA_ACOES, "A carteira não tem ações.", {"quantidade": 0}))
     if "FII" not in tipos:
-        itens.append(_item("Nenhum fundo imobiliário", "A carteira não tem fundos imobiliários (FIIs).",
+        itens.append(_item(FALTA_FII, "A carteira não tem fundos imobiliários (FIIs).",
                            {"quantidade": 0}))
     classicos = limites["carteira"]["setores_classicos"]
-    if not _tem_classico(set(setores_acoes), classicos):
+    if not tem_classico(set(setores_acoes), classicos):
         texto = f"Não achei na carteira nenhum destes setores: {', '.join(classicos)}."
         sem_setor = setores_acoes.count(SEM_SETOR)
         if sem_setor:
             texto += f" Ações sem setor conhecido: {sem_setor}; alguma delas pode ser de um desses."
-        itens.append(_item("Setores que costumam pagar dividendos", texto,
+        itens.append(_item(FALTA_CLASSICOS, texto,
                            {"quantidade": 0, "sem_setor": sem_setor}))
     return itens[:MAXIMO_FALTA]
 
@@ -157,14 +173,14 @@ def _estrategia(medidas: dict, tipos: list[str], falta: list[dict], acima: list[
     ausentes = [nome for tipo, nome in (("Ações", "ações"), ("FII", "fundos imobiliários")) if tipo not in tipos]
     if ausentes:
         frases.append(f"Mande os próximos aportes primeiro para {' e '.join(ausentes)}, que a carteira ainda não tem.")
-    if "Setores que costumam pagar dividendos" in titulos:
+    if FALTA_CLASSICOS in titulos:
         frases.append("Nas próximas ações, comece por setores que costumam pagar dividendos: "
                       f"{', '.join(lim['setores_classicos'])}.")
-    if "Dividendos abaixo da meta" in titulos:
+    if FALTA_DIVIDENDOS in titulos:
         frases.append("Para subir os dividendos, prefira nos próximos aportes ativos com selo Aprovada que pagam "
                       f"mais de {_pct(12 * alvo['dividendo_mes'])} ao ano. Desconfie de quem paga acima de "
                       f"{_pct(limites['alerta_dy_max'])}.")
-    if "Crescimento abaixo da meta" in titulos:
+    if FALTA_CRESCIMENTO in titulos:
         frases.append("Para a carteira crescer mais, prefira nos próximos aportes empresas com selo Aprovada, "
                       "lucro crescendo e preço abaixo do preço justo.")
     if acima:

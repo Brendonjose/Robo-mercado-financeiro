@@ -43,11 +43,22 @@ metas:
 carteira:
   ativo_max: 0.15                # parte da carteira num ativo só (renda fixa não tem limite)
   setor_max: 0.30                # parte da carteira num setor só; FIIs contam como um setor
+  # Os limites contam sobre a carteira já com a compra, ou sobre este valor em reais, o que for maior.
+  # Sem isso, carteira vazia ou pequena nunca poderia comprar: a primeira compra seria 100% dela.
+  patrimonio_min_limites: 5000
   setores_classicos:             # setores que costumam pagar dividendos: trechos do nome na CVM
     bancos: [banco]
     energia elétrica: [energia eletrica]
     saneamento: [saneamento]
     seguros: [seguro, seguradora, seguridade]
+
+# Objetivo do mês e compras sugeridas (desenho, seções 3.1 e 3.2)
+objetivo:
+  dy_min: 0.06                   # dividendo pedido abaixo disso ajuda pouco na renda
+  dy_max: 0.15                   # acima disso costuma ser armadilha
+  valor_padrao: 500              # em reais, enquanto não houver pedido
+  compras_max: 3                 # compras sugeridas por mês
+  compra_min: 100                # em reais: só divide o dinheiro se cada compra tiver pelo menos isso
 
 # Porta de entrada: quanto o papel precisa negociar para ser avaliado (desenho, seção 4.1)
 negociacao:

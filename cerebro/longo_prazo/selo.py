@@ -24,9 +24,13 @@ OUTROS = ("anos_com_dividendo_min", "meses_pagos_min", "payout_max_comum",
           "payout_max_financeira", "divida_ebitda_max", "pvp_min", "pvp_max",
           "alerta_divida_ebitda")
 
-# seções de metas e carteira (desenho, seções 2 e 3.3); os números são todos fração
+# seções de metas, carteira e objetivo do mês (desenho, seções 2 e 3): campos em fração
 SECOES = {"metas": ("dividendo_mes", "crescimento_min", "crescimento_max", "inflacao"),
-          "carteira": ("ativo_max", "setor_max")}
+          "carteira": ("ativo_max", "setor_max"),
+          "objetivo": ("dy_min", "dy_max")}
+# campos das mesmas seções em reais ou em quantidade
+SECOES_OUTROS = {"carteira": ("patrimonio_min_limites",),
+                 "objetivo": ("valor_padrao", "compra_min", "compras_max")}
 
 NOMES = {
     "dividendos": ("Dividendos em 12 meses", "Quanto o papel pagou em relação ao preço de hoje."),
@@ -59,7 +63,7 @@ class Selo:
 
 
 def _problemas_secoes(dados: dict) -> list[str]:
-    """Confere as seções metas e carteira."""
+    """Confere as seções metas, carteira e objetivo."""
     problemas = []
     for secao, campos in SECOES.items():
         valores = dados.get(secao)
@@ -68,10 +72,16 @@ def _problemas_secoes(dados: dict) -> list[str]:
             continue
         problemas += [f"{secao}.{c} precisa ser um número maior que zero e no máximo 1 (15% se escreve 0.15)"
                       for c in campos if type(valores.get(c)) not in (int, float) or not 0 < valores[c] <= 1]
+        problemas += [f"{secao}.{c} precisa ser um número maior que zero" for c in SECOES_OUTROS.get(secao, ())
+                      if type(valores.get(c)) not in (int, float) or not valores[c] > 0]
     if problemas:
         return problemas
     if dados["metas"]["crescimento_min"] >= dados["metas"]["crescimento_max"]:
         problemas.append("metas.crescimento_min precisa ser menor que metas.crescimento_max")
+    if dados["objetivo"]["dy_min"] >= dados["objetivo"]["dy_max"]:
+        problemas.append("objetivo.dy_min precisa ser menor que objetivo.dy_max")
+    if type(dados["objetivo"]["compras_max"]) is not int:
+        problemas.append("objetivo.compras_max precisa ser um número inteiro")
     setores = dados["carteira"].get("setores_classicos")
     if not (isinstance(setores, dict) and setores and all(
             isinstance(trechos, list) and trechos and all(isinstance(t, str) and t.strip() for t in trechos)

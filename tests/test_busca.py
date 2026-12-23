@@ -1,0 +1,230 @@
+"""Busca do mês: filtros, os mais próximos e as compras sugeridas. Dados inventados."""
+
+from dataclasses import replace
+
+import pytest
+
+from cerebro.longo_prazo import busca
+from cerebro.longo_prazo.objetivo import Objetivo
+from cerebro.longo_prazo.selo import carregar_limites
+
+LIMITES = carregar_limites()
+QUALQUER = Objetivo("2026-12", None, "ambos", None, None, None, 50000)
+CARTEIRA = 1_000_000        # centavos: R$ 10 mil
+VAZIA = {"falta": [], "passou": [], "piorou": [], "por_ativo": {}, "por_setor": {}}
+
+
+def selo(ticker, nivel="aprovada", nota=0.9, tipo="comum", setor="Alimentos", dy=0.08, pl=8.0, roe=0.2,
+         preco=10.0, itens=(), **indicadores):
+    if tipo == "fii":
+        pl, roe = None, None
+    return {"ticker": ticker, "nome": ticker, "tipo": tipo, "setor": setor, "data": "2026-12-18", "nivel": nivel,
+            "nota": nota, "itens": list(itens), "alertas": [],
+            "indicadores": {"dy_12m": dy, "pl": pl, "roe": roe, "preco": preco, **indicadores}}
+
+
+def falta(*titulos):
+    return {**VAZIA, "falta": [{"titulo": t, "texto": "", "numeros": {}} for t in titulos]}
+
+
+def codigos(itens):
+    return [i["ticker"] if isinstance(i, dict) else i.ticker for i in itens]
+
+
+def sugerir(selos, o=QUALQUER, analise=VAZIA, patrimonio=CARTEIRA, limites=LIMITES):
+    compras = busca.sugerir(o, busca.filtrar(o, selos, analise), analise, limites, patrimonio)
+    # vale para todos os casos
+    assert len(compras) <= 3 and sum(c.total for c in compras) <= o.valor
+    for c in compras:
+        assert type(c.cotas) is int and c.cotas >= 1 and type(c.total) is int
+        assert c.total == c.cotas * round(c.preco * 100)
+        assert c.motivo and "vend" not in c.motivo.lower()
+    return compras
+
+
+# ---------- filtrar ----------
+
+def test_ordem_nivel_nota_dividendo():
+    selos = [selo("SEMD3", "sem_dados", None), selo("FORA3", "fora", 0.2), selo("QUAS3", "quase", 0.95),
+             selo("APRC3", nota=0.8), selo("APRB3", nota=0.9, dy=0.07), selo("APRA3", nota=0.9, dy=0.09),
+             selo("APRD3", nota=0.9, dy=None), selo("ATEN3", "atencao", 0.5), selo("APRE3", nota=None)]
+    assert codigos(busca.filtrar(QUALQUER, selos, VAZIA)) == [
+        "APRA3", "APRB3", "APRD3", "APRC3", "APRE3", "QUAS3", "ATEN3", "FORA3", "SEMD3"]
+
+
+def test_tipo_e_setor_sem_acento_nem_maiuscula():
+    selos = [selo("ELET3", setor="Emp. Adm. Part. - Energia Elétrica"), selo("LUZZ3", setor="ENERGIA ELETRICA"),
+             selo("BANC4", tipo="financeira", setor="Bancos"), selo("FUNA11", tipo="fii", setor=None),
+             selo("NADA3", setor=None)]
+    acha = lambda **m: set(codigos(busca.filtrar(replace(QUALQUER, **m), selos, VAZIA)))
+    assert acha(setor="energia elétrica") == {"ELET3", "LUZZ3"}
+    assert acha(setor="Emp. Adm. Part. - Energia Elétrica") == {"ELET3", "LUZZ3"}
+    assert acha(setor="fundos imobiliarios") == acha(tipo="fiis") == {"FUNA11"}
+    assert acha(tipo="acoes") == {"ELET3", "LUZZ3", "BANC4", "NADA3"}
+
+
+def test_filtros_na_borda():
+    pedido = replace(QUALQUER, dy_min=0.08, pl_max=8, roe_min=0.2)
+    assert codigos(busca.filtrar(pedido, [selo("AAAA3")], VAZIA)) == ["AAAA3"]
+    for ruim in ({"dy": 0.079}, {"pl": 8.1}, {"roe": 0.19}):
+        assert busca.filtrar(pedido, [selo("AAAA3", **ruim)], VAZIA) == []
+
+
+def test_pl_nao_filtra_fii():
+    pedido = replace(QUALQUER, pl_max=2, roe_min=0.3)
+    assert codigos(busca.filtrar(pedido, [selo("AAAA3"), selo("FUNA11", tipo="fii")], VAZIA)) == ["FUNA11"]
+
+
+def test_sem_dado_nao_passa_em_filtro_pedido():
+    selos = [selo("AAAA3", dy=None, pl=None, roe=None), selo("FUNA11", tipo="fii", dy=None)]
+    assert len(busca.filtrar(QUALQUER, selos, VAZIA)) == 2
+    assert busca.filtrar(replace(QUALQUER, dy_min=0.0), selos, VAZIA) == []
+    assert codigos(busca.filtrar(replace(QUALQUER, pl_max=50), selos, VAZIA)) == ["FUNA11"]
+    assert codigos(busca.filtrar(replace(QUALQUER, roe_min=0.0), selos, VAZIA)) == ["FUNA11"]
+
+
+def test_o_que_falta_filtra_pelo_que_a_carteira_nao_tem():
+    pedido = replace(QUALQUER, o_que_falta=True)
+    selos = [selo("AAAA3"), selo("BANC4", tipo="financeira", setor="Bancos"), selo("FUNA11", tipo="fii")]
+    acha = lambda o, *t: set(codigos(busca.filtrar(o, selos, falta(*t))))
+    assert acha(pedido, "Nenhum fundo imobiliário") == {"FUNA11"}
+    assert acha(pedido, "Setores que costumam pagar dividendos") == {"BANC4"}
+    assert acha(pedido, "Nenhuma ação", "Setores que costumam pagar dividendos") == {"AAAA3", "BANC4"}
+    # nada ausente, ou só ausente num tipo que não foi pedido: não filtra
+    assert acha(pedido, "Dividendos abaixo da meta") == {"AAAA3", "BANC4", "FUNA11"}
+    assert acha(replace(pedido, tipo="acoes"), "Nenhum fundo imobiliário") == {"AAAA3", "BANC4"}
+
+
+# ---------- mais próximos ----------
+
+def test_pl_2_da_zero_e_mostra_5_proximos_com_o_que_faltou():
+    pedido = replace(QUALQUER, tipo="acoes", pl_max=2)
+    selos = [selo(f"AAA{c}3", pl=pl) for c, pl in zip("ABCDEF", (9, 4, 7, 5, 6, 8))]
+    selos += [selo("PREJ3", pl=None, lucro_12m=-5.0), selo("FUNA11", tipo="fii")]
+    assert busca.filtrar(pedido, selos, VAZIA) == []
+    perto = busca.mais_proximos(pedido, selos)
+    assert codigos(perto) == ["AAAB3", "AAAD3", "AAAE3", "AAAC3", "AAAF3"]
+    assert perto[0]["faltou"] == ["P/L está em 4; você pediu no máximo 2"]
+    assert "faltou" not in selos[1]
+    prejuizo = busca.mais_proximos(pedido, selos, n=10)[-1]
+    assert prejuizo["ticker"] == "PREJ3" and "prejuízo" in prejuizo["faltou"][0]
+
+
+def test_proximos_primeiro_o_setor_pedido_e_depois_menos_itens_faltando():
+    pedido = replace(QUALQUER, setor="Bancos", dy_min=0.10, roe_min=0.3)
+    selos = [selo("OUTR3", dy=0.12, roe=0.4), selo("DOIS4", setor="Bancos", dy=0.099, roe=0.29),
+             selo("UMSO4", setor="Bancos", dy=0.05, roe=0.4), selo("SEMD4", setor="Bancos", dy=None, roe=0.4)]
+    perto = busca.mais_proximos(pedido, selos)
+    assert codigos(perto) == ["UMSO4", "SEMD4", "DOIS4", "OUTR3"]
+    assert perto[1]["faltou"] == ["Dividendo sem dado; você pediu no mínimo 10% ao ano"]
+    assert perto[3]["faltou"] == ["O setor é Alimentos; você pediu Bancos"]
+
+
+def test_proximos_nao_traz_quem_passa_e_explica_o_que_falta_na_carteira():
+    pedido = replace(QUALQUER, o_que_falta=True)
+    selos = [selo("AAAA3"), selo("FUNA11", tipo="fii")]
+    perto = busca.mais_proximos(pedido, selos, analise=falta("Nenhum fundo imobiliário"))
+    assert codigos(perto) == ["AAAA3"] and "o que falta" in perto[0]["faltou"][0]
+
+
+# ---------- sugerir ----------
+
+def test_so_sugere_aprovada():
+    selos = [selo(f"{n[:4].upper()}3", n) for n in ("quase", "atencao", "fora", "sem_dados")]
+    assert sugerir(selos) == []
+    assert codigos(sugerir([*selos, selo("AAAA3")])) == ["AAAA3"]
+
+
+def test_nada_bom_da_lista_vazia():
+    assert sugerir([]) == []
+
+
+def test_no_maximo_3():
+    compras = sugerir([selo(f"{c * 4}3", setor=c) for c in "ABCDE"])
+    assert codigos(compras) == ["AAAA3", "BBBB3", "CCCC3"]
+    assert sum(c.total for c in compras) == 50000 and min(c.total for c in compras) >= 10000
+
+
+@pytest.mark.parametrize("valor,quantas", [(30000, 3), (29900, 2), (19900, 1), (5000, 1), (900, 0), (0, 0)])
+def test_so_divide_quando_cada_parte_e_relevante(valor, quantas):
+    selos = [selo(f"{c * 4}3", setor=c) for c in "ABCDE"]
+    assert len(sugerir(selos, replace(QUALQUER, valor=valor))) == quantas
+
+
+def test_total_nunca_passa_do_valor_do_mes():
+    for precos in ((33.33, 47.11, 201.5), (499.99, 0.01, 1), (170, 170, 170), (166.67, 166.67, 166.67), (260, 250, 90)):
+        compras = sugerir([selo(f"{c * 4}3", setor=c, preco=p) for c, p in zip("ABC", precos)])
+        assert compras
+    assert [c.cotas for c in sugerir([selo(f"{c * 4}3", setor=c, preco=166.67) for c in "ABC"])] == [1, 1]
+
+
+def test_cota_mais_cara_que_o_valor_nao_e_sugerida():
+    assert sugerir([selo("CARA3", preco=500.01)]) == []
+    assert codigos(sugerir([selo("CARA3", preco=500.01), selo("BBBB3")])) == ["BBBB3"]
+    assert sugerir([selo("CARA3", preco=500.0)])[0].cotas == 1
+
+
+@pytest.mark.parametrize("preco", [None, 0, -1.0, 0.001, float("nan")])
+def test_sem_preco_nunca_e_sugerida(preco):
+    assert sugerir([selo("AAAA3", preco=preco)]) == []
+
+
+def test_compra_que_estoura_15_ou_30_fica_de_fora():
+    # R$ 10 mil: cada um só tem espaço para menos de uma cota
+    analise = {**VAZIA, "por_ativo": {"AAAA3": 0.149, "BBBB3": 0.05, "DDDD3": 0.10},
+               "por_setor": {"Alimentos": 0.149, "ENERGIA ELETRICA": 0.299, "Outro": 0.10}}
+    selos = [selo("AAAA3", preco=50), selo("BBBB3", setor="Energia Elétrica", preco=50),
+             selo("DDDD3", setor="Outro", preco=50)]
+    assert codigos(sugerir(selos, analise=analise)) == ["DDDD3"]
+
+
+def test_limite_conta_com_a_compra_e_a_borda_exata_ainda_pode():
+    # 1.450 + 50 = 1.500 em 10.000: exatamente 15% depois da compra
+    analise = {**VAZIA, "por_ativo": {"AAAA3": 1450 / 9950}, "por_setor": {"Alimentos": 1450 / 9950}}
+    assert sugerir([selo("AAAA3", preco=50)], analise=analise, patrimonio=995_000)[0].cotas == 1
+    assert sugerir([selo("AAAA3", preco=50.01)], analise=analise, patrimonio=995_000) == []
+
+
+def test_duas_compras_do_mesmo_setor_somam_no_limite():
+    analise = {**VAZIA, "por_setor": {"Alimentos": 0.28}}
+    compras = sugerir([selo("AAAA3"), selo("BBBB3"), selo("CCCC3")], analise=analise)
+    total = sum(c.total for c in compras)
+    assert compras and (280_000 + total) / (CARTEIRA + total) <= 0.30
+
+
+def test_limite_ja_estourado_so_bloqueia_aquele():
+    analise = {**VAZIA, "por_ativo": {"AAAA3": 0.40, "BANC4": 0.05}, "por_setor": {"Alimentos": 0.05, "Bancos": 0.5}}
+    selos = [selo("AAAA3"), selo("BANC4", tipo="financeira", setor="Bancos"), selo("CCCC3", setor="Papel")]
+    assert codigos(sugerir(selos, analise=analise)) == ["CCCC3"]
+
+
+def test_carteira_vazia_ou_pequena_usa_o_piso():
+    assert sum(c.total for c in sugerir([selo("AAAA3")], patrimonio=0)) == 50000        # 15% de R$ 5.000 = 750
+    analise = {**VAZIA, "por_ativo": {"AAAA3": 1.0}, "por_setor": {"Alimentos": 1.0}}
+    assert sugerir([selo("AAAA3")], analise=analise, patrimonio=60_000)[0].total == 15_000
+    assert sugerir([selo("AAAA3")], analise=analise, patrimonio=75_000) == []
+
+
+def test_setor_desconhecido_nao_e_sugerido():
+    assert sugerir([selo("AAAA3", setor=None)]) == []       # sem o setor não dá para conferir os 30%
+
+
+def test_prefere_o_que_falta():
+    selos = [selo("AAAA3", nota=1.0), selo("BBBB3", nota=1.0, setor="Papel"),
+             selo("FUNA11", tipo="fii", nota=0.8), selo("BANC4", tipo="financeira", setor="Bancos", nota=0.85)]
+    analise = falta("Nenhum fundo imobiliário", "Setores que costumam pagar dividendos")
+    compras = sugerir(selos, analise=analise)
+    assert codigos(compras) == ["BANC4", "FUNA11", "AAAA3"]     # o que já foi preenchido não puxa outro igual
+    assert "fundos imobiliários" in compras[1].motivo and "costuma pagar dividendos" in compras[0].motivo
+
+
+def test_prefere_quem_ajuda_na_meta_que_esta_baixa():
+    lucro = {"chave": "lucro", "situacao": "passou"}
+    selos = [selo("AAAA3", nota=1.0), selo("PAGA3", dy=0.11, setor="Papel"), selo("CRES3", itens=[lucro], setor="Aço")]
+    assert codigos(sugerir(selos, analise=falta("Dividendos abaixo da meta")))[0] == "PAGA3"
+    assert codigos(sugerir(selos, analise=falta("Crescimento abaixo da meta")))[0] == "CRES3"
+
+
+def test_uma_compra_so_por_empresa():
+    compras = sugerir([selo("AAAA3", nota=1.0), selo("AAAA4"), selo("AAAA11"), selo("BBBB3")])
+    assert codigos(compras) == ["AAAA3", "BBBB3"]
