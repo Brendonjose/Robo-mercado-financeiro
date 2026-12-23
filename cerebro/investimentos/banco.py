@@ -97,7 +97,8 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         preco         INTEGER,
         fonte         TEXT,
         tentativa_em  TEXT,
-        erro          TEXT
+        erro          TEXT,
+        preco_em      TEXT      -- quando o preço da bolsa chegou (a tentativa que falha não muda)
     );
     -- preço de fechamento da época (reais), sem a correção por desdobramento do Yahoo
     CREATE TABLE IF NOT EXISTS inv_precos_dia (
@@ -137,6 +138,13 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         PRIMARY KEY (data, parte)
     );
     """)
+    if "preco_em" not in {r[1] for r in con.execute("PRAGMA table_info(inv_cotacoes)")}:
+        try:
+            con.execute("ALTER TABLE inv_cotacoes ADD COLUMN preco_em TEXT")
+        except sqlite3.OperationalError as e:
+            # o site e o Telegram podem abrir o banco juntos: o outro criou primeiro
+            if "duplicate column" not in str(e):
+                raise
 
 
 # ---------------------------------------------------------------- normalização

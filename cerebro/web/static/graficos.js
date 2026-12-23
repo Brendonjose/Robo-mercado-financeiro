@@ -66,6 +66,7 @@
   }
 
   // ------------------------------------------------------------ pedaços de página
+  window.formatos = { dinheiro, pct, quando, pintarSinal };       // site.js escreve os preços novos com eles
   function no(tag, classe, texto) {
     const e = document.createElement(tag);
     if (classe) e.className = classe;

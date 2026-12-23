@@ -6,20 +6,36 @@ anotada (a página mostra a data da cotação para você saber se está velha).
 
 Renda fixa não tem cotação na bolsa: o valor é informado à mão (definir_manual).
 
+O site busca sozinho, em segundo plano, pelo `atualizador`: uma busca por vez e no máximo uma por minuto.
+
 Rodar à mão:  python -m cerebro.investimentos.cotacoes
 """
 
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from datetime import datetime, time as hora
 from typing import Callable
 
 from cerebro.investimentos import banco, carteira
+from comum import pessoal_db
+from comum.calendario import tem_pregao
 
 log = logging.getLogger("investimentos.cotacoes")
 
 # busca(tickers) -> {ticker: (data ISO, preço em reais)}; quem faltar no dicionário falhou
 Busca = Callable[[list[str]], dict[str, tuple[str, float]]]
+
+ABRE, FECHA = hora(10, 0), hora(18, 30)     # Brasília, já com os 15 minutos de atraso do Yahoo depois do fechamento
+INTERVALO = 60                              # segundos entre o começo de uma busca e o da seguinte
+
+
+def bolsa_aberta(momento: datetime) -> bool:
+    """Dia de pregão, das 10:00 às 18:30 de Brasília. `momento` precisa ter fuso."""
+    m = momento.astimezone(banco.FUSO)
+    return tem_pregao(m.date()) and ABRE <= m.time().replace(second=0, microsecond=0) <= FECHA
 
 
 def buscar_yahoo(tickers: list[str]) -> dict[str, tuple[str, float]]:
@@ -42,7 +58,6 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
     """Atualiza a cotação de todos os ativos com posição aberta (menos renda fixa).
 
     Devolve {"ok": [tickers], "falhou": [tickers]}."""
-    from comum import pessoal_db
     fechar = con is None
     con = con or pessoal_db.conectar()
     try:
@@ -54,11 +69,11 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
         for t in tickers:
             if t in achados and achados[t][1] > 0:
                 data, preco = achados[t]
-                con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, tentativa_em, erro) "
-                            "VALUES (?, ?, ?, 'yahoo', ?, NULL) ON CONFLICT(ticker) DO UPDATE SET "
+                con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, tentativa_em, erro, preco_em) "
+                            "VALUES (?, ?, ?, 'yahoo', ?, NULL, ?) ON CONFLICT(ticker) DO UPDATE SET "
                             "data = excluded.data, preco = excluded.preco, fonte = excluded.fonte, "
-                            "tentativa_em = excluded.tentativa_em, erro = NULL",
-                            (t, data, round(preco * 100), agora))
+                            "tentativa_em = excluded.tentativa_em, erro = NULL, preco_em = excluded.preco_em",
+                            (t, data, round(preco * 100), agora, agora))
                 ok.append(t)
             else:
                 con.execute("INSERT INTO inv_cotacoes (ticker, tentativa_em, erro) VALUES (?, ?, ?) "
@@ -70,6 +85,84 @@ def atualizar_cotacoes(con=None, buscar: Busca | None = None) -> dict:
     finally:
         if fechar:
             con.close()
+
+
+class Atualizador:
+    """Busca os preços numa linha à parte, com conexão própria. Uma busca por vez e no máximo uma por `INTERVALO`,
+    somando todos os pedidos do site (que roda num processo só). Falha vai para o registro e não chega a quem pediu."""
+
+    _segundos, _dormir = staticmethod(time.monotonic), staticmethod(time.sleep)
+
+    def __init__(self):
+        self._trava = threading.Lock()
+        self._inicio: float | None = None       # quando a última busca começou
+        self._pronta = threading.Event()        # ligada = nenhuma busca em andamento
+        self._pronta.set()
+        self._marcada = False                   # pediram uma busca nova, que espera a vez
+        self.resultado: dict | None = None      # {"ok", "falhou"} da última busca; None = não deu para buscar
+
+    @property
+    def buscando(self) -> bool:
+        return self._marcada or not self._pronta.is_set()
+
+    def pedir(self) -> threading.Event:
+        """Começa uma busca se já deu o minuto. O evento devolvido liga quando não há mais busca para esperar."""
+        with self._trava:
+            if self._pronta.is_set() and self._falta() <= 0:
+                self._comecar()
+            return self._pronta
+
+    def garantir(self) -> None:
+        """Uma busca que comece daqui em diante, com a bolsa aberta ou não: há ativo novo na carteira. Não espera."""
+        with self._trava:
+            if self._marcada:
+                return
+            self._marcada = True
+        threading.Thread(target=self._na_vez, args=(pessoal_db.CAMINHO_PADRAO,), daemon=True).start()
+
+    def esperar(self, segundos: float) -> bool:
+        """Espera acabar tudo o que foi pedido. False se não deu tempo."""
+        limite = time.monotonic() + segundos
+        while self.buscando and time.monotonic() < limite:
+            time.sleep(.01)
+        return not self.buscando
+
+    def _falta(self) -> float:
+        return 0 if self._inicio is None else self._inicio + INTERVALO - self._segundos()
+
+    def _comecar(self, caminho=None) -> None:       # só com a trava
+        self._inicio, self._pronta = self._segundos(), threading.Event()
+        # o caminho do banco é lido agora: a linha pode rodar depois que ele mudou (acontece nos testes)
+        threading.Thread(target=self._buscar, args=(self._pronta, caminho or pessoal_db.CAMINHO_PADRAO), daemon=True).start()
+
+    def _na_vez(self, caminho) -> None:
+        while True:
+            self._pronta.wait()
+            with self._trava:
+                falta = self._falta()
+                if self._pronta.is_set() and falta <= 0:
+                    self._comecar(caminho)
+                    self._marcada = False
+                    return
+            if falta > 0:
+                self._dormir(falta)
+
+    def _buscar(self, pronta: threading.Event, caminho) -> None:
+        resultado = None
+        try:
+            con = pessoal_db.conectar(caminho)
+            try:
+                resultado = atualizar_cotacoes(con)
+            finally:
+                con.close()
+        except Exception:
+            log.exception("A busca automática dos preços falhou")
+        finally:
+            self.resultado = resultado
+            pronta.set()
+
+
+atualizador = Atualizador()
 
 
 def definir_manual(con, ticker: str, preco: int, data: str | None = None) -> None:

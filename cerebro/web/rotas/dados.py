@@ -13,13 +13,13 @@ Filtro inválido é ignorado. `/api/*` não pode ser usado aqui: o Caddy manda p
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter
 
 from cerebro.financas import apagar, banco as fin, gastos as consulta
 from cerebro.investimentos import banco as inv
-from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.investimentos import carteira, cotacoes, dividendos, evolucao
 from cerebro.web import filtros
 from cerebro.web.base import data_br, mes_por_extenso
 from comum import pessoal_db
@@ -34,6 +34,8 @@ MEDIDAS = {"pct": "Em %", "valor": "Em R$"}
 NOMES_TIPO = inv.NOMES_TIPO
 CORES_TIPO = {tipo: f"c{n}" for n, tipo in enumerate(inv.TIPOS_ATIVO, start=1)}
 NOTA_PREVISTO = dividendos.NOTA_PREVISTO
+DIAS_PRECO_PARADO = 5           # fim de semana mais feriado não é preço parado
+ESPERA_PRECOS = 5               # segundos que a página espera o Yahoo antes de receber o que já há
 
 
 @contextmanager
@@ -151,6 +153,70 @@ def variacao(tipo: str = "", medida: str = ""):
     return _resposta({"resultado": t["resultado"], "resultado_pct": t["resultado_pct"]},
                      None if itens else "Nenhum investimento na carteira.",
                      itens=sorted(itens, key=lambda i: (-i[medida], i["nome"])), medida=medida)
+
+
+def precos_parados(posicoes, hoje: date) -> dict | None:
+    """Ativos de bolsa sem preço novo há dias (Yahoo fora do ar): {"desde", "tickers"}."""
+    velhos = [p for p in posicoes if p.tipo != "Renda fixa" and p.data_cotacao
+              and (hoje - date.fromisoformat(p.data_cotacao)).days > DIAS_PRECO_PARADO]
+    return {"desde": min(p.data_cotacao for p in velhos), "tickers": sorted(p.ticker for p in velhos)} if velhos else None
+
+
+def textos_precos(con, posicoes, hoje: date) -> dict:
+    """De quando são os preços: {"atualizado_em", "nota_curta", "nota"}. Vazios sem ativo de bolsa na carteira.
+    `atualizado_em`: quando chegou o preço mais novo; se só se sabe o dia dele, o dia."""
+    da_bolsa = [p for p in posicoes if p.tipo != "Renda fixa"]
+    if not da_bolsa:
+        return {"atualizado_em": "", "nota_curta": "", "nota": ""}
+    atraso = "com atraso de 15 minutos"
+    sozinho = f"O site busca sozinho toda noite e, com ele aberto durante o pregão, a cada minuto, {atraso}."
+    datas = sorted({p.data_cotacao for p in da_bolsa if p.data_cotacao})
+    if not datas:
+        return {"atualizado_em": "", "nota_curta": "Ainda sem preço da bolsa: vale o que custou",
+                "nota": f"Os preços ainda não foram buscados, e por isso cada ativo vale o que custou. {sozinho}"}
+    velha, nova = datas[0], datas[-1]
+    chegou = {r["ticker"]: r["preco_em"] for r in con.execute("SELECT ticker, preco_em FROM inv_cotacoes")}
+    em = max((chegou.get(p.ticker) or "" for p in da_bolsa), default="")
+    em = em if em[:10] >= nova else nova
+    if em[:10] == nova and len(em) > 10 and cotacoes.bolsa_aberta(datetime.fromisoformat(em)):
+        curta = f"Preços de {data_br(nova)} às {em[11:16]}, {atraso}"
+        sozinho = sozinho.replace(f", {atraso}", "")          # já está dito
+    else:
+        curta = f"Fechamento de {data_br(nova)}"
+    parados, sem_preco = precos_parados(posicoes, hoje), [p.ticker for p in da_bolsa if p.cotacao is None]
+    if parados:
+        nomes, outros = parados["tickers"][:5], len(parados["tickers"]) - 5
+        nota = (f"Sem preço novo desde {data_br(parados['desde'])}: {', '.join(nomes)}"
+                f"{f' e mais {outros}' if outros > 0 else ''}. Vale o último preço conhecido.")
+    else:
+        nota = f"{curta}, do Yahoo Finance{f'. O mais antigo é de {data_br(velha)}' if velha != nova else ''}."
+    nota += f" {sozinho}"
+    if sem_preco:
+        nota += f" Sem preço, valendo o custo: {', '.join(sem_preco)}."
+    return {"atualizado_em": em, "nota_curta": curta, "nota": nota}
+
+
+@router.get("/precos")
+def precos():
+    """Preço e valor de cada ativo agora. Com a bolsa aberta, também busca no Yahoo (no máximo uma vez por minuto)
+    e espera um pouco por ele; se demorar, responde com o que tem e `buscando` avisa que vale pedir de novo logo."""
+    aberta = cotacoes.bolsa_aberta(datetime.fromisoformat(inv.agora()))
+    if aberta:
+        cotacoes.atualizador.pedir().wait(ESPERA_PRECOS)
+    buscando = cotacoes.atualizador.buscando            # antes de ler: o que chegar depois disto vem no próximo pedido
+    hoje = fin.hoje()
+    with abrir() as con:
+        posicoes = carteira.calcular(con)
+        rendeu = evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat())
+        textos = textos_precos(con, posicoes, hoje)
+    t, partes = carteira.totais(posicoes), carteira.participacao(posicoes)
+    return {"aberta": aberta, "buscando": buscando, **textos,
+            "patrimonio": {"valor": t["valor_atual"], "investido": t["investido"], "resultado": t["resultado"],
+                           "resultado_pct": t["resultado_pct"], "rendeu_ano": rendeu["valor"], "rendeu_ano_pct": rendeu["pct"]},
+            "por_tipo": {a["tipo"]: a["valor"] for a in carteira.alocacao(posicoes)},
+            "posicoes": [{"ticker": p.ticker, "tipo": p.tipo, "preco": p.cotacao, "data": p.data_cotacao,
+                          "valor": p.valor_atual, "resultado": p.resultado, "resultado_pct": p.resultado_pct,
+                          "parte": partes[p.ticker]} for p in posicoes]}
 
 
 @router.get("/dividendos")

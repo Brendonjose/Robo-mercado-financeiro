@@ -17,8 +17,8 @@
       {% endif %}
     </div>
     <div class="topo-outros">
-      {% call p.numero('Patrimônio investido', investido.valor_atual) %}
-        {%- if tem_carteira %}Rendeu {{ rendimento_ano.valor|dinheiro(true) }} ({{ rendimento_ano.pct|pct }}) em {{ ano }}{% if provento_antigo %}, sem os proventos depois de {{ provento_antigo|data }}{% endif %}{% else %}Nada lançado ainda{% endif -%}
+      {% call p.numero('Patrimônio investido', investido.valor_atual, chave='valor', de='/dados/precos') %}
+        {%- if tem_carteira %}Rendeu {{ rendimento_ano.valor|dinheiro(true, 'rendeu_ano', '/dados/precos') }} (<span data-preco-pct="rendeu_ano_pct">{{ rendimento_ano.pct|pct }}</span>) em {{ ano }}{% if provento_antigo %}, sem os proventos depois de {{ provento_antigo|data }}{% endif %}{% if precos.nota_curta %}. <span data-preco-nota="nota_curta">{{ precos.nota_curta }}</span>{% endif %}{% else %}Nada lançado ainda{% endif -%}
       {% endcall %}
       {% call p.numero('Saldo nas contas', saldo) %}
         {%- if contas_com_saldo %}Em {{ contas_com_saldo }} {{ 'conta' if contas_com_saldo == 1 else 'contas' }}, sem os cartões{% if tem_futuro %}, já com os lançamentos futuros{% endif %}{% else %}Nenhum saldo informado{% endif -%}

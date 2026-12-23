@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, time, timedelta
 
-from cerebro.relatorios.ir import feriados
+from comum.calendario import tem_pregao
 from comum.estado import FUSO
 
 INICIO, TOTAL = date(2026, 12, 21), 20      # fase 5: 20 pregões a partir das primeiras compras na conta demo
@@ -20,11 +20,6 @@ EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2190-\u21FF\u2600-\u27BF\u2B00-\u2BF
 
 def agora() -> datetime:
     return datetime.now(FUSO)
-
-
-def tem_pregao(dia: date) -> bool:
-    """Dia útil fora dos feriados nacionais; a B3 também não abre em 24 e 31 de dezembro."""
-    return dia.weekday() < 5 and dia not in feriados(dia.year) and (dia.month, dia.day) not in ((12, 24), (12, 31))
 
 
 def andamento(hoje: date, fotos: set[str]) -> dict:
