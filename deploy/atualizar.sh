@@ -83,9 +83,12 @@ done
 for serv in robo-painel robo-api; do
     if systemctl is-enabled --quiet "$serv" 2>/dev/null; then instalar "$serv.service"; fi
 done
+instalar robo-ciclo-mes.service
+instalar robo-ciclo-mes.timer
 sudo systemctl daemon-reload || FALHOU="$FALHOU daemon-reload"
 sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer robo-semanal.timer robo-ir.timer robo-patrimonio.timer >/dev/null \
     || FALHOU="$FALHOU agendamentos"
+sudo systemctl enable --now robo-ciclo-mes.timer >/dev/null || FALHOU="$FALHOU robo-ciclo-mes.timer"
 reiniciar
 rm -f "$MARCA"
 sudo systemctl --no-pager --lines=0 status robo-telegram | head -3 || true

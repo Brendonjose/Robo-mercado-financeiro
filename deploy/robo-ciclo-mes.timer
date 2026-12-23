@@ -1,0 +1,11 @@
+# De segunda a sexta, a cada hora cheia das 9h às 20h (horário do servidor = Brasília).
+# O programa decide se é dia de perguntar, lembrar ou mandar o relatório; se falhar, a hora seguinte tenta de novo.
+[Unit]
+Description=Agenda do ciclo do mes do robo de longo prazo
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..20:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

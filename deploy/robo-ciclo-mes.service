@@ -1,0 +1,14 @@
+# Ciclo do mês do robô de longo prazo: pergunta o objetivo e manda o relatório no Telegram.
+# Disparado pelo robo-ciclo-mes.timer; quase sempre não há nada a fazer e ele termina em segundos.
+[Unit]
+Description=Sistema pessoal - objetivo do mes e relatorio de longo prazo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.longo_prazo.ciclo
+Nice=10
+TimeoutStartSec=15min
