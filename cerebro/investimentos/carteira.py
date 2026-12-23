@@ -18,6 +18,9 @@ from typing import Iterator
 from cerebro.investimentos import banco
 
 
+ORDEM = "ORDER BY data, CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id"
+
+
 @dataclass
 class Posicao:
     ticker: str
@@ -78,13 +81,29 @@ def _aplicar(p: Posicao, op) -> None:
     p.historico.append((op["data"], p.quantidade))
 
 
+def venda_que_depende(con, id_: int) -> sqlite3.Row | None:
+    """A primeira venda que ficaria sem cotas se a operação `id_` fosse apagada. A que já estava descoberta não conta."""
+    banco.criar_tabelas(con)
+    ops = con.execute(f"SELECT * FROM inv_operacoes WHERE ticker = (SELECT ticker FROM inv_operacoes WHERE id = ?) {ORDEM}",
+                      (id_,)).fetchall()
+
+    def descobertas(lista) -> list[sqlite3.Row]:
+        p, faltam = Posicao(""), []
+        for op in lista:
+            if op["operacao"] == "venda" and float(op["quantidade"]) > p.quantidade + 1e-6:
+                faltam.append(op)
+            _aplicar(p, op)
+        return faltam
+    antes = {op["id"] for op in descobertas(ops)}
+    return next((op for op in descobertas([o for o in ops if o["id"] != id_]) if op["id"] not in antes), None)
+
+
 def percorrer(con, pos: dict[str, Posicao], ate: str | None = None) -> Iterator[tuple[sqlite3.Row, Posicao]]:
     """Aplica as operações (até o dia `ate`), na ordem, sobre `pos` e entrega (operação, posição logo depois dela).
     É a única conta de cotas e custo: a carteira e a evolução passam por aqui."""
     banco.criar_tabelas(con)
     ativos = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_ativos")}
-    for op in con.execute("SELECT * FROM inv_operacoes WHERE data <= ? ORDER BY data, "
-                          "CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id", (ate or "9999-99",)):
+    for op in con.execute(f"SELECT * FROM inv_operacoes WHERE data <= ? {ORDEM}", (ate or "9999-99",)):
         t = op["ticker"]
         if t not in pos:
             a = ativos.get(t)

@@ -510,16 +510,28 @@ def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, cont
             apagar.registrar_transferencia(con, lid)
 
 
+def _recusar_se_de_investimento(con, lanc: dict) -> None:
+    """Dinheiro de compra, venda ou provento só sai junto com a operação, senão a carteira e o saldo discordam."""
+    for coluna, tabela, nome, prefixo in (("inv_operacao_id", "inv_operacoes", "da operação", ""),
+                                          ("inv_provento_id", "inv_proventos", "do provento", "p")):
+        numero = lanc.get(coluna) if lanc["origem"] == "investimento" else None
+        if numero and con.execute(f"SELECT 1 FROM {tabela} WHERE id = ?", (numero,)).fetchone():
+            raise ValueError(f"Este dinheiro veio {nome} nº {numero} de Investimentos. "
+                             f"Para apagar os dois juntos: /desfazerinv {prefixo}{numero}")
+
+
 def excluir(con, lid: int) -> dict | None:
     """Apaga o lançamento e devolve o que foi apagado (None se não existia).
 
     Se ele é de um pagamento, desfaz o pagamento inteiro; `pagamento` diz de quê (parcela, fixa, fatura).
+    ValueError se é o dinheiro de uma operação de Investimentos.
     """
     from cerebro.financas import apagar              # aqui dentro: apagar também importa este módulo
     with transacao(con):
         atual = lancamento(con, lid)
         if not atual:
             return None
+        _recusar_se_de_investimento(con, atual)
         pagamentos = apagar.pagamentos_do_lancamento(con, lid)
         for p in pagamentos:
             apagar.remover(con, p["id"])

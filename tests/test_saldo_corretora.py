@@ -66,7 +66,8 @@ def test_apagar_nao_leva_lancamento_alheio(con):
     conta = _rico(con)["id"]
     op = banco.registrar_operacao(con, DIA, "BBAS3", "compra", 10, 2000, conta_id=conta)
     lid = fin.lancamentos_mes(con, "2026-06")[0]["id"]
-    fin.excluir(con, lid)
+    con.execute("DELETE FROM fin_lancamentos WHERE id = ?", (lid,))      # hoje a tela e o /desfazer recusam
+    con.commit()
     assert fin.lancar(con, DIA, "mercado", 700, "despesa", conta) == lid
     assert banco.apagar_operacao(con, op)
     assert _rico(con)["saldo"] == 99300

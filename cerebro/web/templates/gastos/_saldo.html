@@ -1,0 +1,9 @@
+{% if motivo %}
+<p class="nota">{{ motivo }}</p>
+{% elif saldo is none %}
+<p class="nota">Do jeito que está marcado não dá para salvar, então o saldo não foi calculado.</p>
+{% else %}
+<p class="saldo-depois">Com este extrato, o saldo de {{ conta.nome }} fica <b>{{ saldo|dinheiro }}</b></p>
+{% if sem_resposta %}<p class="saldo-falta">Você ainda não respondeu {{ '1 pergunta. Por enquanto, o lançamento dela conta' if sem_resposta == 1 else sem_resposta ~ ' perguntas. Por enquanto, os lançamentos delas contam' }} como separado{{ 's' if sem_resposta > 1 }}.</p>{% endif %}
+<p class="nota">Soma só o que tem data até hoje.</p>
+{% endif %}

@@ -2,8 +2,8 @@
    Dinheiro é sempre em centavos. Exemplos de uso em inicio.html; os atributos dos gráficos estão no alto de graficos.js. #}
 
 {# Número com rótulo. chave: o gráfico troca o valor quando o filtro muda. #}
-{% macro numero(rotulo, centavos, classe='', chave='', sinal=false, de='') %}
-<div class="indicador {{ classe }}">
+{% macro numero(rotulo, centavos, classe='', chave='', sinal=false, de='', some=false) %}
+<div class="indicador {{ classe }}"{% if some %} data-se="{{ chave }}" data-de="{{ de }}"{% endif %}>
   <p class="indicador-rotulo">{{ rotulo }}</p>
   <p class="indicador-valor">{{ centavos|dinheiro(sinal, chave, de) }}</p>
   {% if caller %}<p class="indicador-nota">{{ caller() }}</p>{% endif %}

@@ -153,8 +153,11 @@ def texto_desfazer(palavras: list[str], caminho=None) -> str:
     numero = _numero(palavras)
     if numero is None:
         return "Use assim: /desfazer 12  (o número vem na confirmação do lançamento)"
-    with banco.sessao(caminho) as con:
-        l = banco.excluir(con, numero)
+    try:
+        with banco.sessao(caminho) as con:
+            l = banco.excluir(con, numero)
+    except ValueError as e:
+        return f"Não apaguei #{numero}. {e}"
     if not l:
         return f"Lançamento #{numero} não existe."
     fim = "\nFazia parte de um pagamento da fatura: confira em /dividas." if l["pagamento"] == "fatura" else ""

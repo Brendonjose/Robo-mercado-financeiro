@@ -303,7 +303,7 @@
     const emPct = d.itens[0].pct !== null && d.itens[0].pct !== undefined, emReais = !emPct || d.medida === 'valor';
     const v = (i) => emReais ? i.valor : i.pct, escolhido = valorDoFiltro(el);
     const texto = (i) => !emReais ? pct(i.pct, true) : (emPct && i.valor > 0 ? '+' : i.valor < 0 ? '−' : '') + 'R$\u00a0' + semCentavos(Math.abs(i.valor));
-    const nomes = d.itens.map((i) => i.nome), corte = largura < 480 ? 84 : 150;
+    const nomes = d.itens.map((i) => i.nome), corte = Math.min(200, Math.round(largura * .4));      // nome comprido quebra em duas linhas
     const lado = Math.min(corte, larguraTexto(nomes, 14, 600)) + 14, folga = larguraTexto(d.itens.map(texto), 13, 600) + 12;
     const menor = Math.min(0, ...d.itens.map(v)), maior = Math.max(0, ...d.itens.map(v));
     return {
@@ -318,7 +318,7 @@
       },
       yAxis: {
         type: 'category', data: nomes, inverse: true, axisTick: { show: false }, axisLine: { show: false },
-        axisLabel: { inside: false, margin: lado + (menor < 0 ? folga : 0), align: 'left', interval: 0, width: corte, overflow: 'truncate', color: cor('texto'), fontFamily: FONTE, fontSize: 14, fontWeight: 600 },
+        axisLabel: { inside: false, margin: lado + (menor < 0 ? folga : 0), align: 'left', interval: 0, width: corte, overflow: 'break', lineHeight: 15, color: cor('texto'), fontFamily: FONTE, fontSize: 14, fontWeight: 600 },
       },
       xAxis: { type: 'value', show: false, min: menor, max: maior || 1 },
       series: [{

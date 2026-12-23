@@ -45,15 +45,16 @@
       <input type="hidden" name="n" value="{{ limite }}">
     </form>
     <div class="numeros">
-      {{ p.numero('Receitas', none, chave='receitas', de='/dados/gastos') }}
-      {{ p.numero('Despesas', none, chave='despesas', de='/dados/gastos') }}
-      {{ p.numero('Sobra no período', none, chave='sobra', sinal=true, de='/dados/gastos') }}
+      {{ p.numero('Receitas', none, chave='receitas', de='/dados/gastos', some=true) }}
+      {{ p.numero('Despesas', none, chave='despesas', de='/dados/gastos', some=true) }}
+      {{ p.numero('Sobra no período', none, chave='sobra', sinal=true, de='/dados/gastos', some=true) }}
     </div>
     <p class="nota" id="alcance" data-troca>{% if ate_hoje %}Soma o que tem data até hoje.{% if total_futuros %} {{ 'O lançamento' if total_futuros == 1 else 'Os ' ~ total_futuros ~ ' lançamentos' }} com data futura {{ 'está' if total_futuros == 1 else 'estão' }} em Próximos.{% endif %}{% elif p_atual == 'tudo' %}Soma tudo, também o que tem data futura.{% else %}Soma só as datas escolhidas.{% endif %}</p>
   </section>
 
   {% call p.bloco('Mês a mês', '', 'larga-7', 'por-mes') %}
   {{ p.grafico('barras', '/dados/gastos', 'grafico-meses', 'Receitas e despesas de cada mês do período', 300) }}
+  <p class="nota" id="primeiro-mes" data-troca>{% if mes_partido %}{{ mes_partido[:7]|mes|capitalize }} só conta a partir do dia {{ mes_partido[8:]|int }}, onde o período começa.{% endif %}</p>
   {% endcall %}
   {% call p.bloco('Gasto por categoria', '', 'larga-5', 'categorias') %}
   {{ p.grafico('variacao', '/dados/gastos', 'grafico-categorias', 'Quanto foi gasto em cada categoria no período') }}

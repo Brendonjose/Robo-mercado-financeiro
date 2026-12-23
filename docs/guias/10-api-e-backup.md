@@ -23,7 +23,7 @@ Conecte com `ssh` como sempre.
    ```
    cd ~/robo-trader && bash deploy/atualizar.sh
    ```
-   ✅ Esperado: `120 passed` e `Atualizado.`
+   ✅ Esperado: um número seguido de `passed` e, no fim, `Atualizado.`
 2. Este comando reinstala o painel **mantendo a sua senha** e liga a API:
    ```
    bash deploy/instalar_painel.sh --manter-senha
@@ -109,6 +109,72 @@ Se o backup falhar, chega um aviso no Telegram. Me mande o print da mensagem.
 No navegador (pode ser o celular), abra `https://SEU-ENDERECO.duckdns.org/api/saude`.
 ✅ Deve aparecer `{"ok":true}`, **sem pedir senha** (essa rota só diz que o servidor está no ar).
 As outras rotas da API recusam qualquer um sem o token.
+
+## 6. Voltar o site para uma cópia de outro dia
+
+Serve para quando algo foi apagado ou gravado errado e não dá para corrigir na tela. Volta **tudo** do site pessoal (gastos,
+dívidas, investimentos) para aquele dia: o que você lançou depois some. O robô não é afetado. Na dúvida, me chame antes.
+
+1. No servidor, entre na pasta e veja as cópias. O nome tem o dia e a hora:
+   ```
+   cd ~/robo-trader && ls -lh data/backups/
+   ```
+   ✅ Aparecem até 7 arquivos, como `robo_2026-12-20_2345.tar.gz`. Quer um dia mais antigo? O S3 guarda 30 dias: me avise.
+2. Tire a cópia de dentro do pacote, **trocando o nome** pelo que você escolheu:
+   ```
+   mkdir -p ~/restaurar && tar -xzf data/backups/robo_2026-12-20_2345.tar.gz -C ~/restaurar pessoal.db
+   ```
+   ✅ Não aparece nada. Nada mudou no site ainda.
+3. Confira se a cópia está inteira:
+   ```
+   .venv/bin/python -c "import os, sqlite3; print(sqlite3.connect(os.path.expanduser('~/restaurar/pessoal.db')).execute('PRAGMA integrity_check').fetchone()[0])"
+   ```
+   ✅ Tem de aparecer `ok`. Se aparecer outra coisa, pare e me mande o print.
+4. Desligue o que usa esse arquivo (o site e o bot saem do ar):
+   ```
+   sudo systemctl stop robo-patrimonio.timer robo-backup.timer robo-patrimonio.service robo-painel robo-telegram
+   ```
+5. Guarde o arquivo de agora numa pasta à parte. Não apague nada:
+   ```
+   mkdir data/guardado && mv data/pessoal.db* data/guardado/
+   ```
+   Se disser que a pasta já existe, use outro nome, como `data/guardado2`, nas duas partes do comando.
+6. Ponha a cópia no lugar:
+   ```
+   cp ~/restaurar/pessoal.db data/pessoal.db && chmod 600 data/pessoal.db
+   ```
+7. Ligue tudo de novo:
+   ```
+   sudo systemctl start robo-painel robo-telegram robo-patrimonio.timer robo-backup.timer
+   ```
+   ✅ O site abre com os números daquele dia, e o bot responde a `/saldo`.
+
+Não era o que você queria? Repita o passo 4, rode `rm data/pessoal.db*` e `cp data/guardado/pessoal.db* data/`, e faça o passo 7.
+Tudo volta a ser como antes do passo 4.
+
+## 7. Voltar para a versão anterior do código
+
+O `atualizar.sh` já volta sozinho quando as bibliotecas ou os testes falham: aparece **"Nada mudou. Me mande o print desta
+tela."** e o site continua como estava. Este passo é para quando a atualização terminou com `Atualizado.`, mas algo ficou
+estranho depois. Os seus dados não mudam.
+
+1. Veja as últimas versões que estiveram no servidor:
+   ```
+   cd ~/robo-trader && git reflog -5
+   ```
+   ✅ A primeira linha é a de agora. A **segunda** é a de antes da última atualização. O código dela são as letras e números do
+   começo, como `972f1a0`. Aperte `q` se a tela não voltar sozinha.
+2. Volte para ela, trocando o código:
+   ```
+   git reset --keep 972f1a0
+   ```
+   ✅ Não aparece erro. Se ele se recusar, há um arquivo mudado no servidor: pare e me mande o print.
+3. Reinstale as bibliotecas daquela versão e reinicie:
+   ```
+   .venv/bin/pip install --quiet -r requirements.txt && sudo systemctl restart robo-telegram robo-painel robo-api
+   ```
+   ✅ O site abre como era antes.
+4. Me conte o que aconteceu, e **não rode o `atualizar.sh` até eu avisar**: ele traz a versão nova de volta.
 
 ## Problemas comuns
 

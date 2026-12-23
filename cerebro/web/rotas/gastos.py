@@ -70,12 +70,15 @@ def pagina(request: Request, p: str = "", de: str = "", ate: str = "", categoria
     with banco.sessao() as con:
         filtro = (categoria.strip() or None, conta_id, q, limite)
         lista = gastos.lancamentos(con, inicio, fim, *filtro)
+        meses = gastos.resumo(con, inicio, fim, *filtro[:3])["meses"] if p not in ("tudo", "datas") else []
+        partido = meses and meses[0]["mes"] == inicio[:7] and not inicio.endswith("-01")
         amanha = (banco.hoje() + timedelta(days=1)).isoformat()
         futuros = gastos.lancamentos(con, amanha, "9999-12-31", *filtro, mais_novos=False)
         ctx = {
             **_contas(con), "totais": banco.totais_mes(con, banco.mes_atual()), "futuro_do_mes": _futuro_do_mes(con),
             "futuros": futuros["lancamentos"] if ate_hoje else [], "total_futuros": futuros["total"],
             "tem_futuro": banco.tem_lancamento_futuro(con), "ate_hoje": ate_hoje,
+            "mes_partido": inicio if partido else "",
             "meses": _por_mes(lista["lancamentos"]), "total": lista["total"], "a_vista": len(lista["lancamentos"]),
             "tem_lancamento": bool(con.execute("SELECT 1 FROM fin_lancamentos LIMIT 1").fetchone()),
             "opcoes_conta": _opcoes_conta(con, conta_id),
@@ -327,6 +330,11 @@ def enviar_extrato(campos: Campos):
                   envio=envios.guardar({"arquivo": nome, "conta_id": conta_id, "transacoes": transacoes}))
 
 
+def _guardado(envio: str) -> dict | None:
+    guardado = envios.ler(envio)
+    return guardado if guardado and "transacoes" in guardado else None
+
+
 def _saldo_depois(con, guardado: dict, pares: list[dict]) -> int | None:
     """O saldo de hoje com as respostas da tela; None se com elas a importação seria recusada."""
     marcados = {p["i"]: (p["acao"], p["alvo"]) for p in pares if p["resposta"] == p["codigo"]}
@@ -338,8 +346,8 @@ def _saldo_depois(con, guardado: dict, pares: list[dict]) -> int | None:
 
 @router.get("/gastos/importar/conferir")
 def conferir_extrato(request: Request, envio: str = ""):
-    guardado = envios.ler(envio)
-    if not guardado or "transacoes" not in guardado:
+    guardado = _guardado(envio)
+    if not guardado:
         return voltar("/gastos/importar", envios.VENCIDO, erro=True)
     with banco.sessao() as con:
         conta = banco.conta(con, guardado["conta_id"])
@@ -359,14 +367,33 @@ def conferir_extrato(request: Request, envio: str = ""):
         "incertos": [x for x in pares if x["incerto"]], **_certos(pares),
         "novas": [x for x in linhas if x["situacao"] == "nova"], "contagem": contagem,
         "saldo": saldo, "saldo_no_banco": guardado.get("saldo_no_banco", ""),
-        "sem_resposta": any(x["incerto"] and not x["resposta"] for x in pares)})
+        "sem_resposta": sum(1 for x in pares if x["incerto"] and not x["resposta"])}, headers=envios.SEM_GUARDAR)
+
+
+@router.post("/gastos/importar/saldo")
+def saldo_do_extrato(request: Request, campos: Campos):
+    """O trecho "o saldo fica" com as respostas que estão na tela. Só leitura."""
+    guardado = _guardado(form.texto(campos, "envio"))
+    ctx = {"motivo": "" if guardado else envios.VENCIDO}
+    if guardado:
+        with banco.sessao() as con:
+            pares = conciliar.propor(con, guardado["conta_id"], guardado["transacoes"])
+            if form.texto(campos, "vistos") != _vistos(pares):
+                ctx["motivo"] = "Seus lançamentos mudaram depois que esta tela abriu. Atualize a página para ver o saldo."
+            else:
+                for par in pares:
+                    par.update(codigo=_codigo(par), resposta=form.texto(campos, f"par_{par['i']}"))
+                ctx.update(conta=banco.conta(con, guardado["conta_id"]), saldo=_saldo_depois(con, guardado, pares),
+                           sem_resposta=sum(1 for x in pares if x["incerto"] and not x["resposta"]))
+    return templates.TemplateResponse(request, "gastos/_saldo.html", ctx, status_code=409 if ctx["motivo"] else 200,
+                                      headers=envios.SEM_GUARDAR)
 
 
 @router.post("/gastos/importar/gravar")
 def gravar_extrato(campos: Campos):
     envio = form.texto(campos, "envio")
-    guardado = envios.ler(envio)
-    if not guardado or "transacoes" not in guardado:
+    guardado = _guardado(envio)
+    if not guardado:
         return voltar("/gastos/importar", envios.VENCIDO, erro=True)
     conta_id, transacoes = guardado["conta_id"], guardado["transacoes"]
     try:

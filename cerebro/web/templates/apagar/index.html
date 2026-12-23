@@ -67,7 +67,7 @@
       {% call p.numero('Dívida total', divida.total) %}
         {%- if divida.total %}{{ divida.parcelas|dinheiro }} em parcelas e {{ divida.cartoes|dinheiro }} nos cartões{% else %}Nenhuma dívida em aberto{% endif -%}
       {% endcall %}
-      {% call p.numero('Próximos 12 meses', proximos_total) %}De {{ mes_atual|mes }} a {{ ultimo_mes|mes }}{% endcall %}
+      {% call p.numero('Próximos 12 meses', proximos_total) %}De {{ mes_atual|mes }} a {{ ultimo_mes|mes }}, com as contas fixas{% endcall %}
     </div>
   </div>
 </section>
@@ -82,7 +82,7 @@
   {% set sub %}{% if n %}{{ n }} {{ 'conta, faltam' if n == 1 else 'contas, faltam' }} {{ lista.falta|dinheiro }}{% elif pagas %}Total de {{ lista.total|dinheiro }}{% endif %}{% endset %}
   <div class="larga-7 coluna">
   <section class="bloco" data-bloco>
-    <div class="bloco-topo"><h2>Contas do mês</h2></div>
+    <h2>Contas do mês</h2>
     <form class="filtros filtros-linha" data-filtros="#topo, #contas, #proximos" action="/apagar">
       <input type="hidden" name="mes" value="{{ mes }}">
       {{ p.lista('situacao', opcoes_situacao, filtro.situacao, 'Situação') }}

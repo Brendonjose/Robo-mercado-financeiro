@@ -176,8 +176,11 @@ def texto_desfazer(args: list[str]) -> str:
     alvo = alvo[1:] if provento else alvo
     if not alvo.isdigit():
         return "Número inválido. Use: /desfazerinv 12 (operação) ou /desfazerinv p7 (provento)"
-    with _con() as con:
-        ok = (banco.apagar_provento if provento else banco.apagar_operacao)(con, int(alvo))
+    try:
+        with _con() as con:
+            ok = (banco.apagar_provento if provento else banco.apagar_operacao)(con, int(alvo))
+    except ValueError as e:
+        return str(e)
     nome = "Provento" if provento else "Operação"
     return f"🗑️ {nome} nº {alvo} apagado(a)." if ok else f"{nome} nº {alvo} não existe."
 

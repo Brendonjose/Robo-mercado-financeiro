@@ -19,6 +19,7 @@ extrato o que já é parcela ou conta fixa e marca como pago, sem contar duas ve
    cd ~/robo-trader && bash deploy/atualizar.sh
    ```
    ✅ Deve aparecer uma linha terminando em `passed` e, no fim, `Atualizado.`
+   Se aparecer `Nada mudou. Me mande o print desta tela.`, pare aqui: o servidor voltou sozinho para a versão anterior.
 3. **Só desta vez**, porque a configuração do endereço mudou, este comando a reinstala sem trocar a sua senha:
    ```
    bash deploy/instalar_painel.sh --manter-senha
@@ -123,6 +124,15 @@ velhas já contam como pagas.
    conta, igual ao do banco.
 8. Faça primeiro as **contas correntes** e depois os **cartões**, um arquivo de cada vez.
 
+**Dinheiro que você passou de uma conta sua para outra** (do Itaú para o Nubank, por exemplo) está nos dois extratos: num
+sai, no outro entra. Se você importar os dois sem avisar, ele aparece como gasto e como receita. Escolha um jeito:
+
+- **Antes de importar:** toque em **Lançar**, **Transferência entre contas**, e grave o valor, a data e as duas contas. ✅ Os dois
+  extratos mostram a linha em **Já está no site**.
+- **Se já importou:** em **Gastos**, toque no gasto, troque o tipo para **Transferência**, escolha **Para a conta** e salve.
+  Depois toque na receita de mesmo valor e use **Apagar este lançamento**. ✅ Os saldos continuam iguais, e o mês deixa de
+  contar esse dinheiro.
+
 > Use sempre o mesmo formato (OFX ou CSV) para a mesma conta. É assim que o site sabe o que já entrou.
 
 ## 9. A foto do dia, às 20h
@@ -136,7 +146,7 @@ Não precisa fazer nada. Todo dia às 20h o servidor atualiza os preços e guard
 ## 10. Baixar relatórios
 
 1. Abra **Relatórios** e escolha o mês, o ano ou as datas.
-2. Toque em **Ver os números** para conferir antes de baixar.
+2. Os números aparecem na hora, no quadro azul. Confira antes de baixar.
 3. Toque em **Baixar em PDF** (para ler e imprimir) ou **Baixar em Excel** (para filtrar e fazer contas).
    ✅ O arquivo aparece nos downloads. Ele mostra os valores mesmo que você os tenha escondido na tela.
 
@@ -176,6 +186,7 @@ Mande para o seu bot, do jeito que está aqui, trocando os valores:
 | Categoria errada | Toque no lançamento e troque a categoria. Para valer sempre, use **Regras de categoria** |
 | Compra do cartão não aparece em **A pagar** | Abra o cartão e confira os dois dias e o mês em **Acompanhar faturas a partir de** |
 | Conta paga que continua como atrasada | Toque em **Paguei** e escolha o dia em que pagou |
+| Pagamento do cartão aparece como receita (extrato importado antes de o site saber separar) | Em **Gastos**, toque em "Pagamento recebido", abra **Apagar este lançamento** e confirme. Depois importe de novo o extrato daquele cartão: o resto não repete |
 | "Para desfazer, apague antes a transferência" | A fatura seguinte foi paga por uma transferência: apague-a em **Gastos** e depois desfaça |
 | Dividendo faltando | Repita o passo 7. A B3 pode demorar alguns dias para mostrar |
 | "Preços parados em..." | Em **Investimentos**, toque em **Atualizar preços agora**. Se continuar no dia seguinte, me avise |
@@ -183,4 +194,4 @@ Mande para o seu bot, do jeito que está aqui, trocando os valores:
 | O site não abre | No servidor, rode `sudo journalctl -u robo-painel -n 50`: mostra os últimos erros. Me mande o print |
 
 Antes de apagar muita coisa, **pare e me mande um print** (pode cobrir os valores). O servidor guarda uma cópia de tudo por
-dia ([guia 10](10-api-e-backup.md)), então quase tudo tem volta.
+dia ([guia 10](10-api-e-backup.md)), então quase tudo tem volta. O passo 6 do guia 10 mostra como.

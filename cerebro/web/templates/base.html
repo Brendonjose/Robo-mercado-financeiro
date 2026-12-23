@@ -48,7 +48,9 @@
 </header>
 {% block topo %}{% endblock %}
 <main class="largura conteudo {% block classe %}{% endblock %}" id="conteudo">
-  {% if aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso|com_valores }}</p>{% endif %}
+  {% if aviso and '\n' in aviso %}<div class="aviso {{ aviso_tipo or '' }}" role="status">
+    <ul>{% for linha in aviso.splitlines() if linha %}<li>{{ linha|com_valores }}</li>{% endfor %}</ul></div>
+  {% elif aviso %}<p class="aviso {{ aviso_tipo or '' }}" role="status">{{ aviso|com_valores }}</p>{% endif %}
   {% block conteudo %}{% endblock %}
 </main>
 <nav class="barra" aria-label="Menu do celular">

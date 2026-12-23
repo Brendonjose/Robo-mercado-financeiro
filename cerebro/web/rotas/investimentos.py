@@ -303,8 +303,11 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
 
 @router.post("/investimentos/operacao/{id_}/apagar")
 def apagar_operacao(id_: int):
-    with _con() as con:
-        ok = banco.apagar_operacao(con, id_)
+    try:
+        with _con() as con:
+            ok = banco.apagar_operacao(con, id_)
+    except ValueError as e:
+        return _volta("/investimentos/lancamentos", str(e), erro=True)
     return _volta("/investimentos/lancamentos", f"Operação nº {id_} apagada." if ok
                   else f"Operação nº {id_} não existe.", erro=not ok)
 

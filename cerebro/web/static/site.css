@@ -267,6 +267,7 @@ select {
 .vazio p { max-width: 58ch; }
 .vazio p + p { margin-top: 14px; }
 .aviso { padding: 14px 18px; border-radius: 14px; background: var(--acao-suave); font-weight: 500; margin-bottom: 20px; }
+.aviso ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .aviso.erro { background: var(--perda-suave); }
 .aviso.atencao { background: var(--atencao-suave); }
 
@@ -654,6 +655,11 @@ fieldset.par { display: block; }
   .filtros-linha > .filtro-lista:last-child { grid-column: 1 / -1; }
 }
 
+@media (max-width: 340px) {       /* "Atrasada há 12 dias" e "Paguei" não cabem lado a lado */
+  .com-acao .conta:has(.conta-acao *) .etiqueta { grid-column: 2 / -1; }
+  .com-acao .conta:has(.conta-acao) .conta-acao { grid-column: 2 / -1; justify-self: start; }
+}
+
 /* ---------- relatórios ---------- */
 .abertura > .sub { color: var(--apoio); margin-top: 4px; }
 .escolher { display: grid; gap: 18px; margin-top: 18px; }
@@ -732,8 +738,9 @@ fieldset.par { display: block; }
 @media (min-width: 1080px) { .previstas .cartao-valor { font-weight: 400; } }
 
 .saldo-depois { line-height: 1.45; }
+.saldo-falta { margin-top: 8px; font-size: 14px; font-weight: 500; color: var(--atencao); }
 .saldo-depois b { white-space: nowrap; }
-.bloco .saldo-depois ~ .campo { margin-top: 18px; }
+.bloco [data-saldo] ~ .campo { margin-top: 18px; }
 
 /* cabeçalho nos celulares mais estreitos: o nome cede para os botões caberem */
 @media (max-width: 359px) {

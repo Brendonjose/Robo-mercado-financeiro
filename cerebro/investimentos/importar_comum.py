@@ -69,6 +69,12 @@ def ler_data(v) -> str | None:
     return None
 
 
+def contagem(assunto: str, novo: str, novos: int, ja_existiam: int) -> str:
+    """'Operações: 1 nova, 3 já existiam.' (`novo`: "novo" ou "nova")."""
+    return (f"{assunto}: {novos} {novo}{'' if novos == 1 else 's'}, "
+            f"{ja_existiam} já {'existia' if ja_existiam == 1 else 'existiam'}.")
+
+
 def ler_numero(v) -> float | None:
     """Número de célula: 10, 25.5, '52', '1.234,56', 'R$ 2,33'. '-' ou vazio -> None."""
     if v is None or isinstance(v, bool):

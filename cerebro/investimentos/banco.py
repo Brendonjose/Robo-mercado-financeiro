@@ -409,7 +409,14 @@ def dispensar_desdobramento(con, ticker: str, data: str) -> None:
 
 
 def apagar_operacao(con, id_: int) -> bool:
-    """Apaga a operação e devolve o dinheiro à conta, se ela tinha mexido no saldo."""
+    """Apaga a operação e devolve o dinheiro à conta, se ela tinha mexido no saldo.
+    ValueError se é uma compra e, sem ela, faltariam cotas para uma venda já lançada."""
+    from cerebro.investimentos import carteira
+    venda = carteira.venda_que_depende(con, id_)
+    if venda:
+        dia = f"{venda['data'][8:10]}/{venda['data'][5:7]}/{venda['data'][:4]}"
+        raise ValueError(f"Não apaguei: a venda nº {venda['id']} de {venda['ticker']}, de {dia}, usa cotas desta "
+                         "operação. Apague a venda primeiro.")
     return _apagar(con, "inv_operacoes", "inv_operacao_id", id_)
 
 

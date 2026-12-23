@@ -287,7 +287,7 @@ def conferir_planilha(request: Request, envio: str = ""):
         linhas = _digitadas(con, guardado["linhas"], guardado.get("respostas"))
         return templates.TemplateResponse(request, "apagar/conferir.html", {
             **form.aviso(request), "envio": envio, "arquivo": guardado["arquivo"], "linhas": linhas,
-            "contas": banco.contas(con), "novas": sum(1 for x in linhas if not x["gravada"])})
+            "contas": banco.contas(con), "novas": sum(1 for x in linhas if not x["gravada"])}, headers=envios.SEM_GUARDAR)
 
 
 def _conferida(con, x: dict, r: dict) -> dict:

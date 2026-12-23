@@ -212,10 +212,14 @@ def gastos(p: str = "", de: str = "", ate: str = "", categoria: str = "", conta:
     inicio, fim, _ = filtros.periodo_gastos(p, de, ate)
     with abrir() as con:
         r = consulta.resumo(con, inicio, fim, categoria.strip() or None, filtros.inteiro(conta), q)
-    return _resposta({k: r[k] for k in ("receitas", "despesas", "sobra")},
+    mostrar = ["receitas", "despesas"]
+    if categoria.strip():               # uma categoria é de gasto ou de entrada: a outra soma e a sobra não diriam nada
+        mostrar = ["receitas"] if r["receitas"] and not r["despesas"] else ["despesas"]
+    numeros = {k: r[k] if k in mostrar or len(mostrar) == 2 else None for k in ("receitas", "despesas", "sobra")}
+    return _resposta(numeros,
                      None if r["meses"] else "Nenhuma receita ou despesa neste período.",
                      eixo=[m["mes"] for m in r["meses"]],
-                     series=[{"nome": "Receitas", "cor": "c1", "estilo": "cheia", "valores": [m["receitas"] for m in r["meses"]]},
-                             {"nome": "Despesas", "cor": "c3", "estilo": "cheia", "valores": [m["despesas"] for m in r["meses"]]}],
+                     series=[{"nome": k.capitalize(), "cor": {"receitas": "c1", "despesas": "c3"}[k], "estilo": "cheia",
+                              "valores": [m[k] for m in r["meses"]]} for k in mostrar],
                      itens=[{"nome": c["categoria"], "valor": c["valor"], "pct": None, "cor": "c3"}
                             for c in r["categorias"]])

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from cerebro.investimentos import banco
 from cerebro.investimentos.importar_comum import (Ocorrencias, achar_cabecalho, chave_operacao,
-                                                  chave_provento, coluna, ler_centavos, ler_data,
+                                                  chave_provento, coluna, contagem, ler_centavos, ler_data,
                                                   ler_numero, valor_em)
 
 EVENTOS_PROVENTO = ("rendimento", "dividendo", "juros sobre capital", "reembolso")
@@ -121,12 +121,12 @@ def importar_b3(con, caminho: Path | str) -> dict:
 def texto_relatorio(rel: dict) -> str:
     partes = []
     if rel["operacoes_lidas"]:
-        partes.append(f"Operações: {rel['operacoes_novas']} novas, {rel['operacoes_ja_existiam']} já existiam.")
+        partes.append(contagem("Operações", "nova", rel["operacoes_novas"], rel["operacoes_ja_existiam"]))
     if rel["proventos_lidos"]:
-        partes.append(f"Proventos: {rel['proventos_novos']} novos, {rel['proventos_ja_existiam']} já existiam.")
+        partes.append(contagem("Proventos", "novo", rel["proventos_novos"], rel["proventos_ja_existiam"]))
     ign = sum(rel["linhas_ignoradas"].values())
     if ign:
-        partes.append(f"{ign} linhas ignoradas (transferências, liquidações etc.).")
+        partes.append(f"{ign} {'linha ignorada' if ign == 1 else 'linhas ignoradas'} (transferências, liquidações etc.).")
     if not partes and not rel["erros"]:
         partes.append("Nada para importar neste arquivo.")
-    return " ".join(partes + rel["erros"][:5])
+    return "\n".join(partes + rel["erros"][:5])

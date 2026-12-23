@@ -72,6 +72,18 @@ const { chromium } = require('playwright');
       && (await texto('#resumo [data-valor=despesas]')).includes('45,90'), await texto('#resumo'));
   });
 
+  await etapa('categoria escolhida', async () => {
+    await abre('/gastos');
+    const vistos = () => p.locator('#resumo .indicador:visible .indicador-rotulo').allInnerTexts();
+    confere('as três somas', (await vistos()).length === 3, await vistos());
+    await p.selectOption('select[name=categoria]', 'Mercado');
+    await parado();
+    confere('só despesas', (await vistos()).join() === 'Despesas', await vistos());
+    await p.selectOption('select[name=categoria]', '');
+    await parado();
+    confere('as três de novo', (await vistos()).length === 3, await vistos());
+  });
+
   await etapa('ver mais guarda o filtro', async () => {
     await p.fill('input[name=q]', 'café');
     await p.press('input[name=q]', 'Enter');
@@ -107,10 +119,36 @@ const { chromium } = require('playwright');
     await p.setInputFiles('input[name=arquivo]', process.argv[3]);
     await p.getByRole('button', { name: 'Enviar e conferir' }).click();
     await parado();
-    confere('par certo marcado', await p.locator('input[type=checkbox][name^=par_]').isChecked(), null);
+    const par = p.locator('input[type=checkbox][name^=par_]'), ler = () => texto('[data-saldo]');
+    confere('par certo marcado', await par.isChecked(), null);
+    const conferencia = p.url(), marcado = await ler(), esperas = [];
+    // três respostas: a primeira chega por último e tem de ser ignorada
+    await p.route('**/gastos/importar/saldo', async (r) => { const n = esperas.push(1); if (n === 1) await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+    const chegou = () => p.waitForResponse('**/gastos/importar/saldo');
+    const primeira = chegou();
+    await par.uncheck();
+    confere('sem número enquanto espera', !(await ler()).includes('R$'), await ler());
+    await par.check();
+    await p.waitForFunction(() => document.querySelector('[data-saldo]').textContent.includes('R$'));
+    confere('volta ao saldo de antes', await ler() === marcado, await ler());
+    await primeira;
+    await p.waitForTimeout(900);
+    confere('resposta atrasada ignorada', await ler() === marcado, await ler());
+    await par.uncheck();
+    await p.waitForFunction((antes) => { const t = document.querySelector('[data-saldo]').textContent; return t.includes('R$') && t !== antes; }, marcado);
+    await p.unroute('**/gastos/importar/saldo');
+    await p.route('**/gastos/importar/saldo', (r) => r.abort());
+    await par.check();
+    await p.waitForFunction(() => document.querySelector('[data-saldo]').textContent.includes('Não deu'));
+    confere('sem número quando falha', !(await ler()).includes('R$'), await ler());
+    await p.unroute('**/gastos/importar/saldo');
     await p.getByRole('button', { name: 'Salvar extrato' }).click();
     await parado();
     confere('resultado', (await texto('main')).includes('1 lançamento novo') && (await texto('main')).includes('1 já estava no site'), await texto('main'));
+    await p.goBack();
+    await parado();
+    confere('voltar não diz que nada foi gravado', !(await texto('main')).includes('Nada foi gravado') && (await texto('main')).includes('já foi salvo'), await texto('main'));
+    confere('mudou de endereço', p.url() !== conferencia, p.url());
   });
 
   await etapa('cabe no celular', async () => {

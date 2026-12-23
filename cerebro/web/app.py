@@ -9,9 +9,11 @@ Rodar localmente:  uvicorn cerebro.web.app:app --port 8502 --reload
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException
 
-from cerebro.web.base import PASTA, Estaticos
+from cerebro.web.base import PASTA, Estaticos, templates
 from cerebro.web.rotas import apagar, dados, dividendos, gastos, geral, investimentos, relatorios, robo
 from cerebro.web.seguranca import SoDoProprioSite
 
@@ -23,3 +25,11 @@ for modulo in MODULOS:
     app.include_router(modulo.router)
 # páginas que existem: o menu e os links só apontam para elas (lido em base._contexto)
 app.state.rotas = {r.path for m in MODULOS for r in m.router.routes if "GET" in (getattr(r, "methods", None) or ())}
+
+
+@app.exception_handler(HTTPException)
+async def endereco_errado(request: Request, erro: HTTPException):
+    """Endereço que não existe, ou que só recebe formulário, digitado no navegador. Gráficos e arquivos ficam como eram."""
+    if erro.status_code not in (404, 405) or request.url.path.startswith(("/dados/", "/static/")):
+        return await http_exception_handler(request, erro)
+    return templates.TemplateResponse(request, "nao_achei.html", status_code=erro.status_code, headers=erro.headers)

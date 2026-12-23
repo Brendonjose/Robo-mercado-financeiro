@@ -21,8 +21,9 @@ from pathlib import Path
 
 from cerebro.investimentos import banco, carteira
 from cerebro.investimentos.importar_comum import (Ocorrencias, achar_cabecalho, chave_operacao,
-                                                  chave_provento, coluna, ler_centavos, ler_data,
+                                                  chave_provento, coluna, contagem, ler_centavos, ler_data,
                                                   ler_numero, ticker_valido, valor_em)
+from comum.dinheiro import brl, quantidade_br
 
 # Nomes que às vezes não estão no Consolidado (empresa vendida ou comprada depois).
 NOMES_CONHECIDOS = {
@@ -269,21 +270,37 @@ def importar_planilha(con, caminho: Path | str) -> dict:
     return rel
 
 
+MAX_DIFERENCAS = 15          # o resumo viaja no endereço da página
+
+
 def texto_relatorio(rel: dict) -> str:
-    """Resumo curto para mostrar no site."""
-    partes = [f"Operações: {rel['operacoes_novas']} novas, {rel['operacoes_ja_existiam']} já existiam.",
-              f"Proventos: {rel['proventos_novos']} novos, {rel['proventos_ja_existiam']} já existiam."]
-    if rel.get("proventos_repetidos_na_planilha"):
-        partes.append(f"{rel['proventos_repetidos_na_planilha']} linhas de proventos repetidas na planilha "
-                      "(blocos colados duas vezes) foram ignoradas.")
-    if rel.get("proventos_sem_ativo"):
-        partes.append(f"{rel['proventos_sem_ativo']} proventos ficaram sem ativo identificado "
-                      "(entram nos totais).")
+    """Resumo para mostrar no site, um assunto por linha."""
+    partes = [contagem("Operações", "nova", rel["operacoes_novas"], rel["operacoes_ja_existiam"]),
+              contagem("Proventos", "novo", rel["proventos_novos"], rel["proventos_ja_existiam"])]
+    n = rel.get("proventos_repetidos_na_planilha")
+    if n:
+        partes.append(f"{n} linha de provento repetida na planilha (bloco colado duas vezes) foi ignorada." if n == 1 else
+                      f"{n} linhas de proventos repetidas na planilha (blocos colados duas vezes) foram ignoradas.")
+    n = rel.get("proventos_sem_ativo")
+    if n:
+        partes.append(f"{n} provento ficou sem ativo identificado (entra nos totais)." if n == 1 else
+                      f"{n} proventos ficaram sem ativo identificado (entram nos totais).")
     if rel.get("operacoes_sem_codigo"):
         nomes = ", ".join(f"{n} ({q})" for n, q in rel["operacoes_sem_codigo"].items())
-        partes.append(f"Sem código, NÃO importadas: {nomes}. Lance à mão com o código certo.")
-    if rel.get("conferencia"):
-        partes.append(f"Conferência com o Consolidado: {len(rel['conferencia'])} ativo(s) com diferença "
-                      "de cotas ou preço médio.")
-    partes += rel.get("erros", [])[:5]
-    return " ".join(partes)
+        partes.append(f"Sem código, não importadas: {nomes}. Lance à mão com o código certo.")
+    diferentes = rel.get("conferencia") or []
+    if diferentes:
+        partes.append("Este ativo não bate com a aba Consolidado:" if len(diferentes) == 1 else
+                      f"Estes {len(diferentes)} ativos não batem com a aba Consolidado:")
+        partes += [_diferenca(d) for d in diferentes[:MAX_DIFERENCAS]]
+        if len(diferentes) > MAX_DIFERENCAS:
+            partes.append(f"E mais {len(diferentes) - MAX_DIFERENCAS}.")
+    return "\n".join(partes + rel.get("erros", [])[:5])
+
+
+def _diferenca(d: dict) -> str:
+    aqui, planilha = d["cotas_calculadas"], d["cotas_planilha"]
+    if abs(aqui - planilha) > 1e-6:
+        return f"{d['ticker']}: {quantidade_br(aqui)} {'cota' if aqui == 1 else 'cotas'} aqui, {quantidade_br(planilha)} na planilha."
+    pm = [brl(round(100 * d[k])) for k in ("pm_calculado", "pm_planilha")]
+    return f"{d['ticker']}: preço médio de {pm[0]} aqui, {pm[1]} na planilha."

@@ -40,18 +40,25 @@ def brl(centavos: int | None, sinal: bool = False) -> str:
     return f"{pre}R$ {texto}"
 
 
+def _nao_entendi(escrito: str) -> str:
+    return f'não entendi "{escrito[:30]}", escreva só o número, como 10 ou 1.234,56'
+
+
 def _numero(texto) -> Decimal:
     """'1.234,56', '1234.56', '50', 'R$ 12,30' ou '-8,5' -> número exato. O erro já sai em português simples."""
     escrito = str(texto).strip()
     t = escrito.replace("R$", "").replace(" ", "").replace("−", "-")
     if not t:
         raise ValueError("falta preencher o número")
+    # em 4,500.00 a vírgula separa o milhar: trocar os sinais daria R$ 4,50
+    if t.count(",") > 1 or 0 <= t.find(",") < t.rfind("."):
+        raise ValueError(_nao_entendi(escrito))
     if "," in t:                      # formato brasileiro: ponto separa milhar
         t = t.replace(".", "").replace(",", ".")
     elif t.count(".") > 1 or re.fullmatch(r"-?[1-9]\d{0,2}\.\d{3}", t):     # 1.234.567; 1.234 = mil duzentos e trinta e quatro
         t = t.replace(".", "")
     if not re.fullmatch(r"-?(\d+\.?\d*|\.\d+)", t, re.ASCII):
-        raise ValueError(f'não entendi "{escrito[:30]}", escreva só o número, como 10 ou 1.234,56')
+        raise ValueError(_nao_entendi(escrito))
     n = Decimal(t)
     if abs(n) >= 10**11:              # nenhum valor de verdade chega aqui, e o banco de dados não guarda
         raise NumeroGrande("o número é grande demais, confira se sobrou algum zero")

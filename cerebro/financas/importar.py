@@ -42,6 +42,8 @@ def _texto(conteudo: bytes | str) -> str:
 def _valor(texto: str) -> int:
     """'-50.00', '-50,00', '1.234,56', '1234.5' -> centavos com sinal."""
     t = (texto or "").strip().replace("R$", "").replace(" ", "")
+    if t.count(",") > 1 or 0 <= t.find(",") < t.rfind("."):          # 4,500.00 viraria 4,50
+        raise ErroImportacao(f"valor ilegível: {texto!r}")
     if "," in t:
         t = t.replace(".", "").replace(",", ".")
     try:

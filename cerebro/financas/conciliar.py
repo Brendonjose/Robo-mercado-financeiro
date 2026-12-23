@@ -8,8 +8,8 @@
 
 Vale mesma conta, mesmo valor e até 5 dias de diferença. Parcela de cartão não tem dia certo: vale a
 descrição parecida e a mesma fatura. Transferência para cartão também vale fora dos 5 dias, se é da mesma
-fatura: ele pagou num dia e clicou em "Paguei" em outro. Cada linha e cada alvo entram num par só; ganha a
-data mais próxima.
+fatura: ele pagou num dia e clicou em "Paguei" em outro. Cada linha e cada alvo entram num par só. O que já
+está no site dentro dos 5 dias ganha do que ainda está em aberto; entre iguais, ganha a data mais próxima.
 
 A chave da linha fica no lançamento. Uma transferência aparece em dois extratos: a segunda chave vai para
 `fin_extrato_visto`. O começo da chave é o número da conta, e diz qual das pontas já foi vista.
@@ -249,9 +249,10 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
     livres = _creditos_livres(con, contas, vistas)
     candidatos = []
 
-    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False, **extra):
-        """`unico`: o que não pode ser usado por duas linhas (padrão: a própria ação e o alvo)."""
-        candidatos.append({"ordem": (dias, -parecida, len(candidatos)), "unico": unico or (acao, alvo),
+    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False, visto=False, **extra):
+        """`unico`: o que não pode ser usado por duas linhas (padrão: a própria ação e o alvo). `visto`: já está
+        no site (lançado, ou no extrato do cartão) a até 5 dias; ganha do que está em aberto, mesmo que vença mais perto."""
+        candidatos.append({"ordem": (not visto, dias, -parecida, len(candidatos)), "unico": unico or (acao, alvo),
                            "par": {"i": i, "transacao": t, "acao": acao, "alvo": alvo, "texto": texto,
                                    "incerto": incerto, **extra}})
 
@@ -279,7 +280,8 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
                 parecida = float(_fala_de_fatura(lanc["descricao"]))
                 incerto = not parecida                  # só o valor diz que é o pagamento
                 extra = {"vira_pagamento": True}
-            candidato(i, t, dias, parecida, "lancamento", str(lanc["id"]), texto, incerto=incerto, **extra)
+            candidato(i, t, dias, parecida, "lancamento", str(lanc["id"]), texto, incerto=incerto,
+                      visto=dias <= DIAS, **extra)
         if t["valor"] > 0:
             continue
         perto = [x for x in a_pagar.perto(t["data"]) if x["falta"] == valor]
@@ -298,15 +300,15 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
         if conta["tipo"] == "cartao":
             continue
 
-        def fatura(cartao, dias, parecida, unico, porque):
+        def fatura(cartao, dias, parecida, unico, porque, visto=False):
             candidato(i, t, dias, parecida, "fatura", str(cartao["id"]),
                       f"Pagamento do {banco.cartao_por_extenso(cartao['nome'])}, {brl(valor)}: {porque}.", unico,
-                      incerto=not _fala_de_fatura(t["descricao"]))
+                      incerto=not _fala_de_fatura(t["descricao"]), visto=visto)
 
         creditos = [c for c in livres if c["valor"] == valor and _distancia(c["data"], t["data"]) <= DIAS]
         for c in creditos:
             fatura(contas[c["conta_id"]], _distancia(c["data"], t["data"]), 1, ("credito", c["chave"]),
-                   f"o extrato do cartão mostra a entrada em {_dia(c['data'])}")
+                   f"o extrato do cartão mostra a entrada em {_dia(c['data'])}", visto=True)
         for x in perto:
             # com o crédito à vista, é ele que diz qual linha pagou a fatura
             if x["origem"] == "fatura" and x["conta_id"] not in {c["conta_id"] for c in creditos}:

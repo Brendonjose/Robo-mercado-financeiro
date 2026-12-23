@@ -20,7 +20,8 @@ PASTA = Path(tempfile.gettempdir()) / "meu-patrimonio-envios"
 LIMITE = 5_000_000                      # bytes
 LIMITE_ABERTO = 60_000_000              # a planilha é um zip: tamanho dela depois de aberta
 VALIDADE = 2 * 60 * 60                  # segundos
-VENCIDO = "Esta conferência não está mais guardada. Envie o arquivo de novo."
+SEM_GUARDAR = {"Cache-Control": "no-store"}      # o botão Voltar pede a conferência de novo, em vez de mostrar a antiga
+VENCIDO = "Este arquivo já foi salvo ou cancelado, ou passou de duas horas esperando. Envie o arquivo de novo só se não salvou."
 
 
 def aviso_grande(limite: int, conselho: str = "") -> str:

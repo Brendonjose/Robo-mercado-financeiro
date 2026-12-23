@@ -557,3 +557,36 @@ def test_situacao_de_cada_linha_do_arquivo(con, corrente, cartao):
     r = conciliar.situacoes(con, cartao, [{"data": "2026-12-10", "valor": 51_00, "descricao": "Pagamento recebido",
                                            "fitid": None}])
     assert r[0]["situacao"] == "pagamento"
+
+
+# ---------------------------------------------------------------- o que já está lançado ganha do que está em aberto
+def test_conta_fixa_ja_lancada_ganha_do_item_em_aberto(con, corrente):
+    """/gasto da luz no dia seguinte ao vencimento: a linha do dia do vencimento é esse gasto, e não outro pagamento."""
+    fixas.salvar(con, "Luz", 150_00, 20, corrente, "Contas da casa", "2026-12")
+    lid = banco.lancar(con, "2026-12-22", "luz", 150_00, "despesa", corrente)
+    extrato = [_t("2026-12-20", -150_00, "ENEL DISTRIBUICAO", "1")]
+    assert _pares(con, corrente, extrato) == [(0, "lancamento", str(lid))]
+    _confirmar(con, corrente, extrato)
+    assert len(_lancs(con)) == 1 and _saldo(con, corrente) == -150_00
+
+    # um segundo pagamento de verdade ainda encontra a conta
+    extrato.append(_t("2026-12-21", -150_00, "ENEL DISTRIBUICAO", "2"))
+    assert [(p[0], p[1]) for p in _pares(con, corrente, extrato)] == [(1, "item")]
+
+
+def test_duas_linhas_iguais_uma_lancada_e_uma_em_aberto(con, corrente):
+    fixas.salvar(con, "Luz", 150_00, 20, corrente, "Contas da casa", "2026-12")
+    lid = banco.lancar(con, "2026-12-17", "conserto", 150_00, "despesa", corrente)
+    extrato = [_t("2026-12-17", -150_00, "PIX JOAO", "1"), _t("2026-12-20", -150_00, "ENEL", "2")]
+    assert [(p[1], p[2].split(":")[0]) for p in _pares(con, corrente, extrato)] == [("lancamento", str(lid)), ("item", "fixa")]
+
+
+def test_fatura_ja_paga_ganha_da_fatura_anterior_em_aberto(con, corrente):
+    cartao = banco.salvar_conta(con, "Cartão Roxo", "cartao", 0, dia_fechamento=3, dia_vencimento=10, fatura_desde="2026-10")
+    banco.lancar(con, "2026-09-20", "compra", 900_00, "despesa", cartao)
+    banco.lancar(con, "2026-10-20", "compra", 800_00, "despesa", cartao)
+    lid = banco.lancar(con, "2026-11-09", "Paguei o cartão", 800_00, "transferencia", corrente, conta_destino_id=cartao)
+    extrato = [_t("2026-11-10", -800_00, "Pagamento cartao Roxo", "2")]
+    assert _pares(con, corrente, extrato) == [(0, "lancamento", str(lid))]
+    _confirmar(con, corrente, extrato)
+    assert _saldo(con, corrente) == -800_00

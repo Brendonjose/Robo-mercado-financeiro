@@ -19,7 +19,7 @@
 
 {% block conteudo %}
 {{ f.titulo('Confira o extrato', '/gastos/importar', 'Enviar outro arquivo', arquivo ~ ', conta ' ~ conta.nome ~ '. Nada foi gravado ainda.') }}
-<form method="post" action="/gastos/importar/gravar" class="conferencia">
+<form method="post" action="/gastos/importar/gravar" class="conferencia" autocomplete="off">
   <input type="hidden" name="envio" value="{{ envio }}"><input type="hidden" name="vistos" value="{{ vistos }}">
   {% for x in incertos + ja_estao + vao_pagar %}<input type="hidden" name="mostrado_{{ x.i }}" value="{{ x.codigo }}">{% endfor %}
 
@@ -63,12 +63,7 @@
 
   {% if conta.tipo != 'cartao' %}
   {% call p.bloco('Saldo da conta', '', '', 'saldo') %}
-  {% if saldo is not none %}
-  <p class="saldo-depois">Com este extrato, o saldo de {{ conta.nome }} fica <b>{{ saldo|dinheiro }}</b></p>
-  <p class="nota">{% if sem_resposta %}O que você ainda não respondeu conta como separado. {% endif %}Considera o que veio marcado quando a página abriu e só o que tem data até hoje.</p>
-  {% else %}
-  <p class="nota">Do jeito que está marcado não dá para salvar, então o saldo não foi calculado.</p>
-  {% endif %}
+  <div data-saldo="/gastos/importar/saldo" aria-live="polite">{% include "gastos/_saldo.html" %}</div>
   {{ f.reais('saldo_no_banco', 'Se no banco está outro valor, escreva aqui', saldo_no_banco, 'O saldo que o aplicativo do banco mostra hoje. Vazio, nada é ajustado.') }}
   {% endcall %}
   {% endif %}
