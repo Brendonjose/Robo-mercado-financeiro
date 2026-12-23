@@ -138,7 +138,7 @@ sai, no outro entra. Se você importar os dois sem avisar, ele aparece como gast
 
 ## 9. A foto do dia, às 20h
 
-Não precisa fazer nada. Todo dia às 20h o servidor atualiza os preços e guarda uma foto: saldo, dívidas e investimentos.
+Não precisa fazer nada. Logo depois de importar a planilha, o site busca os preços. Com o **Início** ou **Investimentos** aberto durante o pregão, os números mudam sozinhos a cada minuto, com atraso de 15 minutos (os gráficos mudam quando você abre a página de novo). Todo dia às 20h o servidor atualiza os preços e guarda uma foto: saldo, dívidas e investimentos.
 
 - No **Início**, em **Evolução do patrimônio**, troque **Investimentos** por **Investimentos + saldo** ou por **Total menos dívidas**.
   ✅ Essas duas linhas aparecem depois de **dois dias** de fotos. A dos investimentos já vem desde a primeira compra.

@@ -10,13 +10,14 @@
   <div class="largura">
     <div class="topo-principal">
       <h1 class="topo-rotulo">Sua carteira vale hoje</h1>
-      <p class="topo-numero">{{ tot.valor_atual|dinheiro }}</p>
-      {% if posicoes %}<p class="topo-nota">{% if tot.resultado > 0 %}Ganho de{% elif tot.resultado < 0 %}Perda de{% else %}Resultado de{% endif %} {{ tot.resultado|dinheiro(true) }} ({{ tot.resultado_pct|pct }}) sobre o que você colocou</p>
+      <p class="topo-numero">{{ tot.valor_atual|dinheiro(false, 'valor', '/dados/precos') }}</p>
+      {% if posicoes %}<p class="topo-nota"><span data-preco-palavra="resultado" data-palavras="Ganho de|Perda de|Resultado de">{% if tot.resultado > 0 %}Ganho de{% elif tot.resultado < 0 %}Perda de{% else %}Resultado de{% endif %}</span> {{ tot.resultado|dinheiro(true, 'resultado', '/dados/precos') }} <span>(<span data-preco-pct="resultado_pct">{{ tot.resultado_pct|pct }}</span>) sobre o que você colocou</span></p>
+      {% if precos.nota_curta %}<p class="topo-nota" data-preco-nota="nota_curta">{{ precos.nota_curta }}</p>{% endif %}
       {% else %}<p class="topo-nota">Nenhum ativo na carteira</p>{% endif %}
     </div>
     <div class="topo-outros">
       {% call p.numero('Você colocou', tot.investido) %}{% if posicoes %}Em {{ posicoes|length }} {{ 'ativo' if posicoes|length == 1 else 'ativos' }}, com as taxas{% else %}Nada lançado ainda{% endif %}{% endcall %}
-      {% call p.numero('Rendeu em ' ~ ano, rendimento_ano.valor, sinal=true) %}{% if rendimento_ano.pct is not none %}{{ rendimento_ano.pct|pct }}, {% if provento_antigo %}sem os dividendos depois de {{ provento_antigo|data }}{% else %}já com os dividendos{% endif %}{% else %}Sem dado neste ano{% endif %}{% endcall %}
+      {% call p.numero('Rendeu em ' ~ ano, rendimento_ano.valor, sinal=true, chave='rendeu_ano', de='/dados/precos') %}{% if rendimento_ano.pct is not none %}<span data-preco-pct="rendeu_ano_pct">{{ rendimento_ano.pct|pct }}</span>, {% if provento_antigo %}sem os dividendos depois de {{ provento_antigo|data }}{% else %}já com os dividendos{% endif %}{% else %}Sem dado neste ano{% endif %}{% endcall %}
       {% call p.numero('Dividendos em 12 meses', dividendos_12m) %}{% if provento_antigo %}Último lançado em {{ provento_antigo|data }}{% else %}<a href="/dividendos">Ver por mês e por ativo</a>{% endif %}{% endcall %}
     </div>
   </div>
@@ -64,10 +65,10 @@
       {% if a.quantidade %}
       <div><dt>Quantidade</dt><dd>{{ a.quantidade|cotas }}</dd></div>
       <div><dt>Preço médio</dt><dd>{{ a.preco_medio|round|int|dinheiro }}</dd></div>
-      <div><dt>Preço atual</dt><dd>{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço, vale o custo</small>{% endif %}</dd></div>
+      <div><dt>Preço atual</dt><dd data-preco-cotacao="{{ a.ticker }}">{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço, vale o custo</small>{% endif %}</dd></div>
       <div><dt>Você colocou</dt><dd>{{ a.custo|dinheiro }}</dd></div>
-      <div><dt>Vale hoje</dt><dd>{{ a.valor_atual|dinheiro }}</dd></div>
-      <div><dt>{{ 'Perda' if a.resultado < 0 else 'Ganho' }}</dt><dd>{{ a.resultado|dinheiro(true) }}<small>{{ a.resultado_pct|pct }}</small></dd></div>
+      <div><dt>Vale hoje</dt><dd>{{ a.valor_atual|dinheiro(false, 'valor:' ~ a.ticker, '/dados/precos') }}</dd></div>
+      <div><dt data-preco-palavra="resultado:{{ a.ticker }}" data-palavras="Ganho|Perda|Ganho">{{ 'Perda' if a.resultado < 0 else 'Ganho' }}</dt><dd>{{ a.resultado|dinheiro(true, 'resultado:' ~ a.ticker, '/dados/precos') }}<small data-preco-pct="resultado_pct:{{ a.ticker }}">{{ a.resultado_pct|pct }}</small></dd></div>
       {% endif %}
       {% if a.lucro_realizado %}<div><dt>{{ 'Perda' if a.lucro_realizado < 0 else 'Ganho' }} nas vendas</dt><dd>{{ a.lucro_realizado|dinheiro(true) }}</dd></div>{% endif %}
       <div><dt>Dividendos em 12 meses</dt><dd>{{ detalhe.em_12m|dinheiro }}<small>{{ detalhe.total|dinheiro }} no total</small></dd></div>
@@ -98,11 +99,7 @@
     {% endcall %}
 
     {% call p.bloco('Preços', '', '', 'precos') %}
-    <p class="nota">{% if not preco_mais_novo %}Os preços ainda não foram buscados, e por isso cada ativo vale o que custou.
-      {%- elif precos_parados %}Sem preço novo desde {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. Vale o último preço conhecido.
-      {%- elif preco_mais_velho == preco_mais_novo %}Fechamento de {{ preco_mais_novo|data }}, do Yahoo Finance.
-      {%- else %}Fechamentos de {{ preco_mais_velho|data }} a {{ preco_mais_novo|data }}, do Yahoo Finance.{% endif %} O site busca sozinho toda noite.
-      {%- if sem_preco and preco_mais_novo %} Sem preço, valendo o custo: {{ sem_preco|join(', ') }}.{% endif %}</p>
+    <p class="nota"{% if precos.nota %} data-preco-nota="nota"{% endif %}>{{ precos.nota or 'Nenhum ativo da bolsa na carteira.' }}</p>
     <form method="post" action="/investimentos/cotacoes" class="acao">{{ inv.filtros_da_tela(volta) }}<button class="botao secundario">Atualizar preços agora</button></form>
     {% if renda_fixa %}
     <h3>Valor da renda fixa</h3>
@@ -125,7 +122,7 @@
   {% endif %}
 
   {% if tem_operacao %}
-  {% set sub_carteira %}{% if tabela.linhas %}{{ tabela.linhas|length }} {{ 'ativo' if tabela.linhas|length == 1 else 'ativos' }}{% if tipo %} em {{ nomes_tipo.get(tipo, tipo) }}{% endif %}, valendo {{ tabela.tot.valor_atual|dinheiro }}{% endif %}{% endset %}
+  {% set sub_carteira %}{% if tabela.linhas %}{{ tabela.linhas|length }} {{ 'ativo' if tabela.linhas|length == 1 else 'ativos' }}{% if tipo %} em {{ nomes_tipo.get(tipo, tipo) }}{% endif %}, valendo {{ tabela.tot.valor_atual|dinheiro(false, 'total:' ~ tipo, '/dados/precos') }}{% endif %}{% endset %}
   {% call p.bloco('Seus ativos', sub_carteira, 'larga-12', 'carteira', true) %}
   <p class="bloco-link"><a href="/investimentos/lancamentos">Ver compras e vendas</a></p>
   {% if tabela.linhas %}
@@ -141,12 +138,12 @@
       <th scope="row" class="cartao-nome"><a data-filtro data-leva="#evolucao" href="/investimentos?tipo=&amp;ativo={{ a.ticker|urlencode }}" aria-label="{{ a.ticker }}, ver só este ativo"><i style="background:var(--{{ cores_tipo[a.tipo] }})"></i><b class="ativo-codigo">{{ a.ticker }}</b></a>{% if a.nome and a.nome != a.ticker %}<small>{{ a.nome }}</small>{% endif %}</th>
       <td class="num" data-rotulo="Quantidade">{{ a.quantidade|cotas }}</td>
       <td class="num" data-rotulo="Preço médio">{{ a.preco_medio|round|int|dinheiro }}</td>
-      <td class="num" data-rotulo="Preço atual">{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço</small>{% endif %}</td>
+      <td class="num" data-rotulo="Preço atual" data-preco-cotacao="{{ a.ticker }}">{% if a.cotacao %}{{ a.cotacao|dinheiro }}<small>{{ a.data_cotacao|data }}</small>{% else %}—<small>Sem preço</small>{% endif %}</td>
       <td class="num" data-rotulo="Você colocou">{{ a.custo|dinheiro }}</td>
-      <td class="num cartao-valor">{{ a.valor_atual|dinheiro }}</td>
-      <td class="num cartao-resultado">{{ a.resultado|dinheiro(true) }}</td>
-      <td class="num cartao-pct{{ ' ganho' if a.resultado > 0 else ' perda' if a.resultado < 0 }}">{{ a.resultado_pct|pct }}</td>
-      <td class="num" data-rotulo="Parte da carteira">{{ x.parte|pct(false) }}</td>
+      <td class="num cartao-valor">{{ a.valor_atual|dinheiro(false, 'valor:' ~ a.ticker, '/dados/precos') }}</td>
+      <td class="num cartao-resultado">{{ a.resultado|dinheiro(true, 'resultado:' ~ a.ticker, '/dados/precos') }}</td>
+      <td class="num cartao-pct{{ ' ganho' if a.resultado > 0 else ' perda' if a.resultado < 0 }}" data-preco-pct="resultado_pct:{{ a.ticker }}" data-pinta>{{ a.resultado_pct|pct }}</td>
+      <td class="num" data-rotulo="Parte da carteira" data-preco-pct="parte:{{ a.ticker }}" data-sem-sinal>{{ x.parte|pct(false) }}</td>
       <td class="num" data-rotulo="Dividendos 12 meses">{{ x.dividendos|dinheiro }}</td>
     </tr>{% endfor %}</tbody>
   </table>

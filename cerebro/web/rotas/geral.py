@@ -5,8 +5,6 @@ O robô não entra em número nenhum daqui: é conta demo.
 
 from __future__ import annotations
 
-from datetime import date
-
 from fastapi import APIRouter, Request
 
 from cerebro.financas import apagar, banco as fin
@@ -19,15 +17,7 @@ from cerebro.web.rotas import dados
 
 router = APIRouter()
 
-DIAS_PRECO_PARADO = 5           # fim de semana mais feriado não é preço parado
 ITENS_A_VISTA = 6               # contas mostradas antes do "ver as outras"
-
-
-def precos_parados(posicoes, hoje: date) -> dict | None:
-    """Ativos de bolsa sem preço novo há dias (Yahoo fora do ar): {"desde", "tickers"}."""
-    velhos = [p for p in posicoes if p.tipo != "Renda fixa" and p.data_cotacao
-              and (hoje - date.fromisoformat(p.data_cotacao)).days > DIAS_PRECO_PARADO]
-    return {"desde": min(p.data_cotacao for p in velhos), "tickers": sorted(p.ticker for p in velhos)} if velhos else None
 
 
 def _lista(r: dict) -> dict:
@@ -57,7 +47,8 @@ def pagina(request: Request, mes: str = "", p: str = "", de: str = "", ate: str 
             "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_mes": do_mes, "dividendos_12m": carteira.proventos_12m(con, hoje),
             "dividendos_proximo": dividendos.ano(con, hoje.year + 1, hoje),
-            "provento_antigo": provento_antigo(con, hoje), "precos_parados": precos_parados(posicoes, hoje),
+            "provento_antigo": provento_antigo(con, hoje), "precos_parados": dados.precos_parados(posicoes, hoje),
+            "precos": dados.textos_precos(con, posicoes, hoje),
         }
     return templates.TemplateResponse(request, "inicio.html", {
         **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "mes_atual": atual, "mes": escolhido,

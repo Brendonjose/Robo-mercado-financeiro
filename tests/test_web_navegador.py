@@ -15,7 +15,7 @@ import pytest
 import uvicorn
 
 from cerebro.financas import banco as fin, dividas, fixas
-from cerebro.investimentos import banco as inv
+from cerebro.investimentos import banco as inv, cotacoes
 from cerebro.web import envios
 from cerebro.web.app import app
 from tests.test_web import HOJE, con, site  # noqa: F401  (fixtures)
@@ -123,3 +123,13 @@ def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
     con.execute("INSERT INTO inv_eventos_cota VALUES ('CCCC3', '2026-04-06', 'desdobramento', 2)")
     con.commit()
     _roteiro("navegador_investimentos.js", endereco)
+
+
+def test_preco_automatico_no_navegador(con, endereco, monkeypatch):  # noqa: F811
+    inv.registrar_operacao(con, "2026-01-05", "ALFA3", "compra", 100, 2000)
+    monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda ts: {"ALFA3": (HOJE.isoformat(), 25.0)})
+    inv.registrar_operacao(con, "2026-01-05", "BETA11", "compra", 1, 9000, tipo="FII")      # o Yahoo não responde por este
+    con.execute("INSERT INTO inv_cotacoes (ticker, data, preco, fonte, preco_em) VALUES ('BETA11', ?, 9100, 'yahoo', ?)",
+                (HOJE.isoformat(), f"{HOJE}T10:30:00-03:00"))
+    con.commit()
+    _roteiro("navegador_precos.js", endereco)

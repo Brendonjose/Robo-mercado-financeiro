@@ -107,6 +107,71 @@
     condicionais();
   });
 
+  /* Preços da bolsa: com a aba à vista, /dados/precos vem ao abrir e depois a cada minuto, e só os números mudam
+     (tabela na mesma ordem, formulários intactos; os gráficos ficam para quando a página for aberta de novo).
+     Chaves: as de `patrimonio`, "campo:ATIVO" de `posicoes` e "total:TIPO" ("total:" = tudo).
+       data-valor + data-de="/dados/precos" dinheiro   data-preco-pct         porcentagem (data-sem-sinal, data-pinta)
+       data-preco-cotacao="ATIVO"           preço e dia data-preco-palavra    data-palavras="ganho|perda|zero"
+       data-preco-nota="nota|nota_curta"    de quando são os preços */
+  function mostrarPrecos(d) {
+    const { dinheiro, pct, quando, pintarSinal } = window.formatos;
+    const n = { ...d.patrimonio, 'total:': d.patrimonio.valor }, ativos = {};
+    Object.entries(d.por_tipo).forEach(([tipo, valor]) => { n['total:' + tipo] = valor; });
+    d.posicoes.forEach((p) => {
+      ativos[p.ticker] = p;
+      ['valor', 'resultado', 'resultado_pct', 'parte'].forEach((campo) => { n[campo + ':' + p.ticker] = p[campo]; });
+    });
+    const cada = (atributo, fazer) => document.querySelectorAll('[' + atributo + ']').forEach((x) => {
+      const v = n[x.getAttribute(atributo)];
+      if (v !== undefined) fazer(x, v);         // ativo que não está mais na carteira fica como estava
+    });
+    document.querySelectorAll('[data-valor][data-de="/dados/precos"]').forEach((x) => {
+      const v = n[x.dataset.valor], sinal = x.dataset.sinal !== undefined;
+      if (v === undefined) return;
+      x.replaceChildren(...dinheiro(v, sinal).childNodes);
+      if (sinal) pintarSinal(x, v);
+    });
+    cada('data-preco-pct', (x, v) => {
+      x.textContent = pct(v, x.dataset.semSinal === undefined);
+      if (x.dataset.pinta !== undefined) pintarSinal(x, v);
+    });
+    cada('data-preco-palavra', (x, v) => { x.textContent = x.dataset.palavras.split('|')[v > 0 ? 0 : v < 0 ? 1 : 2]; });
+    document.querySelectorAll('[data-preco-cotacao]').forEach((x) => {
+      const p = ativos[x.dataset.precoCotacao];
+      if (p && p.preco !== null) x.replaceChildren(dinheiro(p.preco), Object.assign(document.createElement('small'), { textContent: quando(p.data) }));
+    });
+    document.querySelectorAll('[data-preco-nota]').forEach((x) => { x.textContent = d[x.dataset.precoNota]; });
+  }
+  if (document.querySelector('[data-preco-nota]')) {
+    const MINUTO = 60000;
+    let relogio, proximo = 0, falhas = 0, pedindo = false;
+    const agendar = () => {
+      clearTimeout(relogio);
+      if (!document.hidden && !pedindo) relogio = setTimeout(pedir, Math.max(0, proximo - Date.now()));
+    };
+    async function pedir() {
+      let espera;
+      pedindo = true;
+      try {
+        const r = await fetch('/dados/precos', { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) throw new Error(r.status);
+        const d = await r.json();
+        mostrarPrecos(d);
+        falhas = 0;
+        // busca ainda em andamento: volta logo. Bolsa fechada: só confere de vez em quando se já abriu
+        espera = d.buscando ? MINUTO / 6 : d.aberta ? MINUTO : 5 * MINUTO;
+      } catch (e) {
+        falhas += 1;                            // 2, 4, 8 e no máximo 15 minutos
+        espera = Math.min(MINUTO * 2 ** falhas, 15 * MINUTO);
+      }
+      pedindo = false;
+      proximo = Date.now() + espera;
+      agendar();
+    }
+    document.addEventListener('visibilitychange', agendar);
+    document.addEventListener('DOMContentLoaded', agendar);       // graficos.js já rodou
+  }
+
   // o aviso aparece uma vez: ao atualizar ou guardar o endereço, ele não volta
   const url = new URL(location.href);
   if (url.searchParams.has('aviso') && !url.searchParams.has('erro')) {

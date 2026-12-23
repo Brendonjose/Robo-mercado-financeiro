@@ -55,9 +55,13 @@ const { chromium } = require('playwright');
 
   await etapa('escolher um ativo na tabela', async () => {
     const antes = await texto('#evolucao [data-valor=valor]');
+    // resposta lenta: a tabela nova chega com a tela já subindo, e não pode puxar a tela de volta
+    await p.route('**/investimentos?*', async (r) => { await new Promise((ok) => setTimeout(ok, 350)); await r.continue(); });
     await p.locator('#carteira a', { hasText: 'BBBB3' }).click();
     await parado();
-    await p.waitForTimeout(600);                    // a tela sobe devagar
+    await p.unroute('**/investimentos?*');
+    // a tela sobe devagar: espera ela parar, onde quer que seja
+    await p.waitForFunction(() => new Promise((ok) => { const y = scrollY; setTimeout(() => ok(scrollY === y), 200); }));
     confere('ativo aberto', await p.locator('#ativo').isVisible() && (await texto('#ativo')).includes('BBBB3'), p.url());
     confere('evolução é dele', await texto('#evolucao [data-valor=valor]') !== antes, antes);
     confere('guarda a ordem e o ativo', p.url().includes('ativo=BBBB3') && p.url().includes('ordem=quantidade-desc'), p.url());
@@ -167,6 +171,7 @@ const { chromium } = require('playwright');
       await op.locator('[name=taxas]').fill('1,50');
       await op.getByRole('button', { name: 'Gravar operação' }).click();
       await p.waitForSelector('.campo-erro');
+      await p.waitForLoadState('domcontentloaded');           // é aí que o roteiro da página leva até o campo
       let v = await aVista();
       confere('mensagem à vista logo', v.campo && v.motivo && v.foco, v);
       await parado();
@@ -202,7 +207,7 @@ const { chromium } = require('playwright');
     await abrir('investimentos?p=30d');
     await semRolagem('aviso de desdobramento');
     await p.getByRole('button', { name: 'Dispensar o aviso de CCCC3' }).click();
-    await p.waitForURL(/aviso=/);
+    await p.waitForSelector('.aviso:has-text("dispensado")');      // o aviso sai do endereço depois de mostrado
     confere('aviso sumiu e filtro ficou', await p.locator('.lembrete-alto').count() === 0 && p.url().includes('p=30d'), p.url());
   });
 

@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from comum.calendario import feriados
 from comum.config import RAIZ
 
 log = logging.getLogger("ir")
@@ -63,25 +64,6 @@ def _custos(n: pd.DataFrame, regras: RegrasIR) -> pd.Series:
     informado = n["custos"].fillna(0.0).astype(float)
     estimado = n["qtd"] * n["preco"] * regras.custos_estimados_pct / 100
     return informado.where(informado > 0, estimado)
-
-
-def feriados(ano: int) -> set:
-    """Feriados nacionais (bancários) que caem em dia de semana: fixos + Carnaval, Sexta Santa e
-    Corpus Christi (calculados a partir da Páscoa)."""
-    a, b, c = ano % 19, ano // 100, ano % 100
-    d, e = b // 4, b % 4
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    mes, dia = (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1
-    pascoa = pd.Timestamp(ano, mes, dia)
-    fixos = [(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)]
-    moveis = [pascoa - pd.Timedelta(days=48), pascoa - pd.Timedelta(days=47),
-              pascoa - pd.Timedelta(days=2), pascoa + pd.Timedelta(days=60)]
-    return {pd.Timestamp(ano, m_, d_).date() for m_, d_ in fixos} | {x.date() for x in moveis}
 
 
 def vencimento_darf(mes: pd.Period) -> pd.Timestamp:

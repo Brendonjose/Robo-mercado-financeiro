@@ -27,7 +27,6 @@ from cerebro.investimentos.importar_planilha import texto_relatorio as texto_pla
 from cerebro.web import envios, filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
-from cerebro.web.rotas.geral import precos_parados
 from comum import pessoal_db
 from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
 
@@ -35,6 +34,7 @@ router = APIRouter()
 LIMITE_ARQUIVO = 15 * 1024 * 1024
 CONSELHO = "Confira se escolheu o arquivo certo."
 CAMPO_ARQUIVO = envios.campo_arquivo(CONSELHO, LIMITE_ARQUIVO)      # Dividendos tem o mesmo formulário
+ESPERA_BOTAO = 45               # segundos que "Atualizar preços agora" espera o Yahoo
 LINHAS_A_VISTA = 6              # operações e dividendos mostrados antes do "ver os outros"
 
 # colunas da tabela de ativos: chave, título, como a ordem começa no primeiro toque
@@ -174,9 +174,8 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
             "detalhe": _ativo(con, escolhido, hoje) if escolhido else None, "contas_opcoes": [("", "Não mexer no saldo"), *((c["id"], c["nome"]) for c in contas_do_dinheiro(con))],
-            "provento_antigo": provento_antigo(con, hoje),
+            "provento_antigo": provento_antigo(con, hoje), "precos": dados.textos_precos(con, posicoes, hoje),
         }
-    datas = sorted({x.data_cotacao for x in posicoes if x.data_cotacao and x.tipo != "Renda fixa"})
     return templates.TemplateResponse(request, "investimentos/index.html", {
         **_base(request), **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "posicoes": posicoes,
         "tem_operacao": bool(todas), "desdobramentos": desdobramentos,
@@ -190,9 +189,7 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         "medida": filtros.escolha(medida, dados.MEDIDAS, "pct"), "colunas": COLUNAS, "ordem": ordem,
         "ordens": ORDENS if ordem in dict(ORDENS) else [(ordem, "Coluna escolhida"), *ORDENS],
         "a_vista": LINHAS_A_VISTA, "tipos_ativo": banco.TIPOS_ATIVO, "tipos_provento": banco.TIPOS_PROVENTO,
-        "corretoras": banco.CORRETORAS, "preco_mais_velho": datas[0] if datas else None, "preco_mais_novo": datas[-1] if datas else None,
-        "precos_parados": precos_parados(posicoes, hoje), "nota_previsto": dados.NOTA_PREVISTO,
-        "sem_preco": [x.ticker for x in posicoes if x.cotacao is None and x.tipo != "Renda fixa"],
+        "corretoras": banco.CORRETORAS, "nota_previsto": dados.NOTA_PREVISTO,
         "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]}, status_code=422 if forms else 200)
 
 
@@ -244,8 +241,19 @@ def novo_provento(request: Request, campos: Campos):
 
 @router.post("/investimentos/cotacoes")
 def atualizar(campos: Campos):
-    with _con() as con:
-        r = cotacoes.atualizar_cotacoes(con)
+    pronta, situacao = cotacoes.atualizador.pedir()
+    if situacao == "andamento":
+        return _gravado(campos, "Já há uma busca de preços em andamento. Os números mudam aqui sozinhos quando ela acabar.")
+    if not pronta.wait(ESPERA_BOTAO):
+        return _gravado(campos, "A busca dos preços está demorando. Eles aparecem aqui assim que chegarem.")
+    r = cotacoes.atualizador.resultado
+    if situacao == "recente":               # nada foi buscado agora: diz de quando são os preços
+        with _con() as con:
+            quando = dados.textos_precos(con, carteira.calcular(con), fin.hoje())["nota_curta"]
+        return _gravado(campos, f"A última busca foi há menos de um minuto{'' if r else ' e não deu certo'}. "
+                        f"Tente de novo daqui a pouco. {quando}".strip(), erro=not r)
+    if r is None:
+        return _gravado(campos, "Não deu para buscar os preços agora. Ficou o último conhecido.", erro=True)
     if r["falhou"]:
         return _gravado(campos, f"Preços atualizados: {len(r['ok'])}. Sem preço novo: "
                         f"{', '.join(r['falhou'])} (ficou o último conhecido).", erro=not r["ok"])
@@ -359,4 +367,6 @@ async def importar(fonte: str, arquivo: UploadFile = File(...)):
                 houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
     finally:
         caminho.unlink(missing_ok=True)
+    if houve:
+        cotacoes.atualizador.garantir()         # em segundo plano: a resposta não espera o Yahoo
     return _volta("/investimentos/importar", texto, erro=not houve)
