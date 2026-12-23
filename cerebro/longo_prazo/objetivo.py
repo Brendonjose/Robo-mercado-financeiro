@@ -8,13 +8,17 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import astuple, dataclass, fields, replace
+from functools import partial
 
 from cerebro.financas.banco import validar_mes
 from cerebro.investimentos.banco import LIMITE_VALOR, ErroCampo, agora
 from cerebro.longo_prazo import busca
+from cerebro.longo_prazo.analise import SEM_SETOR, pct_sem_empate, setor_do_selo
 from cerebro.longo_prazo.selo import FOLGA, _curto, _pct, carregar_limites
 
 TIPOS = ("acoes", "fiis", "ambos")
+NOMES = {"acoes": "ações", "fiis": "fundos imobiliários", "ambos": "ações e fundos imobiliários"}
+NENHUM = {"acoes": "nenhuma ação", "fiis": "nenhum fundo imobiliário", "ambos": "nenhum ativo"}
 ORIGENS = ("brendon", "repetido", "padrao")
 
 
@@ -101,55 +105,100 @@ def efetivo(con: sqlite3.Connection, mes: str) -> Objetivo:
     if not achados:
         valor = round(carregar_limites()["objetivo"]["valor_padrao"] * 100)
         return Objetivo(mes, None, "ambos", None, None, None, valor, origem="padrao")
-    return achados[0] if achados[0].mes == mes else replace(achados[0], mes=mes, origem="repetido")
+    achado = achados[0]
+    if achado.mes == mes:
+        return achado
+    # padrão guardado continua padrão: ninguém pediu aquilo
+    return replace(achado, mes=mes, origem="padrao" if achado.origem == "padrao" else "repetido")
 
 
 # ---------- dentro ou fora da meta ----------
 
-def _filtros_que_zeram(o: Objetivo, selos: list[dict], analise: dict | None, limites: dict) -> list[str]:
-    """Cada filtro que, sozinho, já não deixa ninguém."""
-    livre = Objetivo(o.mes, None, o.tipo, None, None, None, o.valor)
-    acoes = replace(livre, tipo="acoes")
-    frases = []
+def _livre(o: Objetivo, tipo: str) -> Objetivo:
+    """O mesmo pedido sem nenhum filtro."""
+    return Objetivo(o.mes, None, tipo, None, None, None, o.valor)
+
+
+def _frase_setor(o: Objetivo, avaliados: list[dict]) -> str:
+    """Por que ninguém é do setor pedido."""
+    pedidos = " ou ".join(busca.setores_pedidos(o))
+    parecidos = [n for p in busca.setores_pedidos(o) for n in busca.achar_setor(p, avaliados)]
+    if parecidos:
+        return f"Não há setor com o nome {pedidos}; o mais parecido é {parecidos[0]}."
+    if all(setor_do_selo(s) == SEM_SETOR for s in avaliados):
+        return f"Hoje não há dado de setor de {NOMES[o.tipo]}."
+    return f"Hoje {NENHUM[o.tipo]} é do setor {pedidos}."
+
+
+def _frase_numero(tipo: str, campo: str, nome: str, frase: str, avaliados: list[dict]) -> str:
+    """Por que ninguém atende a um mínimo ou máximo. Prejuízo é dado: explica a falta do P/L."""
+    sem_dado = sum(s["indicadores"].get(campo) is None
+                   and not (campo == "pl" and busca.teve_prejuizo(s["indicadores"])) for s in avaliados)
+    if sem_dado == len(avaliados):
+        return f"Hoje não há dado de {nome} de {NOMES[tipo]}."
+    return f"Hoje {NENHUM[tipo]} {frase}{f' ({sem_dado} sem dado)' if sem_dado else ''}."
+
+
+def _filtros_que_zeram(o: Objetivo, selos: list[dict], analise: dict | None,
+                       limites: dict) -> tuple[list[str], bool]:
+    """Frases sobre cada filtro que, sozinho, já não deixa ninguém, e se algum deles explica o pedido inteiro.
+
+    P/L e ROE só valem para ações: com os dois tipos no pedido, podem tirar as ações e deixar os FIIs."""
+    frases, explica = [], False
+
+    def conferir(filtro: dict, tipo: str, frase) -> None:
+        nonlocal explica
+        avaliados = busca.filtrar(_livre(o, tipo), selos, None, limites)
+        if avaliados and not busca.filtrar(replace(_livre(o, tipo), **filtro), selos, analise, limites):
+            frases.append(frase(avaliados))
+            explica |= not busca.filtrar(replace(_livre(o, o.tipo), **filtro), selos, analise, limites)
+
     if o.setor is not None:
-        frases.append((replace(livre, setor=o.setor), f"é do setor {' ou '.join(busca.setores_pedidos(o))}"))
+        conferir({"setor": o.setor}, o.tipo, lambda avaliados: _frase_setor(o, avaliados))
     if o.o_que_falta:
-        frases.append((replace(livre, o_que_falta=True), "preenche o que falta na carteira"))
+        frase = (f"Hoje {NENHUM[o.tipo]} preenche o que falta na carteira." if busca.ausentes_pedidos(o, analise) else
+                 f"Nada falta na carteira que {NOMES[o.tipo]} possam preencher: escolha um setor ou \"qualquer um\".")
+        conferir({"o_que_falta": True}, o.tipo, lambda _: frase)
     if o.dy_min is not None:
-        frases.append((replace(livre, dy_min=o.dy_min), f"paga {_pct(o.dy_min)} ao ano ou mais"))
+        conferir({"dy_min": o.dy_min}, o.tipo, partial(
+            _frase_numero, o.tipo, "dy_12m", "dividendo", f"paga {_pct(o.dy_min)} ao ano ou mais"))
     if o.tipo != "fiis" and o.pl_max is not None:
-        frases.append((replace(acoes, pl_max=o.pl_max), f"tem P/L de no máximo {_curto(o.pl_max)}"))
+        conferir({"pl_max": o.pl_max}, "acoes", partial(
+            _frase_numero, "acoes", "pl", "P/L", f"tem P/L de no máximo {_curto(o.pl_max)}"))
     if o.tipo != "fiis" and o.roe_min is not None:
-        frases.append((replace(acoes, roe_min=o.roe_min), f"tem ROE de {_pct(o.roe_min)} ou mais"))
-    return [f"Hoje nenhum{'a ação' if so.tipo == 'acoes' else ' ativo'} {frase}." for so, frase in frases
-            if busca.filtrar(replace(livre, tipo=so.tipo), selos, analise, limites)
-            and not busca.filtrar(so, selos, analise, limites)]
+        conferir({"roe_min": o.roe_min}, "acoes", partial(
+            _frase_numero, "acoes", "roe", "ROE", f"tem ROE de {_pct(o.roe_min)} ou mais"))
+    return frases, explica
+
+
+def _fora_da_faixa(dy: float | None, faixa: dict) -> list[str]:
+    if dy is not None and dy < faixa["dy_min"] - FOLGA:
+        pedido, limite = pct_sem_empate(dy, faixa["dy_min"])
+        return [f"Dividendo de {pedido} ao ano está abaixo de {limite}: ajuda pouco na renda."]
+    if dy is not None and dy > faixa["dy_max"] + FOLGA:
+        pedido, limite = pct_sem_empate(dy, faixa["dy_max"])
+        return [f"Dividendo de {pedido} ao ano está acima de {limite}: costuma ser armadilha, "
+                "porque quase sempre é preço em queda ou pagamento único."]
+    return []
 
 
 def dentro_da_meta(o: Objetivo, selos: list[dict], analise: dict | None = None) -> tuple[bool, str]:
     """Se o pedido combina com as metas de longo prazo, e por quê.
 
-    Fora = dividendo pedido baixo ou alto demais, ou nenhum ativo com selo Aprovada atende.
-    `analise` só faz diferença quando o pedido é "o que falta na minha carteira"."""
+    Fora = dividendo pedido baixo ou alto demais, ou ninguém com selo Aprovada atende.
+    `analise` é obrigatória quando o pedido é "o que falta na minha carteira"."""
     limites = carregar_limites()
-    faixa, motivos = limites["objetivo"], []
-    if o.dy_min is not None and o.dy_min < faixa["dy_min"] - FOLGA:
-        motivos.append(f"Dividendo de {_pct(o.dy_min)} ao ano está abaixo de {_pct(faixa['dy_min'])}: "
-                       "ajuda pouco na renda.")
-    if o.dy_min is not None and o.dy_min > faixa["dy_max"] + FOLGA:
-        motivos.append(f"Dividendo de {_pct(o.dy_min)} ao ano está acima de {_pct(faixa['dy_max'])}: costuma ser "
-                       "armadilha, porque quase sempre é preço em queda ou pagamento único.")
+    motivos = _fora_da_faixa(o.dy_min, limites["objetivo"])
     passaram = busca.filtrar(o, selos, analise, limites)
     aprovadas = sum(s["nivel"] == "aprovada" for s in passaram)
-    zeram = _filtros_que_zeram(o, selos, analise, limites)
-    if not aprovadas and not passaram and not zeram:
-        algum = busca.filtrar(Objetivo(o.mes, None, o.tipo, None, None, None, o.valor), selos, analise, limites)
-        motivos.append("Cada filtro tem quem atenda, mas hoje nenhum ativo atende a todos juntos." if algum
-                       else "Ainda não há ativos avaliados desse tipo para conferir o pedido.")
-    elif not aprovadas and passaram:
-        motivos.append("Hoje nenhum ativo com selo Aprovada atende ao pedido.")
-    atendem = f"{aprovadas} ativos com selo Aprovada atendem hoje." if aprovadas > 1 else \
-        "1 ativo com selo Aprovada atende hoje."
+    zeram, explica = _filtros_que_zeram(o, selos, analise, limites)
+    if passaram and not aprovadas:
+        zeram.append(f"Hoje {NENHUM[o.tipo]} com selo Aprovada atende ao pedido.")
+    elif not busca.filtrar(_livre(o, o.tipo), selos, None, limites):
+        zeram.append(f"Ainda não há avaliação de {NOMES[o.tipo]} para conferir o pedido.")
+    elif not passaram and not explica:
+        zeram.append(f"Hoje {NENHUM[o.tipo]} atende a todos os filtros juntos.")
     if motivos or not aprovadas:
         return False, " ".join(["Fora da meta de longo prazo.", *motivos, *zeram])
-    return True, " ".join([f"Dentro da meta de longo prazo: {atendem}", *zeram])
+    atendem = f"{aprovadas} ativos com selo Aprovada atendem" if aprovadas > 1 else "1 ativo com selo Aprovada atende"
+    return True, " ".join([f"Dentro da meta de longo prazo: {atendem} hoje.", *zeram])

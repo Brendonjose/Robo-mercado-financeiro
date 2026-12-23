@@ -98,14 +98,22 @@ def _acima(partes: dict[str, float], limite: float, livres: set[str]) -> dict[st
     return {k: v for k, v in partes.items() if v > limite + FOLGA and k not in livres}
 
 
-def _pct_acima(v: float, limite: float) -> str:
-    """Percentual com as casas que faltarem para não parecer igual ao limite (15,002%, não 15%)."""
-    texto = _pct(v)
-    for casas in range(3, 8):
-        if texto != _pct(limite):
+def sem_empate(a: float, b: float) -> tuple[str, str]:
+    """Os dois números com as casas que faltarem para não parecerem iguais: 15,002 e 15, não 15 e 15."""
+    for casas in range(2, 8):
+        textos = tuple(_numero(v, casas).rstrip("0").rstrip(",") for v in (a, b))
+        if textos[0] != textos[1]:
             break
-        texto = _numero(v * 100, casas).rstrip("0").rstrip(",") + "%"
-    return texto
+    return textos
+
+
+def pct_sem_empate(a: float, b: float) -> tuple[str, str]:
+    a, b = sem_empate(a * 100, b * 100)
+    return a + "%", b + "%"
+
+
+def _pct_acima(v: float, limite: float) -> str:
+    return pct_sem_empate(v, limite)[0]
 
 
 def _passou(ativos: dict[str, float], setores: dict[str, float], lim: dict) -> list[dict]:

@@ -40,10 +40,13 @@ def test_efetivo_repete_mes_anterior_e_depois_padrao(con):
     assert objetivo.efetivo(con, "2026-12") == replace(novembro, mes="2026-12", origem="repetido")
     # dois meses sem resposta: continua repetindo o último pedido
     assert objetivo.efetivo(con, "2027-01") == replace(novembro, mes="2027-01", origem="repetido")
+    # padrão guardado continua padrão no mês seguinte: ninguém pediu aquilo
+    objetivo.gravar(con, replace(QUALQUER, mes="2027-03", origem="padrao"))
+    assert objetivo.efetivo(con, "2027-04") == replace(QUALQUER, mes="2027-04", origem="padrao")
     dezembro = replace(QUALQUER, valor=30000)
     objetivo.gravar(con, dezembro)
     assert objetivo.efetivo(con, "2026-12") == dezembro
-    assert len(objetivo.historico(con)) == 2                            # efetivo só lê
+    assert len(objetivo.historico(con)) == 3                            # efetivo só lê
 
 
 @pytest.mark.parametrize("mudanca,trecho", [
@@ -84,6 +87,56 @@ def test_dois_filtros_que_so_juntos_nao_deixam_nada():
     assert not dentro and "juntos" in porque
 
 
+def _diz(selos, analise=None, **pedido):
+    dentro, porque = objetivo.dentro_da_meta(replace(QUALQUER, **pedido), selos, analise)
+    assert not dentro
+    return porque
+
+
+def test_frase_fala_so_do_tipo_que_foi_pedido():
+    selos = [selo("AAAA3", dy=0.14), selo("FUNA11", tipo="fii", dy=0.10)]
+    assert "nenhum fundo imobiliário paga 12%" in _diz(selos, tipo="fiis", dy_min=0.12)
+    assert "nenhuma ação paga 15%" in _diz(selos, tipo="acoes", dy_min=0.15)
+    assert "nenhum ativo paga 15%" in _diz(selos, dy_min=0.15)
+    assert "nenhum fundo imobiliário é do setor Bancos" in _diz(selos, tipo="fiis", setor="Bancos")
+    assert "nenhum fundo imobiliário com selo Aprovada" in _diz([selo("FUNA11", "quase", tipo="fii")], tipo="fiis")
+
+
+def test_sem_dado_nao_vira_nenhum_paga():
+    porque = _diz([selo("AAAA3", dy=None), selo("BBBB3", dy=None)], dy_min=0.08)
+    assert "não há dado de dividendo" in porque and "nenhum ativo paga" not in porque
+    porque = _diz([selo("AAAA3", dy=0.07), selo("BBBB3", dy=None)], dy_min=0.08)
+    assert "nenhum ativo paga 8% ao ano ou mais (1 sem dado)" in porque
+    # prejuízo é dado: a ação não tem P/L porque não tem lucro
+    assert "nenhuma ação tem P/L" in _diz([selo("AAAA3", pl=None, lucro_12m=-1.0)], pl_max=10)
+    assert "não há dado de setor" in _diz([selo("AAAA3", setor=None)], setor="Bancos")
+
+
+def test_diz_todos_os_filtros_que_zeram_e_quando_e_a_soma_deles():
+    porque = _diz([selo("AAAA3")], tipo="acoes", dy_min=0.12, pl_max=2, roe_min=0.5)
+    assert all(t in porque for t in ("paga 12%", "P/L de no máximo 2", "ROE de 50%")) and "juntos" not in porque
+    # o P/L tira as ações e o dividendo tira o FII: nenhum dos dois zera sozinho
+    porque = _diz([selo("AAAA3", dy=0.14), selo("FUNA11", tipo="fii", dy=0.07)], dy_min=0.10, pl_max=2)
+    assert "nenhuma ação tem P/L" in porque and "juntos" in porque
+
+
+def test_dividendo_quase_6_nao_aparece_como_6():
+    assert "5,999% ao ano está abaixo de 6%" in _diz([selo("AAAA3")], dy_min=0.05999)
+
+
+def test_nada_falta_e_dito_e_sem_analise_e_erro():
+    vazia = {"falta": [], "passou": [], "por_ativo": {}, "por_setor": {}}
+    porque = _diz([selo("AAAA3")], vazia, tipo="acoes", o_que_falta=True)
+    assert "nada falta" in porque.lower() and "ações" in porque
+    with pytest.raises(ValueError, match="análise da carteira"):
+        objetivo.dentro_da_meta(replace(QUALQUER, o_que_falta=True), [selo("AAAA3")])
+
+
+def test_setor_que_nao_e_nome_oficial_sugere_o_parecido():
+    porque = _diz([selo("AAAA3", setor="Bancos")], setor="bancário")
+    assert "nenhum" not in porque and "parecido" in porque and "Bancos" in porque
+
+
 def test_varios_setores_guardados_e_ditos_por_extenso(con):
     pedido = replace(QUALQUER, setor=busca.juntar_setores(["Bancos", "Seguridade"]))
     objetivo.gravar(con, pedido)
@@ -98,7 +151,7 @@ def test_so_passa_quem_nao_e_aprovada_fica_fora():
 
 def test_sem_nenhum_selo_diz_que_nao_ha_avaliacao():
     dentro, porque = objetivo.dentro_da_meta(QUALQUER, [])
-    assert not dentro and "avaliad" in porque
+    assert not dentro and "avaliação" in porque
 
 
 def test_o_que_falta_entra_na_conferencia_quando_ha_analise():

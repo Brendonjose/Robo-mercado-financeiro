@@ -90,9 +90,19 @@ def test_o_que_falta_filtra_pelo_que_a_carteira_nao_tem():
     assert acha(pedido, "Nenhum fundo imobiliário") == {"FUNA11"}
     assert acha(pedido, "Setores que costumam pagar dividendos") == {"BANC4"}
     assert acha(pedido, "Nenhuma ação", "Setores que costumam pagar dividendos") == {"AAAA3", "BANC4"}
-    # nada ausente, ou só ausente num tipo que não foi pedido: não filtra
-    assert acha(pedido, "Dividendos abaixo da meta") == {"AAAA3", "BANC4", "FUNA11"}
-    assert acha(replace(pedido, tipo="acoes"), "Nenhum fundo imobiliário") == {"AAAA3", "BANC4"}
+    # nada ausente, ou só ausente num tipo que não foi pedido: ninguém preenche
+    assert acha(pedido, "Dividendos abaixo da meta") == set()
+    assert acha(replace(pedido, tipo="acoes"), "Nenhum fundo imobiliário") == set()
+    assert busca.mais_proximos(pedido, selos, analise=VAZIA) == []
+
+
+def test_o_que_falta_sem_a_analise_e_erro():
+    pedido = replace(QUALQUER, o_que_falta=True)
+    for conta in (lambda: busca.filtrar(pedido, [selo("AAAA3")], None),
+                  lambda: busca.mais_proximos(pedido, [selo("AAAA3")])):
+        with pytest.raises(ValueError, match="análise da carteira"):
+            conta()
+    assert codigos(busca.filtrar(QUALQUER, [selo("AAAA3")], None)) == ["AAAA3"]
 
 
 # ---------- mais próximos ----------
@@ -125,6 +135,15 @@ def test_proximos_nao_traz_quem_passa_e_explica_o_que_falta_na_carteira():
     selos = [selo("AAAA3"), selo("FUNA11", tipo="fii")]
     perto = busca.mais_proximos(pedido, selos, analise=falta("Nenhum fundo imobiliário"))
     assert codigos(perto) == ["AAAA3"] and "o que falta" in perto[0]["faltou"][0]
+
+
+def test_numero_quase_igual_ao_pedido_mostra_a_diferenca():
+    pedido = replace(QUALQUER, dy_min=0.08, pl_max=10)
+    faltou = busca.mais_proximos(pedido, [selo("AAAA3", dy=0.07998, pl=10.001)])[0]["faltou"]
+    assert faltou == ["Dividendo está em 7,998%; você pediu no mínimo 8% ao ano",
+                      "P/L está em 10,001; você pediu no máximo 10"]
+    faltou = busca.mais_proximos(replace(QUALQUER, dy_min=0.08004), [selo("AAAA3", dy=0.08001)])[0]["faltou"]
+    assert faltou == ["Dividendo está em 8,001%; você pediu no mínimo 8,004% ao ano"]
 
 
 # ---------- sugerir ----------
@@ -229,6 +248,21 @@ def test_prefere_quem_ajuda_na_meta_que_esta_baixa():
     selos = [selo("AAAA3", nota=1.0), selo("PAGA3", dy=0.11, setor="Papel"), selo("CRES3", itens=[lucro], setor="Aço")]
     assert codigos(sugerir(selos, analise=falta("Dividendos abaixo da meta")))[0] == "PAGA3"
     assert codigos(sugerir(selos, analise=falta("Crescimento abaixo da meta")))[0] == "CRES3"
+
+
+def test_motivo_diz_o_que_nao_da_para_saber():
+    lucro = {"chave": "lucro", "situacao": "passou"}
+    banco = selo("BANC4", tipo="financeira", setor="Bancos", itens=[lucro])
+    analise = falta("Setores que costumam pagar dividendos", "Crescimento abaixo da meta")
+    motivo = sugerir([banco], analise=analise)[0].motivo
+    assert "o lucro cresceu em 5 anos" in motivo and "sem setor" not in motivo
+    analise["falta"][0]["numeros"] = {"quantidade": 0, "sem_setor": 2}
+    analise["por_setor"] = {"Sem setor": 0.12}
+    motivo = sugerir([banco], analise=analise)[0].motivo
+    assert "Ações sem setor conhecido na carteira: 2; alguma pode ser de um desses" in motivo
+    assert "12% da carteira está em ativos sem setor conhecido, que não entram na conta do limite de 30%" in motivo
+    # quem não tem setor conhecido não é FII: na compra de FII o aviso não faz falta
+    assert "sem setor" not in sugerir([selo("FUNA11", tipo="fii")], analise=analise)[0].motivo
 
 
 def test_uma_compra_so_por_empresa():

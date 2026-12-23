@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from cerebro.investimentos.banco import sem_acento
 from cerebro.longo_prazo import analise as regras
-from cerebro.longo_prazo.selo import FOLGA, NIVEIS, _curto, _pct, carregar_limites
+from cerebro.longo_prazo.selo import ANOS_DE_LUCRO, FOLGA, NIVEIS, _curto, _pct, carregar_limites
 
 if TYPE_CHECKING:
     from cerebro.longo_prazo.objetivo import Objetivo
@@ -27,9 +27,9 @@ RAIZ_DO_CODIGO = 4          # TAEE3, TAEE4 e TAEE11 são a mesma empresa
 AUSENTES = (regras.FALTA_ACOES, regras.FALTA_FII, regras.FALTA_CLASSICOS)
 MOTIVOS = {regras.FALTA_ACOES: "a carteira ainda não tem ações",
            regras.FALTA_FII: "a carteira ainda não tem fundos imobiliários",
-           regras.FALTA_CLASSICOS: "é de um setor que costuma pagar dividendos e que falta na carteira",
+           regras.FALTA_CLASSICOS: "é de um setor que costuma pagar dividendos e que não achei na carteira",
            regras.FALTA_DIVIDENDOS: "paga mais que a meta de dividendos",
-           regras.FALTA_CRESCIMENTO: "o lucro vem crescendo"}
+           regras.FALTA_CRESCIMENTO: f"o lucro cresceu em {ANOS_DE_LUCRO} anos"}
 
 
 @dataclass(frozen=True)
@@ -68,14 +68,14 @@ def _preenche(s: dict, lacuna: str, limites: dict) -> bool:
     return False
 
 
-def _lacunas(analise: dict | None) -> list[str]:
-    return [i["titulo"] for i in (analise or {}).get("falta", [])]
+def _lacunas(analise: dict) -> list[str]:
+    return [i["titulo"] for i in analise["falta"]]
 
 
-def _ausentes_pedidos(o: Objetivo, analise: dict | None) -> list[str]:
-    """Tipos e setores que faltam na carteira e cabem no tipo pedido. Vazio = nada a filtrar."""
-    if not o.o_que_falta:
-        return []
+def ausentes_pedidos(o: Objetivo, analise: dict | None) -> list[str]:
+    """Tipos e setores que faltam na carteira e cabem no tipo pedido. Vazio = nada falta: ninguém preenche."""
+    if analise is None:
+        raise ValueError("O pedido é o que falta na carteira: sem a análise da carteira não dá para filtrar.")
     fora = {"acoes": {regras.FALTA_FII}, "fiis": {regras.FALTA_ACOES, regras.FALTA_CLASSICOS}}.get(o.tipo, set())
     return [t for t in _lacunas(analise) if t in AUSENTES and t not in fora]
 
@@ -137,29 +137,33 @@ def _do_tipo(o: Objetivo, s: dict) -> bool:
 def _minimo(nome: str, valor: float | None, pedido: float | None) -> list[_Falta]:
     if pedido is None or (valor is not None and valor >= pedido - FOLGA):
         return []
-    fim = f"você pediu no mínimo {_pct(pedido)} ao ano"
     if valor is None:
-        return [_Falta(f"{nome} sem dado; {fim}", SEM_DADO)]
-    return [_Falta(f"{nome} está em {_pct(valor)}; {fim}", (pedido - valor) / (pedido or 1))]
+        return [_Falta(f"{nome} sem dado; você pediu no mínimo {_pct(pedido)} ao ano", SEM_DADO)]
+    tem, quer = regras.pct_sem_empate(valor, pedido)
+    return [_Falta(f"{nome} está em {tem}; você pediu no mínimo {quer} ao ano", (pedido - valor) / (pedido or 1))]
+
+
+def teve_prejuizo(ind: dict) -> bool:
+    return ind.get("lucro_12m") is not None and ind["lucro_12m"] < 0
 
 
 def _pl(ind: dict, pedido: float | None) -> list[_Falta]:
     valor = ind.get("pl")
     if pedido is None or (valor is not None and valor <= pedido + FOLGA):
         return []
-    fim = f"você pediu no máximo {_curto(pedido)}"
     if valor is None:
-        prejuizo = ind.get("lucro_12m") is not None and ind["lucro_12m"] < 0
-        return [_Falta(f"{'Sem P/L, porque teve prejuízo' if prejuizo else 'P/L sem dado'}; {fim}", SEM_DADO)]
-    return [_Falta(f"P/L está em {_curto(valor)}; {fim}", (valor - pedido) / pedido)]
+        porque = "Sem P/L, porque teve prejuízo" if teve_prejuizo(ind) else "P/L sem dado"
+        return [_Falta(f"{porque}; você pediu no máximo {_curto(pedido)}", SEM_DADO)]
+    tem, quer = regras.sem_empate(valor, pedido)
+    return [_Falta(f"P/L está em {tem}; você pediu no máximo {quer}", (valor - pedido) / pedido)]
 
 
-def _o_que_faltou(o: Objetivo, s: dict, ausentes: list[str], limites: dict) -> list[_Falta]:
+def _o_que_faltou(o: Objetivo, s: dict, ausentes: list[str] | None, limites: dict) -> list[_Falta]:
     ind, setor, faltou = s["indicadores"], regras.setor_do_selo(s), []
     pedidos = setores_pedidos(o)
     if pedidos and sem_acento(setor) not in map(sem_acento, pedidos):
         faltou.append(_Falta(f"O setor é {setor}; você pediu {' ou '.join(pedidos)}", 1, escolha=True))
-    if ausentes and not any(_preenche(s, t, limites) for t in ausentes):
+    if ausentes is not None and not any(_preenche(s, t, limites) for t in ausentes):
         faltou.append(_Falta("Não é de um tipo ou setor que preenche o que falta na carteira", 1, escolha=True))
     faltou += _minimo("Dividendo", ind.get("dy_12m"), o.dy_min)
     if s["tipo"] != "fii":          # FII não tem P/L nem ROE
@@ -174,8 +178,10 @@ def _ordem(s: dict) -> tuple:
 
 
 def filtrar(o: Objetivo, selos: list[dict], analise: dict | None, limites: dict | None = None) -> list[dict]:
-    """Os que atendem ao pedido, de qualquer nível de selo, do melhor para o pior."""
-    limites, ausentes = limites or carregar_limites(), _ausentes_pedidos(o, analise)
+    """Os que atendem ao pedido, de qualquer nível de selo, do melhor para o pior.
+
+    `analise` é obrigatória quando o pedido é "o que falta na minha carteira"; se nada falta, ninguém passa."""
+    limites, ausentes = limites or carregar_limites(), ausentes_pedidos(o, analise) if o.o_que_falta else None
     return sorted((s for s in selos if _do_tipo(o, s) and not _o_que_faltou(o, s, ausentes, limites)), key=_ordem)
 
 
@@ -184,8 +190,10 @@ def mais_proximos(o: Objetivo, selos: list[dict], n: int = 5, analise: dict | No
     """Quem chegou mais perto do pedido, sempre do tipo pedido, com `faltou` em português.
 
     Primeiro os do setor pedido, depois quem falhou em menos filtros, depois quem errou por menos.
-    `analise` só faz diferença quando o pedido é "o que falta na minha carteira"."""
-    limites, ausentes = limites or carregar_limites(), _ausentes_pedidos(o, analise)
+    `analise` é obrigatória quando o pedido é "o que falta na minha carteira"; se nada falta, a lista vem vazia."""
+    limites, ausentes = limites or carregar_limites(), ausentes_pedidos(o, analise) if o.o_que_falta else None
+    if ausentes == []:
+        return []
     perto = []
     for s in selos:
         faltou = _o_que_faltou(o, s, ausentes, limites) if _do_tipo(o, s) else []
@@ -245,18 +253,35 @@ class _Cesta:
         self.livre -= total
 
 
-def _motivo(s: dict, ajuda: list[str]) -> str:
+def _ressalvas(s: dict, ajuda: list[str], analise: dict, limites: dict) -> str:
+    """O que não dá para saber por causa de ativos da carteira sem setor conhecido. FII sempre tem setor."""
+    if s["tipo"] == "fii":
+        return ""
+    texto = ""
+    sem_setor = next((i["numeros"].get("sem_setor") for i in analise["falta"]
+                      if i["titulo"] == regras.FALTA_CLASSICOS), 0)
+    if sem_setor and regras.FALTA_CLASSICOS in ajuda:
+        texto += f" Ações sem setor conhecido na carteira: {sem_setor}; alguma pode ser de um desses."
+    parte = analise["por_setor"].get(regras.SEM_SETOR, 0)
+    if parte > 0:
+        texto += (f" Atenção: {_pct(parte)} da carteira está em ativos sem setor conhecido, que não entram na conta "
+                  f"do limite de {_pct(limites['carteira']['setor_max'])} por setor.")
+    return texto
+
+
+def _motivo(s: dict, ajuda: list[str], analise: dict, limites: dict) -> str:
     dy = s["indicadores"].get("dy_12m")
     texto = "Selo Aprovada" + (f", paga {_pct(dy)} ao ano em dividendos." if dy is not None else ".")
-    return texto + (f" Ajuda no que falta: {'; '.join(MOTIVOS[t] for t in ajuda)}." if ajuda else "")
+    texto += f" Ajuda no que falta: {'; '.join(MOTIVOS[t] for t in ajuda)}." if ajuda else ""
+    return texto + _ressalvas(s, ajuda, analise, limites)
 
 
-def _montar(quantas: int, minimo: int, candidatos: list[dict], lacunas: list[str], cesta: _Cesta,
+def _montar(quantas: int, minimo: int, candidatos: list[dict], analise: dict, cesta: _Cesta,
             limites: dict) -> _Cesta | None:
     """Tenta `quantas` compras de pelo menos `minimo` centavos cada. None = não deu.
 
     Preferência: tipo ou setor que a carteira não tem, depois as metas que estão baixas, depois a ordem da lista."""
-    restam, pendentes = list(candidatos), list(lacunas)
+    restam, pendentes = list(candidatos), _lacunas(analise)
     while restam and len(cesta.itens) < quantas:
         ajuda = {s["ticker"]: [t for t in pendentes if _preenche(s, t, limites)] for s in restam}
         melhor = max(restam, key=lambda s: (sum(t in AUSENTES for t in ajuda[s["ticker"]]), len(ajuda[s["ticker"]])))
@@ -265,7 +290,8 @@ def _montar(quantas: int, minimo: int, candidatos: list[dict], lacunas: list[str
         precisa, cabem = max(1, math.ceil(minimo / preco)), cesta.cotas_que_cabem(melhor)
         if cabem < precisa:
             continue
-        cesta.comprar(melhor, min(cabem, max(precisa, parte // preco)), _motivo(melhor, ajuda[melhor["ticker"]]))
+        cesta.comprar(melhor, min(cabem, max(precisa, parte // preco)),
+                      _motivo(melhor, ajuda[melhor["ticker"]], analise, limites))
         # tipo ou setor já atendido não puxa outra compra igual
         pendentes = [t for t in pendentes if t not in AUSENTES or t not in ajuda[melhor["ticker"]]]
         raiz = melhor["ticker"][:RAIZ_DO_CODIGO]
@@ -289,7 +315,7 @@ def sugerir(o: Objetivo, passaram: list[dict], analise: dict, limites: dict, pat
     minimo = round(100 * alvo["compra_min"])
     tentativas = [(n, minimo) for n in range(alvo["compras_max"], 0, -1)] + [(1, 1)]
     for quantas, piso in tentativas:
-        cesta = _montar(quantas, piso, candidatos, _lacunas(analise),
+        cesta = _montar(quantas, piso, candidatos, analise,
                         _Cesta(o.valor, analise, limites, patrimonio), limites)
         if cesta:
             return [Compra(s["ticker"], cotas, _centavos(s) / 100, cotas * _centavos(s), motivo)
