@@ -569,20 +569,17 @@ def test_programa_avalia_a_carteira_e_avisa(con, programa, monkeypatch):
 
 
 def test_lista_do_mes(programa):
-    hoje = date(2026, 12, 23)
-    assert rotina.papeis_da_lista(programa, hoje) == set()           # nenhuma das tabelas existe ainda
+    assert rotina.papeis_da_lista(programa) == set()                 # nenhuma das tabelas existe ainda
+    programa.execute("CREATE TABLE lp_relatorios (mes TEXT PRIMARY KEY, dados TEXT, criado_em TEXT)")
+    assert rotina.papeis_da_lista(programa) == set()
+    programa.executemany("INSERT INTO lp_relatorios VALUES (?, ?, '')", [
+        ("2026-10", json.dumps({"papeis": ["EEEE3"]})), ("2026-11", json.dumps({"papeis": ["FFFF3", "BBBB3"]}))])
+    assert rotina.papeis_da_lista(programa) == {"BBBB3", "FFFF3"}    # vale até sair o próximo
     programa.execute("CREATE TABLE lp_decisoes (mes TEXT, ticker TEXT, decisao TEXT, criado_em TEXT, PRIMARY KEY (mes, ticker))")
     programa.executemany("INSERT INTO lp_decisoes VALUES (?, ?, ?, '')", [
-        ("2026-12", "AAAA3", "comprar"), ("2026-12", "BBBB3", "agora_nao"), ("2026-12", "CCCC3", "outra coisa"),
-        ("2026-11", "DDDD3", "comprar")])
-    assert rotina.papeis_da_lista(programa, hoje) == {"AAAA3"}
-    programa.execute("CREATE TABLE lp_relatorios (mes TEXT PRIMARY KEY, dados TEXT, criado_em TEXT)")
-    programa.executemany("INSERT INTO lp_relatorios VALUES (?, ?, '')", [
-        ("2026-11", json.dumps({"papeis": [{"ticker": "EEEE3"}]})),
-        ("2026-12", json.dumps({"papeis": [{"ticker": "FFFF3"}, {"ticker": "BBBB3"}]}))])
-    assert rotina.papeis_da_lista(programa, hoje) == {"AAAA3", "BBBB3", "FFFF3"}
-    programa.execute("DROP TABLE lp_decisoes")
-    assert rotina.papeis_da_lista(programa, hoje) == {"BBBB3", "FFFF3"}
+        ("2026-11", "AAAA3", "comprar"), ("2026-11", "GGGG3", "acompanhar"), ("2026-11", "HHHH3", "agora_nao"),
+        ("2026-11", "CCCC3", "outra coisa"), ("2026-10", "DDDD3", "comprar")])
+    assert rotina.papeis_da_lista(programa) == {"AAAA3", "BBBB3", "FFFF3", "GGGG3"}
 
 
 def test_programa_sem_ler_a_lista_ainda_usa_a_carteira(con, programa, monkeypatch):
@@ -598,7 +595,7 @@ def test_programa_sem_ler_a_carteira_ainda_avisa_da_lista(con, programa, monkeyp
     papel_no_mercado(con)
     vistos = []
     monkeypatch.setattr(rotina, "papeis_da_carteira", quebra)
-    monkeypatch.setattr(rotina, "papeis_da_lista", lambda p, hoje: {"AAAA3"})
+    monkeypatch.setattr(rotina, "papeis_da_lista", lambda p: {"AAAA3"})
     monkeypatch.setattr(avisos_mes, "enviar_do_dia", lambda con, p, hoje, c, l, enviar: vistos.append((c, l)))
     assert rotina.main() == 1 and vistos == [(None, {"AAAA3"})]
 
@@ -609,7 +606,7 @@ def test_programa_sem_ler_a_carteira_ainda_faz_os_selos(con, programa, monkeypat
     assert rotina.main() == 1 and rotina.selo_atual(con, "AAAA3")
 
 
-# ---------- guardar os selos por 400 dias ----------
+# ---------- guardar os selos por 120 dias ----------
 
 def _dias(con, ticker="AAAA3"):
     return [r[0] for r in con.execute("SELECT data FROM lp_selos WHERE ticker = ? ORDER BY data", (ticker,))]
@@ -619,16 +616,16 @@ def _ha(dias):
     return (HOJE - timedelta(days=dias)).isoformat()
 
 
-def test_400_dias_ficam_e_de_401_so_o_primeiro_do_mes(con, caplog):
-    assert _ha(400) == "2025-11-18"
-    for dia in ("2025-10-02", "2025-10-03", "2025-10-31", "2025-11-03", "2025-11-14", _ha(401), _ha(400), _ha(0)):
+def test_120_dias_ficam_e_de_121_so_o_primeiro_do_mes(con, caplog):
+    assert _ha(120) == "2026-08-25"
+    for dia in ("2026-07-02", "2026-07-03", "2026-07-31", "2026-08-03", "2026-08-14", _ha(121), _ha(120), _ha(0)):
         gravar_selo(con, "AAAA3", dia, "quase")
-    gravar_selo(con, "BBBB3", "2025-11-14", "quase")                 # o primeiro do mês é o de cada papel
+    gravar_selo(con, "BBBB3", "2026-08-14", "quase")                 # o primeiro do mês é o de cada papel
     gravar_selo(con, "BBBB3", _ha(0), "quase")
     with caplog.at_level("INFO"):
         assert rotina.limpar_selos(con, HOJE) == 4
-    assert _dias(con) == ["2025-10-02", "2025-11-03", _ha(400), _ha(0)]
-    assert _dias(con, "BBBB3") == ["2025-11-14", _ha(0)] and "4" in caplog.text
+    assert _dias(con) == ["2026-07-02", "2026-08-03", _ha(120), _ha(0)]
+    assert _dias(con, "BBBB3") == ["2026-08-14", _ha(0)] and "4" in caplog.text
     assert rotina.limpar_selos(con, HOJE) == 0
 
 
@@ -652,7 +649,7 @@ def test_a_rotina_limpa_e_se_a_limpeza_falha_os_selos_ficam(con, monkeypatch):
 
 # ---------- períodos do yaml ----------
 
-PADRAO = {"dias_fora_da_lista": 10, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 3,
+PADRAO = {"dias_fora_da_lista": 10, "dias_sem_repetir": 30, "dias_guardar_selos": 120, "dias_fonte_fora": 3,
           "dias_fato_novo": 15, "dias_selo_novo": 10, "pregoes_sem_preco": 3}
 
 

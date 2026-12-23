@@ -265,7 +265,7 @@ def gravar_selos(con: sqlite3.Connection, hoje: date, da_carteira: Collection[st
 
 
 def limpar_selos(con: sqlite3.Connection, hoje: date) -> int:
-    """Dos selos com mais de 400 dias (config), deixa só o primeiro de cada mês de cada papel.
+    """Dos selos com mais de 120 dias (config: dias_guardar_selos), deixa só o primeiro de cada mês de cada papel.
 
     O mais novo do papel nunca sai. Devolve quantos apagou."""
     limite = (hoje - timedelta(days=mercado.carregar_periodos()["dias_guardar_selos"])).isoformat()
@@ -367,16 +367,19 @@ def _tem_tabela(con: sqlite3.Connection, nome: str) -> bool:
     return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (nome,)).fetchone() is not None
 
 
-def papeis_da_lista(con_pessoal: sqlite3.Connection, hoje: date | None = None) -> set[str]:
-    """Os papéis do relatório deste mês e os que o Brendon marcou "vou comprar". Vazio sem as tabelas."""
-    mes = (hoje or datetime.now(FUSO).date()).isoformat()[:7]
-    papeis = set()
-    if _tem_tabela(con_pessoal, "lp_relatorios"):
-        relatorio = con_pessoal.execute("SELECT dados FROM lp_relatorios WHERE mes = ?", (mes,)).fetchone()
-        papeis |= {p["ticker"] for p in json.loads(relatorio[0])["papeis"]} if relatorio else set()
+def papeis_da_lista(con_pessoal: sqlite3.Connection) -> set[str]:
+    """Os papéis do relatório mais novo, que vale até sair o próximo, e os que o Brendon marcou naquele mês
+    para comprar ou acompanhar. Vazio sem relatório."""
+    if not _tem_tabela(con_pessoal, "lp_relatorios"):
+        return set()
+    relatorio = con_pessoal.execute("SELECT mes, dados FROM lp_relatorios ORDER BY mes DESC LIMIT 1").fetchone()
+    if not relatorio:
+        return set()
+    papeis = set(json.loads(relatorio["dados"])["papeis"])
     if _tem_tabela(con_pessoal, "lp_decisoes"):         # a outra decisão, 'agora_nao', não põe nada na lista
         papeis |= {r[0] for r in con_pessoal.execute(
-            "SELECT ticker FROM lp_decisoes WHERE mes = ? AND decisao = 'comprar'", (mes,))}
+            "SELECT ticker FROM lp_decisoes WHERE mes = ? AND decisao IN ('comprar', 'acompanhar')",
+            (relatorio["mes"],))}
     return papeis
 
 
@@ -408,7 +411,7 @@ def main() -> int:
     carregar_env()                      # o token do Telegram, para os avisos
     hoje = datetime.now(FUSO).date()
     da_carteira = _ler_pessoal("Carteira", lambda c: papeis_da_carteira(c))
-    da_lista = _ler_pessoal("Lista do mês", lambda c: papeis_da_lista(c, hoje))
+    da_lista = _ler_pessoal("Lista do mês", lambda c: papeis_da_lista(c))
     con = None
     try:
         con = mercado.conectar()
