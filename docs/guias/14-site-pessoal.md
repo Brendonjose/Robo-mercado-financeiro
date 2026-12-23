@@ -20,6 +20,7 @@ extrato o que já é parcela ou conta fixa e marca como pago, sem contar duas ve
    ```
    ✅ Deve aparecer uma linha terminando em `passed` e, no fim, `Atualizado.`
    Se aparecer `Nada mudou. Me mande o print desta tela.`, pare aqui: o servidor voltou sozinho para a versão anterior.
+   Se a conexão cair no meio, conecte de novo e rode o mesmo comando.
 3. **Só desta vez**, porque a configuração do endereço mudou, este comando a reinstala sem trocar a sua senha:
    ```
    bash deploy/instalar_painel.sh --manter-senha

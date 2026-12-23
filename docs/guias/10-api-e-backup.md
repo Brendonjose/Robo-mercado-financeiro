@@ -139,6 +139,7 @@ dívidas, investimentos) para aquele dia: o que você lançou depois some. O rob
    mkdir data/guardado && mv data/pessoal.db* data/guardado/
    ```
    Se disser que a pasta já existe, use outro nome, como `data/guardado2`, nas duas partes do comando.
+   Se a conexão caiu ou o servidor reiniciou no meio, repita o passo 4 e o 5 (com `guardado2`) antes do 6.
 6. Ponha a cópia no lugar:
    ```
    cp ~/restaurar/pessoal.db data/pessoal.db && chmod 600 data/pessoal.db

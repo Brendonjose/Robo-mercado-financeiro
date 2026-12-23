@@ -31,6 +31,12 @@ if [ -z "$ANTES" ]; then
     fi
 fi
 
+# Enquanto os serviços não reiniciam, esta marca guarda a versão que está no ar. Se a conexão cair no meio,
+# a próxima execução ainda sabe para onde voltar.
+MARCA="$(git rev-parse --git-dir)/robo-no-ar"
+if [ -s "$MARCA" ]; then ANTES="$(cat "$MARCA")"; fi
+echo "$ANTES" > "$MARCA"
+
 FALHOU=""
 reiniciar() {       # um serviço que não volta não impede os outros
     local serv
@@ -52,6 +58,7 @@ voltar() {
     fi
     .venv/bin/pip install --quiet -r requirements.txt || echo "Aviso: não consegui reinstalar as bibliotecas da versão anterior."
     reiniciar
+    rm -f "$MARCA"
     [ -z "$FALHOU" ] || echo "Aviso: não reiniciou:$FALHOU"
     echo "$DESISTIU"
     exit 1
@@ -80,6 +87,7 @@ sudo systemctl daemon-reload || FALHOU="$FALHOU daemon-reload"
 sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer robo-semanal.timer robo-ir.timer robo-patrimonio.timer >/dev/null \
     || FALHOU="$FALHOU agendamentos"
 reiniciar
+rm -f "$MARCA"
 sudo systemctl --no-pager --lines=0 status robo-telegram | head -3 || true
 
 echo "==> Atualizando preços e a foto do patrimônio (o site já está no ar)"

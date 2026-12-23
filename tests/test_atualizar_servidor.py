@@ -27,7 +27,7 @@ FALSOS = {
            '[ -z "${FALHA_PIP:-}" ] || [ "$(cat requirements.txt)" != "$FALHA_PIP" ]',
     "python": 'echo "python $*" >> "$REGISTRO"\n'
               'case "$*" in\n'
-              '  *pytest*) if [ -n "${MEXE:-}" ]; then echo mexido >> "$MEXE"; fi; [ -z "${FALHA_TESTES:-}" ];;\n'
+              '  *pytest*) if [ -n "${CAI:-}" ]; then kill -9 $PPID; exit 1; fi; if [ -n "${MEXE:-}" ]; then echo mexido >> "$MEXE"; fi; [ -z "${FALHA_TESTES:-}" ];;\n'
               '  *backup*) [ -z "${FALHA_BACKUP:-}" ];;\n'
               '  *rotina_pessoal*) [ -z "${FALHA_ROTINA:-}" ];;\n'
               'esac',
@@ -126,6 +126,15 @@ def test_falha_volta_para_o_que_estava_no_ar(servidor, falha):
     # corrigido no GitHub, a próxima vez passa
     servidor.publicar("v4")
     assert servidor.rodar().returncode == 0 and servidor.versao == "v4"
+
+
+def test_conexao_que_cai_no_meio_ainda_sabe_voltar(servidor):
+    servidor.publicar("v2")
+    assert servidor.rodar(CAI="1").returncode != 0 and servidor.versao == "v2"          # parou nos testes, com o código novo no disco
+    r = servidor.rodar(FALHA_TESTES="1")
+    assert r.returncode != 0 and DESISTIU in r.stdout and servidor.versao == "v1", r.stdout + r.stderr
+    assert servidor.rodar().returncode == 0 and servidor.versao == "v2"
+    assert servidor.rodar(FALHA_TESTES="1").returncode != 0 and servidor.versao == "v2"      # a marca antiga não ficou
 
 
 def test_sem_nada_novo_nao_volta_para_versao_antiga(servidor):
