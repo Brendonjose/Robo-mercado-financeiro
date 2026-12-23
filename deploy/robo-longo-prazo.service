@@ -1,0 +1,14 @@
+# Rotina da noite do robô de longo prazo (roda uma vez e termina). Disparada pelo robo-longo-prazo.timer.
+# After=robo-coleta.service: se a coleta ainda estiver rodando, espera ela terminar (preços do dia e memória livre).
+[Unit]
+Description=Robo de longo prazo - dados publicos, selos e avisos
+After=network-online.target robo-coleta.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+WorkingDirectory=__PASTA__
+ExecStart=__PASTA__/.venv/bin/python -m cerebro.longo_prazo.rotina
+Nice=10
+TimeoutStartSec=90min

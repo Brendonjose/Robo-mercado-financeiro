@@ -77,14 +77,14 @@ instalar() {
     sed "s|__PASTA__|$PASTA|g; s|__USUARIO__|$USUARIO|g" "deploy/$1" \
         | sudo tee "/etc/systemd/system/$1" >/dev/null || FALHOU="$FALHOU $1"
 }
-for arq in robo-telegram.service robo-coleta.service robo-coleta.timer robo-backup.service robo-backup.timer robo-vigia.service robo-vigia.timer robo-semanal.service robo-semanal.timer robo-ir.service robo-ir.timer robo-patrimonio.service robo-patrimonio.timer; do
+for arq in robo-telegram.service robo-coleta.service robo-coleta.timer robo-backup.service robo-backup.timer robo-vigia.service robo-vigia.timer robo-semanal.service robo-semanal.timer robo-ir.service robo-ir.timer robo-patrimonio.service robo-patrimonio.timer robo-longo-prazo.service robo-longo-prazo.timer; do
     instalar "$arq"
 done
 for serv in robo-painel robo-api; do
     if systemctl is-enabled --quiet "$serv" 2>/dev/null; then instalar "$serv.service"; fi
 done
 sudo systemctl daemon-reload || FALHOU="$FALHOU daemon-reload"
-sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer robo-semanal.timer robo-ir.timer robo-patrimonio.timer >/dev/null \
+sudo systemctl enable --now robo-coleta.timer robo-backup.timer robo-vigia.timer robo-semanal.timer robo-ir.timer robo-patrimonio.timer robo-longo-prazo.timer >/dev/null \
     || FALHOU="$FALHOU agendamentos"
 reiniciar
 rm -f "$MARCA"

@@ -61,6 +61,20 @@ CREATE INDEX IF NOT EXISTS lp_fatos_empresa ON lp_fatos (cnpj, data);
 CREATE TABLE IF NOT EXISTS lp_fontes (
     fonte TEXT PRIMARY KEY, ultima_ok TEXT, dados_ate TEXT,
     falhas_seguidas INTEGER NOT NULL DEFAULT 0, erro TEXT, ultima_falha TEXT);
+CREATE TABLE IF NOT EXISTS lp_arquivos (
+    url TEXT PRIMARY KEY,               -- arquivo da CVM que já entrou no banco
+    marca TEXT NOT NULL,                -- versão informada pelo site; '' = o site não informou
+    baixado_em TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lp_selos (
+    data TEXT, ticker TEXT,
+    nome TEXT, tipo TEXT, setor TEXT,   -- como estavam no dia
+    nivel TEXT NOT NULL, nota REAL,
+    itens TEXT NOT NULL, alertas TEXT NOT NULL, indicadores TEXT NOT NULL,  -- JSON
+    PRIMARY KEY (data, ticker));
+CREATE INDEX IF NOT EXISTS lp_selos_papel ON lp_selos (ticker, data);
+CREATE TABLE IF NOT EXISTS lp_avisos (
+    chave TEXT PRIMARY KEY,             -- o que já foi dito (ver avisos_mes.py)
+    criado_em TEXT NOT NULL);
 """
 
 

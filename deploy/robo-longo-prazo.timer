@@ -1,0 +1,11 @@
+# Segunda a sexta às 22:15 (horário do servidor = Brasília), depois da coleta das 21:30 e antes do backup das 23:45.
+# Persistent=true: se o servidor estava desligado no horário, roda assim que ligar.
+[Unit]
+Description=Agenda da rotina do robo de longo prazo
+
+[Timer]
+OnCalendar=Mon..Fri 22:15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

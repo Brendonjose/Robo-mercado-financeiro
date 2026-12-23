@@ -46,3 +46,15 @@ def test_caddy_aceita_o_modelo(tmp_path):
     r = subprocess.run(["caddy", "validate", "--config", str(arquivo), "--adapter", "caddyfile"], capture_output=True,
                        text=True, timeout=30, env={**os.environ, "HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path)})
     assert r.returncode == 0, r.stderr
+
+
+def test_rotina_de_longo_prazo_e_instalada_e_ativada():
+    atualizar = (DEPLOY / "atualizar.sh").read_text(encoding="utf-8")
+    instala = re.search(r"for arq in (.+); do", atualizar)[1].split()
+    ativa = re.search(r"enable --now (.+?) >/dev/null", atualizar)[1].split()
+    assert {"robo-longo-prazo.service", "robo-longo-prazo.timer"} <= set(instala) and "robo-longo-prazo.timer" in ativa
+    assert all((DEPLOY / arquivo).exists() for arquivo in instala)
+    servico = (DEPLOY / "robo-longo-prazo.service").read_text(encoding="utf-8")
+    assert "python -m cerebro.longo_prazo.rotina" in servico and "Nice=10" in servico and "TimeoutStartSec=90min" in servico
+    agenda = (DEPLOY / "robo-longo-prazo.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=Mon..Fri 22:15" in agenda and "Persistent=true" in agenda
