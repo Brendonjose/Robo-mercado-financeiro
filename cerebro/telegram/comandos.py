@@ -33,6 +33,9 @@ AJUDA = (
     "/carteira — posições e resultado\n"
     "/proventos — proventos do mês e de 12 meses\n"
     "/desfazerinv 7 — apaga a operação nº 7 (para um provento, /desfazerinv p7)\n"
+    "\nLongo prazo (só sugere, não compra nada):\n"
+    "/objetivo — diz ou muda o que você procura neste mês\n"
+    "/longoprazo — pedido, metas e quem passa hoje\n"
     "\n/ajuda — esta lista"
 )
 

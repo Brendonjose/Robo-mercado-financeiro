@@ -61,7 +61,7 @@ def test_ajuda_bate_com_os_comandos_que_existem(tmp_path, monkeypatch):
     e = EstadoRobo(tmp_path / "robo.db")
     monkeypatch.setattr(bot, "EstadoRobo", lambda: e)
     app = bot.criar_app("123:teste", "1")
-    grupos = [h.commands for hs in app.handlers.values() for h in hs]
+    grupos = [h.commands for hs in app.handlers.values() for h in hs if hasattr(h, "commands")]
     na_ajuda = set(re.findall(r"^/([a-z]+)", comandos.AJUDA, re.M))
     assert na_ajuda <= {c for g in grupos for c in g}
     assert [g for g in grupos if not g & na_ajuda] == []

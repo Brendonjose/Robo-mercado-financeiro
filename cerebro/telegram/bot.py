@@ -12,7 +12,7 @@ import sys
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-from cerebro.telegram import comandos
+from cerebro.telegram import cmd_longo_prazo, comandos
 from comum.config import ErroConfiguracao, carregar_config, carregar_env, env
 from comum.estado import EstadoRobo
 from comum.logs import configurar_logs
@@ -46,7 +46,10 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
             except Exception:
                 log.exception("Comando %s falhou", comando)
                 resposta = "⚠️ Não consegui gerar isso agora. O erro ficou registrado no log do servidor."
-            await update.message.reply_text(resposta[:4000])
+            if isinstance(resposta, cmd_longo_prazo.Resposta):          # vem com botões
+                await update.message.reply_text(resposta.texto[:4000], reply_markup=resposta.teclado())
+            else:
+                await update.message.reply_text(resposta[:4000])
             log.info("Resposta enviada para %s", comando)
         return handler
 
@@ -68,6 +71,7 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
     from cerebro.telegram import cmd_financas, cmd_investimentos
     cmd_financas.registrar(app, protegido)
     cmd_investimentos.registrar(app, protegido)
+    cmd_longo_prazo.registrar(app, protegido, chat_autorizado)
     return app
 
 
