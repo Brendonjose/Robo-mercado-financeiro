@@ -11,6 +11,7 @@ vai um resumo para o Telegram (✅ tudo certo ou ⚠️ com o que falhou).
 Aos sábados (ou com --completo) também vai o relatório de qualidade.
 Se os preços foram atualizados, roda em seguida a decisão diária do swing
 (carteira simulada) e manda o resumo dela.
+Por último guarda os preços dos FIIs, que só o robô de longo prazo usa.
 """
 
 from __future__ import annotations
@@ -96,6 +97,7 @@ def main() -> int:
                 log.error("Falha ao gerar/enviar o relatório de qualidade: %s", e)
     if not args.sem_decisao and "Preços ajustados" in resultados and date.today().weekday() < 5:
         rodar_decisao(avisar=not args.sem_aviso)
+    coletar_fiis()
     return 1 if erros else 0
 
 
@@ -111,6 +113,23 @@ def rodar_decisao(avisar: bool) -> None:
         log.error("Decisão do swing falhou: %s\n%s", e, traceback.format_exc())
         if avisar:
             avisos.enviar(f"⚠️ Decisão do swing falhou: {type(e).__name__}: {str(e)[:200]}")
+
+
+def coletar_fiis() -> None:
+    """Preços dos FIIs, com os mesmos arquivos já baixados. Uma falha aqui não muda nada do robô trader."""
+    fonte = "FIIs (preços)"
+    try:
+        from cerebro.longo_prazo import mercado
+        con = mercado.conectar()
+        try:
+            mercado.fonte_ok(con, fonte, cotahist.atualizar_fiis()["ultima_data"])
+        except Exception as e:
+            log.error("Preços dos FIIs falharam: %s\n%s", e, traceback.format_exc())
+            mercado.fonte_falhou(con, fonte, f"{type(e).__name__}: {str(e)[:200]}")
+        finally:
+            con.close()
+    except Exception as e:
+        log.error("Banco do robô de longo prazo falhou: %s\n%s", e, traceback.format_exc())
 
 
 if __name__ == "__main__":

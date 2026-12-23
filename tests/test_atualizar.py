@@ -27,3 +27,45 @@ def test_resumo_sem_erros():
     texto = atualizar.montar_resumo({"B3 (preços)": {"dias_baixados": [], "anos_baixados": [],
                                                      "ultima_data": "2026-12-04"}}, {})
     assert texto.startswith("✅")
+
+
+def _rodar_main(monkeypatch, tmp_path, fiis):
+    """main() com a coleta do robô trader fingida; devolve (código de saída, avisos, fontes, ordem)."""
+    from cerebro.longo_prazo import mercado
+    avisos, ordem = [], []
+    b3 = {"B3 (preços)": {"dias_baixados": [], "anos_baixados": [], "ultima_data": "2026-12-04"},
+          "Preços ajustados": {"ativos": 1, "status": {}}}
+    monkeypatch.setattr("sys.argv", ["atualizar"])
+    monkeypatch.setattr(atualizar, "configurar_logs", lambda *_: None)
+    monkeypatch.setattr(atualizar, "carregar_env", lambda: None)
+    monkeypatch.setattr(atualizar, "executar", lambda completo: ordem.append("robô") or (b3, {}))
+    monkeypatch.setattr(atualizar, "rodar_decisao", lambda avisar: ordem.append("decisão"))
+    monkeypatch.setattr(atualizar.avisos, "enviar", lambda texto, *_: avisos.append(texto))
+    monkeypatch.setattr(mercado, "CAMINHO_PADRAO", tmp_path / "longo_prazo.db")
+    monkeypatch.setattr(atualizar.cotahist, "atualizar_fiis", lambda: ordem.append("fiis") or fiis())
+
+    class Segunda(atualizar.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 7)
+    monkeypatch.setattr(atualizar, "date", Segunda)
+    codigo = atualizar.main()
+    con = mercado.conectar()
+    fontes = {n: dict(f) for n, f in mercado.fontes(con).items()}
+    con.close()
+    return codigo, avisos, fontes, ordem
+
+
+def test_fiis_vem_depois_de_tudo_e_anotam_a_data(monkeypatch, tmp_path):
+    codigo, _, fontes, ordem = _rodar_main(monkeypatch, tmp_path, lambda: {"ultima_data": "2026-12-07"})
+    assert codigo == 0 and ordem == ["robô", "decisão", "fiis"]
+    assert fontes["FIIs (preços)"]["dados_ate"] == "2026-12-07"
+
+
+def test_falha_nos_fiis_nao_muda_a_coleta_do_robo(monkeypatch, tmp_path):
+    def falha():
+        raise RuntimeError("arquivo quebrado")
+    codigo, avisos, fontes, ordem = _rodar_main(monkeypatch, tmp_path, falha)
+    assert codigo == 0 and "decisão" in ordem
+    assert len(avisos) == 1 and avisos[0].startswith("✅")
+    assert fontes["FIIs (preços)"]["falhas_seguidas"] == 1

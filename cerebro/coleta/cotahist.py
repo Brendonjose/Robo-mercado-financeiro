@@ -4,6 +4,7 @@
 - Dias recentes: arquivos diários COTAHIST_DDDMMAAAA.ZIP (só os que faltam).
 - Guarda só ações do mercado à vista, lote padrão (código BDI 02, mercado 010),
   dos tipos ON, PN, PNA, PNB... e UNT. BDRs (DRN) e ETFs (CI) ficam de fora.
+- Os FIIs (código BDI 12, tipo CI) vão para outra pasta, que o robô trader não lê.
 - Preços em reais, SEM ajuste de proventos (preço "cru", o que vale na ordem).
 
 Layout oficial: "SeriesHistoricas_Layout.pdf" da B3.
@@ -16,6 +17,7 @@ import logging
 import re
 import zipfile
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
@@ -28,8 +30,10 @@ log = logging.getLogger("coleta.cotahist")
 
 URL_BASE = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/"
 PASTA_PRECOS = RAIZ / "data" / "precos" / "b3_bruto"
+PASTA_FIIS = RAIZ / "data" / "precos" / "fii_bruto"
 PASTA_TEMP = RAIZ / "data" / "temp"
 ANO_INICIAL = 2010
+DIAS_FIIS = 130         # dias corridos na primeira carga: cerca de 90 pregões
 
 # posições (início, fim) no padrão do Python: a coluna 1 do layout é o índice 0
 CAMPOS = {
@@ -46,6 +50,7 @@ COLUNAS = ["data", "ticker", "nome", "especi", "isin", *PRECOS,
 
 
 TIPO_ACAO = re.compile(r"^(ON|PN[A-H]?|UNT)\b")
+COTA_FII = re.compile(r"^CI\b")
 
 
 def eh_acao(especi: str) -> bool:
@@ -53,18 +58,24 @@ def eh_acao(especi: str) -> bool:
     return bool(TIPO_ACAO.match(especi))
 
 
+def eh_cota_fii(especi: str) -> bool:
+    """True para cota de fundo imobiliário; False para direito de subscrição (DIR)."""
+    return bool(COTA_FII.match(especi))
+
+
 def _campo(linha: bytes, nome: str) -> str:
     i, f = CAMPOS[nome]
     return linha[i:f].decode("latin-1").strip()
 
 
-def ler_linhas(linhas: Iterable[bytes]) -> pd.DataFrame:
-    """Converte linhas do COTAHIST em tabela, só ações à vista em lote padrão."""
+def ler_linhas(linhas: Iterable[bytes], fiis: bool = False) -> pd.DataFrame:
+    """Converte linhas do COTAHIST em tabela, só ações (ou só FIIs) à vista em lote padrão."""
+    codbdi, serve = (b"12", eh_cota_fii) if fiis else (b"02", eh_acao)
     registros = []
     for linha in linhas:
-        if linha[:2] != b"01" or linha[10:12] != b"02" or linha[24:27] != b"010":
+        if linha[:2] != b"01" or linha[10:12] != codbdi or linha[24:27] != b"010":
             continue
-        if not eh_acao(_campo(linha, "especi")):
+        if not serve(_campo(linha, "especi")):
             continue
         fatcot = int(_campo(linha, "fatcot") or 1) or 1
         r = {
@@ -86,11 +97,11 @@ def ler_linhas(linhas: Iterable[bytes]) -> pd.DataFrame:
     return df.sort_values(["data", "ticker"]).reset_index(drop=True)
 
 
-def ler_zip(origem: Path | bytes) -> pd.DataFrame:
+def ler_zip(origem: Path | bytes, fiis: bool = False) -> pd.DataFrame:
     """Lê um ZIP do COTAHIST linha a linha (sem descompactar tudo na memória)."""
     arquivo = zipfile.ZipFile(io.BytesIO(origem) if isinstance(origem, bytes) else origem)
     with arquivo, arquivo.open(arquivo.namelist()[0]) as txt:
-        return ler_linhas(txt)
+        return ler_linhas(txt, fiis)
 
 
 # ---------- armazenamento ----------
@@ -146,10 +157,16 @@ def baixar_ano(ano: int, pasta: Path = PASTA_PRECOS) -> int:
     return len(df)
 
 
-def baixar_dia(dia: date) -> pd.DataFrame | None:
+@lru_cache(maxsize=10)
+def _zip_do_dia(dia: date) -> bytes | None:
+    """Fica na memória para ações e FIIs usarem o mesmo arquivo sem baixar duas vezes."""
+    return baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
+
+
+def baixar_dia(dia: date, fiis: bool = False) -> pd.DataFrame | None:
     """Arquivo de um pregão. None se não existir (fim de semana, feriado, ainda não publicado)."""
-    conteudo = baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
-    return None if conteudo is None else ler_zip(conteudo)
+    conteudo = _zip_do_dia(dia)
+    return None if conteudo is None else ler_zip(conteudo, fiis)
 
 
 def dias_uteis(inicio: date, fim: date) -> list[date]:
@@ -187,3 +204,21 @@ def atualizar(hoje: date | None = None, ano_inicial: int = ANO_INICIAL,
 
     resumo["ultima_data"] = str(ultima_data(pasta))
     return resumo
+
+
+def atualizar_fiis(hoje: date | None = None, pasta: Path = PASTA_FIIS) -> dict:
+    """Pregões que faltam na pasta dos FIIs. Na primeira vez, só os últimos 90, sem baixar anos inteiros."""
+    hoje = hoje or date.today()
+    ultima, inicio = ultima_data(pasta), hoje - timedelta(days=DIAS_FIIS)
+    if ultima is not None:
+        inicio = max(inicio, ultima + timedelta(days=1))
+    baixados = []
+    for dia in dias_uteis(inicio, hoje):
+        df = baixar_dia(dia, fiis=True)
+        if df is None or df.empty:
+            continue
+        acrescentar(df, pasta)
+        baixados.append(dia.isoformat())
+    ultima = ultima_data(pasta)
+    log.info("FIIs: %d pregão(ões) novo(s), dados até %s", len(baixados), ultima)
+    return {"dias_baixados": baixados, "ultima_data": ultima and ultima.isoformat()}

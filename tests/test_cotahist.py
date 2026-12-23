@@ -120,3 +120,62 @@ def test_atualizar_baixa_so_o_que_falta(tmp_path, monkeypatch):
 
 def test_dias_uteis_pula_fim_de_semana():
     assert ch.dias_uteis(date(2026, 12, 4), date(2026, 12, 7)) == [date(2026, 12, 4), date(2026, 12, 7)]
+
+
+# ---------- FIIs (só para o robô de longo prazo) ----------
+
+MISTURA = [
+    linha(ticker="PETR4"),
+    linha(ticker="TAEE11", especi="UNT     N2"),
+    linha(ticker="XPTO11", codbdi="12", especi="CI"),
+    linha(ticker="ABCD11", codbdi="12", especi="CI  ER"),     # ex-rendimento: continua sendo a cota
+    linha(ticker="XPTO12", codbdi="12", especi="DIR"),        # direito de subscrição
+    linha(ticker="BOVA11", codbdi="14", especi="CI"),         # ETF
+    linha(ticker="XPTO11", codbdi="12", especi="CI", tpmerc="020"),
+]
+
+
+def test_leitura_de_acoes_nao_mudou():
+    assert list(ch.ler_linhas(MISTURA)["ticker"]) == ["PETR4", "TAEE11"]
+
+
+def test_fii_ci_entra_e_dir_nao():
+    df = ch.ler_linhas(MISTURA, fiis=True)
+    assert list(df["ticker"]) == ["ABCD11", "XPTO11"]
+    assert list(df.columns) == ch.COLUNAS
+
+
+def _internet(monkeypatch, dias: dict[date, bytes]) -> list[str]:
+    """Finge a B3. Devolve a lista dos endereços pedidos."""
+    ch._zip_do_dia.cache_clear()
+    pedidos = []
+
+    def baixar(url, **_):
+        pedidos.append(url)
+        return next((z for d, z in dias.items() if f"D{d:%d%m%Y}." in url), None)
+
+    monkeypatch.setattr(ch, "baixar", baixar)
+    return pedidos
+
+
+def test_mesmo_arquivo_serve_acoes_e_fiis_sem_baixar_de_novo(tmp_path, monkeypatch):
+    dia = date(2026, 12, 4)
+    pedidos = _internet(monkeypatch, {dia: zipar(
+        linha(data="20261204"), linha(data="20261204", ticker="XPTO11", codbdi="12", especi="CI"))})
+    acoes, fiis = tmp_path / "acoes", tmp_path / "fiis"
+    for pasta, fii in ((acoes, False), (fiis, True)):
+        ch.acrescentar(ch.ler_linhas([linha(data="20261203", codbdi="12" if fii else "02",
+                                            especi="CI" if fii else "ON")], fiis=fii), pasta)
+    ch.atualizar(hoje=dia, ano_inicial=2026, pasta=acoes)
+    r = ch.atualizar_fiis(hoje=dia, pasta=fiis)
+    assert len(pedidos) == 1
+    assert r == {"dias_baixados": ["2026-12-04"], "ultima_data": "2026-12-04"}
+    assert list(ch.carregar(pasta=acoes)["ticker"].unique()) == ["PETR4"]
+    assert "XPTO11" in set(ch.carregar(pasta=fiis)["ticker"])
+
+
+def test_primeira_carga_de_fiis_busca_so_os_ultimos_90_pregoes(tmp_path, monkeypatch):
+    pedidos = _internet(monkeypatch, {})
+    r = ch.atualizar_fiis(hoje=date(2026, 12, 4), pasta=tmp_path)
+    assert 90 <= len(pedidos) <= 95                 # 90 pregões e folga para feriados
+    assert r == {"dias_baixados": [], "ultima_data": None}

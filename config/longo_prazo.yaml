@@ -1,0 +1,8 @@
+# Robô de longo prazo.
+
+# Porta de entrada: quanto o papel precisa negociar para ser avaliado (desenho, seção 4.1)
+negociacao:
+  volume_min_dia: 1000000        # em reais, média por pregão
+  pregoes_media: 60
+  pregoes_min: 20                # com menos pregões guardados que isso, a média não vale
+  dias_parado_max: 7             # dias corridos sem negócio: o código pode ter mudado ou estar suspenso
