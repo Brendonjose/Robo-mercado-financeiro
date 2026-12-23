@@ -5,7 +5,7 @@ Só mostra o que `ciclo.montar_relatorio` já calculou: nenhuma conta aqui.
 
 from __future__ import annotations
 
-from cerebro.longo_prazo import ciclo
+from cerebro.longo_prazo import textos
 from cerebro.longo_prazo.analise import NOME_NIVEL
 from cerebro.longo_prazo.selo import _curto, _pct
 from cerebro.relatorios.pessoal_pdf import (APOIO, AZUL, AZUL_APOIO, AZUL_LINHA, BRANCO, FUNDO, GANHO, LARGURA, MARGEM,
@@ -53,7 +53,7 @@ def _capa(pdf: _Pdf, rel: dict) -> None:
         for n, linha in enumerate(pdf.quebrar(rel["espere"], UTIL, 12, maximo=3)):
             pdf.escrever(MARGEM, 57 + 5.8 * n, linha, 12, cor=AZUL_APOIO, limpo=True)
     pdf.risco(76, AZUL_LINHA, .25)
-    metas = ciclo.linhas_das_metas(rel["medidas"], rel["metas"])
+    metas = textos.linhas_das_metas(rel["medidas"], rel["metas"])
     quadros = [*((nome, atual, f"Meta: {meta}") for nome, atual, meta in metas),
                ("Atendem ao pedido", str(rel["total"]),
                 f"Selos de {data_br(rel['data_selos'])}" if rel["data_selos"] else "Ainda sem selos")]
@@ -66,9 +66,9 @@ def _capa(pdf: _Pdf, rel: dict) -> None:
 
 def _pedido(pdf: _Pdf, rel: dict) -> None:
     o = rel["objetivo"]
-    _secao(pdf, "O seu pedido", ciclo.origem_do_pedido(o))
+    _secao(pdf, "O seu pedido", textos.origem_do_pedido(o))
     pdf.tabela([("O quê", 60, False), ("Resposta", 120, False)],
-               [[campo, {"t": resposta[:1].upper() + resposta[1:], "b": True}] for campo, resposta in ciclo.linhas_do_pedido(o)])
+               [[campo, {"t": resposta[:1].upper() + resposta[1:], "b": True}] for campo, resposta in textos.linhas_do_pedido(o)])
     pdf.paragrafo(rel["dentro_da_meta"])
 
 
@@ -89,7 +89,7 @@ def _compras(pdf: _Pdf, rel: dict) -> None:
         if ia.get(c["ticker"]):
             _texto_da_ia(pdf, ia[c["ticker"]])
     pdf.paragrafo("O robô não compra nada. Depois de comprar na corretora, lance no Telegram com a quantidade e o preço que "
-                  f"pagou, por exemplo: {ciclo.como_lancar(rel['compras'][0])}")
+                  f"pagou, por exemplo: {textos.como_lancar(rel['compras'][0])}")
 
 
 def _numeros(s: dict) -> list:
@@ -115,7 +115,7 @@ def _empresas(pdf: _Pdf, rel: dict) -> None:
         _secao(pdf, "Os mais próximos do pedido", "Ninguém atende a tudo. Embaixo de cada um, o que faltou.", 30)
     colunas = [("Ativo", 84, False), ("Dividendo", 25, True), ("P/L", 18, True), ("ROE", 21, True), ("Preço", 32, True)]
     for n, s in enumerate(itens):
-        motivo = ciclo.por_que_do_selo(s) if passaram else "; ".join(s["faltou"])
+        motivo = textos.por_que_do_selo(s) if passaram else "; ".join(s["faltou"])
         linhas = pdf.quebrar(motivo, UTIL - 6, 9.5, maximo=6) if motivo else []
         nota = f", {round(100 * s['nota'])}% dos itens" if s["nota"] is not None else ""
         ativo = {"t": s["ticker"], "sub": s["nome"], "b": True}
@@ -174,14 +174,14 @@ def _fontes(pdf: _Pdf, rel: dict) -> None:
     _secao(pdf, "De quando são os dados")
     if rel["fontes"]:
         pdf.tabela([("Fonte", 90, False), ("Dados até", 90, False)],
-                   [[f["nome"], {"t": ciclo.linha_da_fonte(f).removeprefix(f"{f['nome']}: "),
+                   [[f["nome"], {"t": textos.linha_da_fonte(f).removeprefix(f"{f['nome']}: "),
                                  "cor": PERDA if f["falhas"] else TEXTO}] for f in rel["fontes"]])
     else:
         pdf.frase("As fontes ainda não foram atualizadas nenhuma vez.")
     pdf.set_y(pdf.get_y() + 3)
     pdf.garantir(20)
     y = pdf.get_y()
-    linhas = pdf.quebrar(ciclo.AVISO_FIXO, UTIL - 12, 11)
+    linhas = pdf.quebrar(textos.AVISO_FIXO, UTIL - 12, 11)
     pdf.barra(MARGEM, y, UTIL, 8 + 5.2 * len(linhas), FUNDO, 3)
     for n, linha in enumerate(linhas):
         pdf.escrever(MARGEM + 6, y + 4.4 + 5.2 * n, linha, 11, "B", limpo=True)

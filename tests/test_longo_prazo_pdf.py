@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 from pypdf import PdfReader
 
-from cerebro.longo_prazo import ciclo, mercado, objetivo
+from cerebro.longo_prazo import ciclo, mercado, objetivo, textos
 from cerebro.relatorios import longo_prazo_pdf
 from tests.test_busca import selo
 from tests.test_ciclo import JANEIRO, con, con_m, item, selos  # noqa: F401  (fixtures)
@@ -28,12 +28,12 @@ def rel(con, con_m, selos):  # noqa: F811
 def test_pdf_abre_com_acento_e_com_lista_vazia(con, con_m, selos, rel):  # noqa: F811
     texto, _ = _texto(rel)
     for trecho in ("janeiro de 2027", "Sugestão", "TAEE11", "R$ 35,10", "19/01/2027", "Preço: R$ 35,00", "Quase lá",
-                   "Dividendos", "CVM (balanços)", "30/09/2026", ciclo.AVISO_FIXO):
+                   "Dividendos", "CVM (balanços)", "30/09/2026", textos.AVISO_FIXO):
         assert trecho in texto, trecho
     assert "IA" not in texto.split()
     selos.clear()
     texto, _ = _texto(ciclo.montar_relatorio(con, con_m, date(2027, 1, 20)))
-    assert "espere" in texto and ciclo.AVISO_FIXO in texto
+    assert "espere" in texto and textos.AVISO_FIXO in texto
 
 
 def test_pdf_mostra_os_mais_proximos(con, con_m, rel):  # noqa: F811
@@ -54,4 +54,4 @@ def test_pdf_com_tudo_comprido(con, con_m, selos, rel):  # noqa: F811
     cheio = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
     cheio["analise"]["estrategia"] = ["Frase comprida da estratégia. " * 20] * 6
     texto, paginas = _texto(cheio)
-    assert "e mais 14" in texto and 2 <= paginas <= 8 and ciclo.AVISO_FIXO in texto
+    assert "e mais 14" in texto and 2 <= paginas <= 8 and textos.AVISO_FIXO in texto

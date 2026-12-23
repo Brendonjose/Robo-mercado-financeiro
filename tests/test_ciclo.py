@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cerebro.investimentos import banco as inv, cotacoes
-from cerebro.longo_prazo import ciclo, mercado, objetivo
+from cerebro.longo_prazo import ciclo, mercado, objetivo, rotina, textos
 from cerebro.longo_prazo.objetivo import Objetivo
 from comum import avisos, pessoal_db
 from comum.estado import FUSO
@@ -49,8 +49,8 @@ def con_m(tmp_path, monkeypatch):
 @pytest.fixture
 def selos(monkeypatch):
     lista = list(SELOS)
-    monkeypatch.setattr(ciclo, "_rotina", lambda: SimpleNamespace(
-        selos_do_dia=lambda con, da_carteira=frozenset(): list(lista), selos_de=lambda con, dias_atras: []))
+    monkeypatch.setattr(rotina, "selos_do_dia", lambda con, da_carteira=(): list(lista))
+    monkeypatch.setattr(rotina, "selos_de", lambda con, dias_atras, hoje=None: [])
     return lista
 
 
@@ -200,7 +200,8 @@ def test_primeiro_mes_com_pedido_antes_do_dia_20_manda_no_dia_20(con):
 
 def test_mudar_o_pedido_depois_do_relatorio_nao_manda_outro(con):
     ligar(con)
-    ciclo.anotar(con, "2027-01", "relatorio", quando("2027-01-20T19:00"))
+    for evento in ("pdf", "relatorio"):
+        ciclo.anotar(con, "2027-01", evento, quando("2027-01-20T19:00"))
     pedir(con, JANEIRO, "2027-01-21T10:00")
     assert faz(con, "2027-01-21T19:00") is None
 
@@ -227,20 +228,68 @@ def test_so_anota_depois_que_o_telegram_aceita(con, con_m, selos, tel):
     assert len(tel.textos) == 1
 
 
-def test_relatorio_tenta_por_5_dias(con):
+def test_relatorio_atrasado_sai_ate_o_ultimo_dia_util_do_mes(con, con_m, selos, tel):
     ligar(con)
     objetivo.gravar(con, JANEIRO)
     assert faz(con, "2027-01-20T18:00") is None
-    for dia in ("2027-01-20T19:00", "2027-01-21T09:00", "2027-01-25T20:00"):
+    for dia in ("2027-01-20T19:00", "2027-01-21T09:00", "2027-01-29T20:00"):
         assert faz(con, dia) == "relatorio", dia
-    assert faz(con, "2027-01-26T09:00") is None
+    ciclo.rodar(con, con_m, quando("2027-01-29T09:00"), tel)
+    assert "atrasado" in tel.textos[0] and "20/01" in tel.textos[0]
+
+
+def test_relatorio_no_dia_nao_diz_que_esta_atrasado(con, con_m, selos, tel):
+    ligar(con)
+    objetivo.gravar(con, JANEIRO)
+    ciclo.rodar(con, con_m, quando("2027-01-20T20:00"), tel)
+    assert "atrasado" not in tel.textos[0]
+
+
+def test_mes_que_passou_sem_relatorio_e_dito_uma_vez(con, con_m, selos, tel):
+    ligar(con)
+    objetivo.gravar(con, JANEIRO)
+    for hora in (9, 10):
+        ciclo.rodar(con, con_m, quando(f"2027-02-01T{hora:02d}:00"), tel)
+    assert len(tel.textos) == 2 and tel.pdfs == []
+    assert "janeiro" in tel.textos[0] and "não foi enviado" in tel.textos[0] and "\n" not in tel.textos[0]
+    assert "fevereiro" in tel.textos[1]
+
+
+def test_relatorio_do_mes_passado_que_falha_nao_segura_a_pergunta(con, con_m, selos, tel, monkeypatch):
+    ligar(con)
+    pedir(con, replace(JANEIRO, mes="2026-12"), "2026-12-30T21:00")
+    monkeypatch.setattr(ciclo, "montar_relatorio", lambda *_: 1 / 0)
+    assert ciclo.rodar(con, con_m, quando("2027-01-04T19:00"), tel) == 1
+    assert "Não consegui montar" in tel.textos[0] and "janeiro" in tel.textos[1]
+    ciclo.rodar(con, con_m, quando("2027-01-05T09:00"), tel)
+    assert len(tel.textos) == 3 and "Ainda não tenho" in tel.textos[2]
+
+
+def test_acao_que_quebra_nao_segura_as_outras(con, con_m, selos, tel, monkeypatch):
+    ligar(con)
+    pedir(con, replace(JANEIRO, mes="2026-12"), "2026-12-30T21:00")
+    monkeypatch.setitem(ciclo.ACOES, "relatorio", lambda *_: 1 / 0)
+    assert ciclo.rodar(con, con_m, quando("2027-01-04T19:00"), tel) == 1
+    assert len(tel.textos) == 1 and "janeiro" in tel.textos[0]
+
+
+def test_assumir_nao_passa_por_cima_de_quem_confirmou_na_hora(con, con_m, selos, tel):
+    ligar(con)
+    ciclo.anotar(con, "2027-01", "pergunta", quando("2027-01-04T09:00"))
+    dele = replace(JANEIRO, dy_min=0.09)
+
+    def enviar(texto, arquivo=None, botoes=None):
+        objetivo.gravar(con, dele)                      # ele confirma enquanto a mensagem sai
+        return True
+    ciclo.rodar(con, con_m, quando("2027-01-07T09:00"), enviar)
+    assert objetivo.historico(con) == [dele]
 
 
 def test_pdf_que_falha_nao_segura_o_texto(con, con_m, selos, tel, monkeypatch):
     objetivo.gravar(con, JANEIRO)
     ligar(con)
     tel.fora = "pdf"
-    assert ciclo.rodar(con, con_m, quando("2027-01-20T19:00"), tel) == 0
+    assert ciclo.rodar(con, con_m, quando("2027-01-20T19:00"), tel) == 1        # o PDF ficou para depois
     assert "PDF não" in tel.textos[0]
     # e se nem dá para montar o PDF
     from cerebro.relatorios import longo_prazo_pdf
@@ -248,8 +297,22 @@ def test_pdf_que_falha_nao_segura_o_texto(con, con_m, selos, tel, monkeypatch):
     with con:
         con.execute("DELETE FROM lp_ciclo WHERE evento = 'relatorio'")
     tel.fora = None
-    assert ciclo.rodar(con, con_m, quando("2027-01-20T20:00"), tel) == 0
+    assert ciclo.rodar(con, con_m, quando("2027-01-20T20:00"), tel) == 1
     assert "PDF não" in tel.textos[1] and tel.pdfs == []
+
+
+def test_pdf_que_falhou_vai_na_hora_seguinte_sem_repetir_o_texto(con, con_m, selos, tel):
+    objetivo.gravar(con, JANEIRO)
+    ligar(con)
+    tel.fora = "pdf"
+    ciclo.rodar(con, con_m, quando("2027-01-20T19:00"), tel)
+    guardado = ciclo.ler_relatorio(con, "2027-01")
+    selos.clear()
+    tel.fora = None
+    assert faz(con, "2027-01-20T20:00") == "pdf"
+    for hora in (20, 20):
+        assert ciclo.rodar(con, con_m, quando(f"2027-01-20T{hora}:00"), tel) == 0
+    assert len(tel.pdfs) == 1 and len(tel.textos) == 1 and ciclo.ler_relatorio(con, "2027-01") == guardado
 
 
 def test_texto_que_falha_nao_repete_o_pdf(con, con_m, selos, tel):
@@ -268,7 +331,7 @@ def test_texto_que_falha_nao_repete_o_pdf(con, con_m, selos, tel):
 def test_erro_ao_montar_avisa_uma_vez_e_tenta_de_novo(con, con_m, tel, monkeypatch):
     objetivo.gravar(con, JANEIRO)
     ligar(con)
-    monkeypatch.setattr(ciclo, "_rotina", lambda: 1 / 0)
+    monkeypatch.setattr(rotina, "selos_do_dia", lambda *_: 1 / 0)
     for hora in (19, 20):
         assert ciclo.rodar(con, con_m, quando(f"2027-01-20T{hora}:00"), tel) == 1
     assert len(tel.textos) == 1 and "Não consegui montar" in tel.textos[0]
@@ -281,9 +344,9 @@ def _relatorio(con, con_m, o=JANEIRO, hoje=date(2027, 1, 20)):
     objetivo.gravar(con, o)
     rel = ciclo.montar_relatorio(con, con_m, hoje)
     assert json.loads(json.dumps(rel)) == rel           # o que se guarda é igual ao que se mostra
-    texto = ciclo.texto_telegram(rel)
+    texto = textos.texto_telegram(rel)
     assert len(texto) <= 4000
-    assert ciclo.AVISO_FIXO in texto
+    assert textos.AVISO_FIXO in texto
     assert "venda" not in texto.lower() and "vender" not in texto.lower()
     return rel, texto
 
@@ -300,7 +363,7 @@ def test_relatorio_completo(con, con_m, selos):
     assert "Preço: R$ 35,00 (abaixo de R$ 30,00)" in texto          # por que CARA3 não é verde
     assert "0,8% ao mês" in texto and "8% a 15%" in texto           # as metas
     assert "Nenhuma ação" in texto                                  # análise da carteira vazia
-    assert "/compra" in texto and "não compra" in texto
+    assert "/compra" in texto and "não compra nada" in texto
 
 
 def test_relatorio_mostra_dez_e_diz_quantas_mais(con, con_m, selos):
@@ -329,33 +392,34 @@ def test_relatorio_mostra_o_que_nao_deu_para_medir(con, con_m, selos):
 def test_selos_da_carteira_e_comparacao_com_30_dias_atras(con, con_m, selos, monkeypatch):
     pedidos = []
 
-    def selos_de(_, dias_atras):
-        pedidos.append(dias_atras)
+    def selos_de(_, dias_atras, hoje):
+        pedidos.append((dias_atras, hoje))
         return [selo("CARA3")]
 
     def selos_do_dia(_, da_carteira):
         pedidos.append(da_carteira)
         return SELOS
-    monkeypatch.setattr(ciclo, "_rotina", lambda: SimpleNamespace(selos_do_dia=selos_do_dia, selos_de=selos_de))
+    monkeypatch.setattr(rotina, "selos_do_dia", selos_do_dia)
+    monkeypatch.setattr(rotina, "selos_de", selos_de)
     inv.registrar_operacao(con, "2026-12-01", "CDB BANCO BOM", "compra", 1, 1000, tipo="Renda fixa")
     inv.registrar_operacao(con, "2026-12-01", "CARA3", "compra", 10, 1000)
     cotacoes.definir_manual(con, "CARA3", 1000, "2027-01-19")
     rel, texto = _relatorio(con, con_m)
-    assert pedidos == [{"CARA3"}, 30] and "CARA3: de Aprovada para Quase lá" in texto
+    assert pedidos == [{"CARA3"}, (30, date(2027, 1, 20))] and "CARA3: de Aprovada para Quase lá" in texto
 
 
 def test_relatorio_espere(con, con_m, selos):
     selos[:] = [selo("CARA3", "quase", 0.7)]
     rel, texto = _relatorio(con, con_m)
     assert rel["compras"] == [] and "espere" in texto and "selo Aprovada" in rel["espere"]
-    assert ciclo.botoes_decisao(rel) == []
+    assert len(textos.botoes_decisao(rel)) == 1                      # dá para acompanhar mesmo sem comprar
 
 
 @pytest.mark.parametrize("lista,valor,trecho", [
     ([selo("CARO3", preco=900.0)], 50000, "não paga nem 1 cota"),
     ([selo("NADA3", setor=None)], 50000, "limite"),
     ([selo("AAAA3")], 0, "R$ 0,00"),
-    ([], 50000, "avaliação"),
+    ([], 50000, "sem dados do mercado"),
 ])
 def test_espere_diz_por_que(con, con_m, selos, lista, valor, trecho):
     selos[:] = lista
@@ -373,7 +437,7 @@ def test_ninguem_passa_mostra_os_5_mais_proximos_e_o_que_faltou(con, con_m, selo
 
 def test_mes_sem_resposta_diz_de_onde_veio_o_pedido(con, con_m, selos):
     objetivo.gravar(con, replace(JANEIRO, mes="2026-12"))
-    texto = ciclo.texto_telegram(ciclo.montar_relatorio(con, con_m, date(2027, 1, 20)))
+    texto = textos.texto_telegram(ciclo.montar_relatorio(con, con_m, date(2027, 1, 20)))
     assert "repeti" in texto.lower()
 
 
@@ -381,7 +445,7 @@ def test_texto_da_ia_so_aparece_quando_existe_e_com_o_nome(con, con_m, selos):
     rel, texto = _relatorio(con, con_m)
     assert "IA" not in texto.split()
     com = {**rel, "textos_ia": {"TAEE11": "Transmite energia.", "carteira": "Carteira concentrada."}}
-    texto = ciclo.texto_telegram(com)
+    texto = textos.texto_telegram(com)
     assert "Transmite energia." in texto and "Carteira concentrada." in texto and "escrito por IA" in texto
 
 
@@ -395,8 +459,8 @@ def test_mensagem_cabe_mesmo_no_pior_caso(con, con_m, selos):
     rel["analise"]["estrategia"] = rel["analise"]["faltam"] = [longo] * 9
     rel["compras"] = [{**c, "motivo": longo} for c in rel["compras"]]
     rel["textos_ia"] = {"carteira": longo, **{s["ticker"]: longo for s in rel["lista"]}}
-    texto = ciclo.texto_telegram(rel)
-    assert len(texto) <= 4000 and texto.endswith(ciclo.AVISO_FIXO)
+    texto = textos.texto_telegram(rel)
+    assert len(texto) <= 4000 and texto.endswith(textos.AVISO_FIXO)
     assert all(c["ticker"] in texto for c in rel["compras"])
 
 
@@ -405,12 +469,45 @@ def test_link_do_site_so_com_endereco(con, con_m, selos, monkeypatch):
     rel, texto = _relatorio(con, con_m)
     assert "http" not in texto
     monkeypatch.setenv("PAINEL_DOMINIO", "exemplo.duckdns.org")
-    assert "https://exemplo.duckdns.org/longo-prazo/relatorio/2027-01" in ciclo.texto_telegram(rel)
+    assert "https://exemplo.duckdns.org/longo-prazo/relatorio/2027-01" in textos.texto_telegram(rel)
 
 
 # ---------- decisões ----------
 
-def test_comprar_nao_lanca_operacao(con, con_m, selos):
+def test_todo_papel_do_relatorio_tem_os_tres_botoes(con, con_m, selos):
+    rel, texto = _relatorio(con, con_m)
+    linhas = textos.botoes_decisao(rel)
+    assert [linha[0][1].split("|")[2] for linha in linhas] == rel["papeis"]
+    assert [nome for nome, _ in linhas[0]] == ["FUNA11: comprar", "não quero", "acompanhar"]
+    assert [d.split("|")[3] for _, d in linhas[0]] == ["comprar", "nao_quero", "acompanhar"]
+    rel, texto = _relatorio(con, con_m, replace(JANEIRO, tipo="acoes", pl_max=2.0))
+    assert len(textos.botoes_decisao(rel)) == len(rel["proximos"]) == 3 and "Os botões só anotam" in texto
+
+
+def test_comprar_o_que_nao_foi_sugerido(con, con_m, selos):
+    rel, _ = _relatorio(con, con_m)
+    ciclo.guardar_relatorio(con, rel)
+    texto = ciclo.decidir(con, "2027-01", "CARA3", "comprar")
+    assert "não está nas compras sugeridas" in texto and "/compra CARA3 quantidade preço" in texto
+    assert "Acompanhar" in ciclo.decidir(con, "2027-01", "CARA3", "acompanhar")
+    assert ciclo.decisoes(con, "2027-01") == {"CARA3": "acompanhar"}
+    assert rotina.papeis_da_lista(con) == set(rel["papeis"])
+
+
+def test_com_a_rotina_de_verdade(con, con_m):
+    """Selos gravados no banco, lidos pela rotina: o relatório monta sem nenhuma imitação."""
+    for dia, nivel in (("2026-12-18", "aprovada"), ("2027-01-19", "quase")):
+        for s in SELOS:
+            s = {**s, "data": dia, "nivel": nivel if s["ticker"] == "CARA3" else s["nivel"]}
+            con_m.execute(f"INSERT INTO lp_selos ({rotina.COLUNAS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          [json.dumps(s[c]) if c in ("itens", "alertas", "indicadores") else s[c]
+                           for c in rotina.COLUNAS.split(", ")])
+    inv.registrar_operacao(con, "2026-12-01", "CARA3", "compra", 10, 1000)
+    rel, texto = _relatorio(con, con_m)
+    assert rel["total"] == 4 and rel["compras"] and "CARA3: de Aprovada para Quase lá" in texto
+
+
+def test_vou_comprar_nao_lanca_operacao(con, con_m, selos):
     rel, _ = _relatorio(con, con_m)
     ciclo.guardar_relatorio(con, rel)
     c = rel["compras"][0]
@@ -427,15 +524,15 @@ def test_decisao_repetida_trocada_e_de_relatorio_velho(con, con_m, selos):
     t = rel["compras"][0]["ticker"]
     ciclo.decidir(con, "2027-01", t, "comprar")
     assert "já estava" in ciclo.decidir(con, "2027-01", t, "comprar")
-    ciclo.decidir(con, "2027-01", t, "agora_nao")
-    assert ciclo.decisoes(con, "2027-01") == {t: "agora_nao"}
+    ciclo.decidir(con, "2027-01", t, "nao_quero")
+    assert ciclo.decisoes(con, "2027-01") == {t: "nao_quero"}
     for ticker, decisao in (("OUTR3", "comprar"), (t, "vender")):
         with pytest.raises(ValueError):
             ciclo.decidir(con, "2027-01", ticker, decisao)
     ciclo.guardar_relatorio(con, {**rel, "mes": "2027-02"})
     assert "mais novo" in ciclo.decidir(con, "2027-01", t, "comprar")
     assert "não existe" in ciclo.decidir(con, "2026-11", t, "comprar")
-    assert ciclo.decisoes(con, "2027-01") == {t: "agora_nao"} and ciclo.decisoes(con, "2027-02") == {}
+    assert ciclo.decisoes(con, "2027-01") == {t: "nao_quero"} and ciclo.decisoes(con, "2027-02") == {}
 
 
 # ---------- Telegram e agenda ----------

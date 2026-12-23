@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cerebro.longo_prazo import ciclo, objetivo
+from cerebro.longo_prazo import ciclo, objetivo, textos
 from cerebro.telegram import bot, cmd_longo_prazo as cmd
 from comum.estado import FUSO, EstadoRobo
 from tests.test_busca import selo
@@ -160,7 +160,7 @@ def test_numero_com_virgula_e_porcento():
     ("dividendo", ["oi", "-5", "−5", "500", "6/12", "0", "8 bananas"]),
     ("pl", ["barato", "0", "-3", "10%", "99999"]),
     ("roe", ["alto", "150%", "0", "-1"]),
-    ("valor", ["muito", "-500", "99999999999999", "500%"]),
+    ("dividendo", ["menos de 8"]), ("valor", ["muito", "-500", "99999999999999", "500%"]),
     ("tipo", ["bananas"]), ("fim", ["sim, claro"]),
 ])
 def test_numero_sem_sentido_pergunta_de_novo(con, passo, escritos):  # noqa: F811
@@ -169,6 +169,24 @@ def test_numero_sem_sentido_pergunta_de_novo(con, passo, escritos):  # noqa: F81
         r = cmd.responder_texto(escrito)
         assert "Não entendi" in r.texto and r.botoes, escrito
         assert con.execute("SELECT passo FROM lp_conversa").fetchone()[0] == passo, escrito
+
+
+@pytest.mark.parametrize("passo,escrito,entendido", [
+    ("valor", "500 por mês", "R$ 500,00"), ("valor", "1 mil", "R$ 1.000,00"), ("valor", "1,5 mil reais", "R$ 1.500,00"),
+    ("pl", "10x", "P/L máximo: 10."), ("pl", "até 10", "P/L máximo: 10."),
+    ("dividendo", "pelo menos 8% ao ano", "Dividendo mínimo: 8% ao ano"),
+    ("dividendo", "0,8 mensais", "Dividendo mínimo: 9,6% ao ano"),
+    ("roe", "0,15%", "ROE mínimo: 0,15%"), ("roe", "pelo menos 12", "ROE mínimo: 12%")])
+def test_jeitos_de_escrever(passo, escrito, entendido):
+    ate(passo)
+    assert entendido in cmd.responder_texto(escrito).texto
+
+
+def test_roe_em_fracao_pergunta_se_e_por_cento():
+    ate("roe")
+    r = cmd.responder_texto("0,15")
+    assert "15%?" in r.texto
+    assert "ROE mínimo: 15%" in tocar(r, "Sim").texto
 
 
 def test_tipo_digitado():
@@ -191,8 +209,10 @@ def test_sem_nenhum_selo_a_conversa_funciona(selos):  # noqa: F811
     selos.clear()
     r = cmd.comecar()
     assert "ainda não" in cmd.responder_texto("bancos").texto.lower()
-    r = tocar(r, "tanto faz")
-    assert "Fora da meta" not in r.texto
+    r = ate("fim")
+    assert "Fora da meta" not in r.texto and "Ainda sem dados do mercado" in r.texto
+    assert dado(r, "Confirmar")
+    assert "Ainda sem dados do mercado" in cmd.texto_resumo()
 
 
 def test_pedido_impossivel_mostra_os_mais_proximos():
@@ -206,7 +226,53 @@ def test_pedido_impossivel_mostra_os_mais_proximos():
     r = cmd.responder_texto("2")
     r = tocar(tocar(r, "tanto faz"), "tanto faz")
     assert "nenhum passa" in r.texto.lower() and "você pediu no máximo 2" in r.texto
-    assert dado(r, "Confirmar") and dado(r, "Refazer")
+    assert dado(r, "Afrouxar") and dado(r, "Manter") and dado(r, "Refazer") and "Confirmar" not in str(r.botoes)
+
+
+def test_afrouxar_pergunta_so_o_que_nao_deixou_ninguem(con):  # noqa: F811
+    r = tocar(tocar(cmd.comecar(), "tanto faz"), "Ações")
+    tocar(r, "8% ao ano")
+    r = tocar(tocar(cmd.responder_texto("2"), "15%"), "R$ 1.000,00")
+    velho = r
+    r = tocar(r, "Afrouxar")
+    assert "P/L" in r.texto
+    assert "antig" in tocar(velho, "Manter").texto                  # o resumo de antes não grava mais
+    r = tocar(r, "Até 10")
+    assert "Passam hoje: 3" in r.texto                              # direto para o resumo, sem repetir o resto
+    tocar(r, "Confirmar")
+    assert objetivo.atual(con, "2027-01") == replace(JANEIRO, tipo="acoes", dy_min=0.08, pl_max=10.0, roe_min=0.15,
+                                                     valor=100000)
+
+
+def test_afrouxar_o_setor_solta_o_tipo_que_veio_dele(selos):  # noqa: F811
+    r = tocar(cmd.comecar(), "Bancos")
+    for _ in range(4):
+        r = tocar(r, "tanto faz")
+    selos[:] = [s for s in selos if s["ticker"] != "BBAS3"]         # o único banco saiu da lista
+    r = tocar(cmd.responder_texto("oi"), "Afrouxar")
+    assert "setor" in r.texto.lower()
+    assert "Que tipo" in tocar(r, "tanto faz").texto
+
+
+def test_manter_guarda_o_pedido_impossivel(con):  # noqa: F811
+    r = tocar(tocar(cmd.comecar(), "tanto faz"), "Ações")
+    tocar(r, "tanto faz")
+    r = tocar(tocar(cmd.responder_texto("2"), "tanto faz"), "tanto faz")
+    tocar(r, "Manter")
+    assert objetivo.atual(con, "2027-01").pl_max == 2
+
+
+def test_resposta_sem_confirmar_e_usada_quando_o_robo_assume(con, con_m):  # noqa: F811
+    ciclo.anotar(con, "2027-01", "pergunta", datetime(2027, 1, 4, 9, tzinfo=FUSO))
+    objetivo.gravar(con, replace(JANEIRO, mes="2026-12", pl_max=5.0))
+    tocar(tocar(cmd.comecar(), "tanto faz"), "Ações")
+    cmd.responder_texto("9% ao ano")
+    mandados = []
+    ciclo.rodar(con, con_m, datetime(2027, 1, 7, 9, tzinfo=FUSO),
+                lambda texto, arquivo=None, botoes=None: mandados.append(texto) or True)
+    assert "Usei o que você respondeu, sem confirmação" in mandados[-1] and "9% ao ano" in mandados[-1]
+    assert objetivo.atual(con, "2027-01") == replace(JANEIRO, tipo="acoes", dy_min=0.09)
+    assert cmd.responder_texto("oi") is None
 
 
 # ---------- botões velhos, repetidos e reinício ----------
@@ -337,12 +403,12 @@ def test_botao_de_decisao(con, con_m):  # noqa: F811
     objetivo.gravar(con, JANEIRO)
     rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
     ciclo.guardar_relatorio(con, rel)
-    linhas = ciclo.botoes_decisao(rel)
-    assert len(linhas) == len(rel["compras"]) and "Vou comprar" in linhas[0][0][0] and "Agora não" in linhas[0][1][0]
+    linhas = textos.botoes_decisao(rel)
+    assert len(linhas) == len(rel["papeis"])
     r = cmd.responder_botao(linhas[0][0][1])
-    assert "/compra" in r.texto and ciclo.decisoes(con, "2027-01") == {rel["compras"][0]["ticker"]: "comprar"}
+    assert "/compra" in r.texto and ciclo.decisoes(con, "2027-01") == {rel["papeis"][0]: "comprar"}
     cmd.responder_botao(linhas[0][1][1])
-    assert list(ciclo.decisoes(con, "2027-01").values()) == ["agora_nao"]
+    assert list(ciclo.decisoes(con, "2027-01").values()) == ["nao_quero"]
     assert "antig" in cmd.responder_botao("lpd|2027-01|OUTR3|comprar").texto
 
 

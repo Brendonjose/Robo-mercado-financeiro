@@ -9,6 +9,7 @@ import math
 import sqlite3
 from dataclasses import astuple, dataclass, fields, replace
 from functools import partial
+from itertools import combinations
 
 from cerebro.financas.banco import validar_mes
 from cerebro.investimentos.banco import LIMITE_VALOR, ErroCampo, agora
@@ -171,6 +172,27 @@ def _filtros_que_zeram(o: Objetivo, selos: list[dict], analise: dict | None,
     return frases, explica
 
 
+def filtros_para_afrouxar(o: Objetivo, selos: list[dict], analise: dict | None = None) -> list[str]:
+    """Os filtros que deixam o pedido sem ninguém: setor, dy_min, pl_max, roe_min. [] se alguém atende.
+
+    São os da menor mudança que resolve; se há mais de uma tão pequena, entram todas. "tipo" só entra quando nem
+    sem filtro nenhum aparece alguém."""
+    limites = carregar_limites()
+    livre = {"setor": {"setor": None, "o_que_falta": False}, "dy_min": {"dy_min": None}, "pl_max": {"pl_max": None},
+             "roe_min": {"roe_min": None}}
+    ativos = [f for f, campos in livre.items() if any(getattr(o, c) != v for c, v in campos.items())]
+
+    def resolve(filtros: tuple[str, ...]) -> bool:
+        campos = {c: v for f in filtros for c, v in livre[f].items()}
+        return bool(busca.filtrar(replace(o, **campos), selos, analise, limites))
+
+    for n in range(len(ativos) + 1):
+        servem = [grupo for grupo in combinations(ativos, n) if resolve(grupo)]
+        if servem:
+            return [f for f in ativos if any(f in grupo for grupo in servem)]
+    return ["tipo", *ativos]
+
+
 def _fora_da_faixa(dy: float | None, faixa: dict) -> list[str]:
     if dy is not None and dy < faixa["dy_min"] - FOLGA:
         pedido, limite = pct_sem_empate(dy, faixa["dy_min"])
@@ -189,6 +211,9 @@ def dentro_da_meta(o: Objetivo, selos: list[dict], analise: dict | None = None) 
     `analise` é obrigatória quando o pedido é "o que falta na minha carteira"."""
     limites = carregar_limites()
     motivos = _fora_da_faixa(o.dy_min, limites["objetivo"])
+    if not selos:
+        falta = "Ainda sem dados do mercado para conferir o pedido."
+        return False, " ".join(["Fora da meta de longo prazo.", *motivos, falta]) if motivos else falta
     passaram = busca.filtrar(o, selos, analise, limites)
     aprovadas = sum(s["nivel"] == "aprovada" for s in passaram)
     zeram, explica = _filtros_que_zeram(o, selos, analise, limites)

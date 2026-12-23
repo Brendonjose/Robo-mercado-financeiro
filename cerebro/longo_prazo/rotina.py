@@ -376,7 +376,7 @@ def papeis_da_lista(con_pessoal: sqlite3.Connection) -> set[str]:
     if not relatorio:
         return set()
     papeis = set(json.loads(relatorio["dados"])["papeis"])
-    if _tem_tabela(con_pessoal, "lp_decisoes"):         # a outra decisão, 'agora_nao', não põe nada na lista
+    if _tem_tabela(con_pessoal, "lp_decisoes"):         # a outra decisão, 'nao_quero', não põe nada na lista
         papeis |= {r[0] for r in con_pessoal.execute(
             "SELECT ticker FROM lp_decisoes WHERE mes = ? AND decisao IN ('comprar', 'acompanhar')",
             (relatorio["mes"],))}

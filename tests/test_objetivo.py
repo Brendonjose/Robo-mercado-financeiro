@@ -151,7 +151,7 @@ def test_so_passa_quem_nao_e_aprovada_fica_fora():
 
 def test_sem_nenhum_selo_diz_que_nao_ha_avaliacao():
     dentro, porque = objetivo.dentro_da_meta(QUALQUER, [])
-    assert not dentro and "avaliação" in porque
+    assert not dentro and "sem dados do mercado" in porque
 
 
 def test_o_que_falta_entra_na_conferencia_quando_ha_analise():
@@ -160,3 +160,20 @@ def test_o_que_falta_entra_na_conferencia_quando_ha_analise():
                "por_ativo": {}, "por_setor": {}}
     assert objetivo.dentro_da_meta(pedido, [selo("AAAA3")], analise)[0] is False
     assert objetivo.dentro_da_meta(pedido, [selo("FUNA11", tipo="fii")], analise)[0] is True
+
+
+def test_sem_nenhum_selo_diz_que_faltam_dados_e_nao_que_esta_fora():
+    assert objetivo.dentro_da_meta(QUALQUER, []) == (False, "Ainda sem dados do mercado para conferir o pedido.")
+    porque = objetivo.dentro_da_meta(replace(QUALQUER, dy_min=0.2), [])[1]
+    assert "Fora da meta" in porque and "armadilha" in porque and "sem dados do mercado" in porque
+
+
+def test_filtros_para_afrouxar():
+    selos = [selo("AAAA3", pl=6, roe=0.10, dy=0.08), selo("BBBB3", pl=20, roe=0.30, dy=0.08)]
+    acha = lambda **m: objetivo.filtros_para_afrouxar(replace(QUALQUER, **m), selos)
+    assert acha(pl_max=10) == []
+    assert acha(pl_max=2, dy_min=0.06) == ["pl_max"]
+    assert acha(pl_max=2, dy_min=0.5, roe_min=0.05) == ["dy_min", "pl_max"]
+    assert acha(pl_max=10, roe_min=0.2, dy_min=0.06) == ["pl_max", "roe_min"]       # só juntos: qualquer um resolve
+    assert acha(setor="Bancos") == ["setor"]
+    assert acha(tipo="fiis", dy_min=0.1) == ["tipo", "dy_min"]

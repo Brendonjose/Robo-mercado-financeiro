@@ -24,18 +24,19 @@ from functools import cached_property
 from cerebro.investimentos import banco as inv
 from cerebro.investimentos.banco import sem_acento
 from cerebro.longo_prazo import analise as regras
-from cerebro.longo_prazo import busca, ciclo, mercado, metas, objetivo
+from cerebro.longo_prazo import busca, ciclo, mercado, metas, objetivo, textos
 from cerebro.longo_prazo.objetivo import Objetivo
 from cerebro.longo_prazo.selo import carregar_limites
 from cerebro.telegram import comandos
 from comum import pessoal_db
 from comum.datas import mes_e_ano
-from comum.dinheiro import brl, centavos, quantidade
+from comum.dinheiro import brl, quantidade
 from comum.estado import FUSO
 
 log = logging.getLogger("telegram_bot")
 
 PASSOS = ("setor", "tipo", "dividendo", "pl", "roe", "valor", "fim")
+CAMPO = {"setor": "setor", "tipo": "tipo", "dividendo": "dy_min", "pl": "pl_max", "roe": "roe_min", "valor": "valor"}
 Botoes = list[list[tuple[str, str]]]
 
 LIVRE = "Tanto faz"
@@ -47,8 +48,10 @@ PL_MAXIMO = 1000                                # acima disso, é erro de digita
 MAX_SETORES = 8                                 # botões de setor numa mensagem
 PULAR = {"tanto faz", "pular", "qualquer", "qualquer um", "qualquer uma"}
 # palavras que podem acompanhar o número digitado; qualquer outra é sinal de que não era uma resposta
-SOLTAS = {"por", "ao", "a", "de", "no", "minimo", "maximo", "r", "reais", "pl", "p", "l", "roe", "uns", "ate"}
-MES, ANO = {"mes", "mensal", "am"}, {"ano", "anual", "aa"}
+SOLTAS = {"por", "ao", "a", "de", "r", "real", "reais", "pl", "p", "l", "roe", "uns", "x", "vez", "vezes"}
+PISO = {"pelo", "menos", "no", "minimo"}        # nos mínimos: "pelo menos 8%"
+TETO = {"ate", "no", "maximo"}                  # no P/L: "até 10"
+MES, ANO = {"mes", "mensal", "mensais", "am"}, {"ano", "anual", "anuais", "aa"}
 NAO_PASSA = "Não entendi"
 
 
@@ -118,6 +121,14 @@ def _guardar(con: sqlite3.Connection, c: Conversa) -> Conversa:
 def _nova(con: sqlite3.Connection, mes: str) -> Conversa:
     velha = _ler(con, mes)
     return _guardar(con, Conversa(mes, velha.vez + 1 if velha else 1, PASSOS[0], {}, True))
+
+
+def sem_confirmacao(con: sqlite3.Connection, mes: str) -> Objetivo | None:
+    """O pedido com o que ele respondeu e não confirmou; o resto, tanto faz. None se não respondeu nada."""
+    c = _ler(con, mes)
+    if c is None or not c.aberta or not c.respostas.keys() - {"achados"}:
+        return None
+    return _pedido(c, _Dados(con))
 
 
 def encerrar(con: sqlite3.Connection, mes: str) -> None:
@@ -198,7 +209,7 @@ def _opcoes(passo: str, dados: _Dados) -> Botoes:
     if passo == "tipo":
         return [[(nome, valor)] for valor, nome in TIPOS.items()] + [livre]
     if passo == "dividendo":
-        return [[(ciclo.dividendo_nos_dois(v / 100), f"a{v:g}")] for v in DIVIDENDOS] + [livre]
+        return [[(textos.dividendo_nos_dois(v / 100), f"a{v:g}")] for v in DIVIDENDOS] + [livre]
     if passo == "pl":
         return [[(f"Até {v}", str(v)) for v in PLS], livre]
     if passo == "roe":
@@ -206,6 +217,8 @@ def _opcoes(passo: str, dados: _Dados) -> Botoes:
     if passo == "valor":
         valores = sorted({*VALORES, dados.valor_padrao})
         return [*_aos_pares([(brl(v), str(v)) for v in valores]), [(f"{LIVRE} ({brl(dados.valor_padrao)})", "livre")]]
+    if passo == "ninguem":
+        return [[("Afrouxar", "afrouxar"), ("Manter", "sim")], [("Refazer", "refazer")]]
     return [[("Confirmar", "sim"), ("Refazer", "refazer")]]
 
 
@@ -227,7 +240,7 @@ PERGUNTAS = {
 def _resumo_do_pedido(c: Conversa, dados: _Dados) -> str:
     o = _pedido(c, dados)
     passaram = busca.filtrar(o, dados.selos, dados.analise)
-    linhas = [f"📋 Seu pedido de {mes_e_ano(c.mes)}", *(f"{a}: {b}" for a, b in ciclo.linhas_do_pedido(vars(o))), "",
+    linhas = [f"📋 Seu pedido de {mes_e_ano(c.mes)}", *(f"{a}: {b}" for a, b in textos.linhas_do_pedido(vars(o))), "",
               objetivo.dentro_da_meta(o, dados.selos, dados.analise)[1]]
     if passaram:
         linhas.append(f"Passam hoje: {len(passaram)}.")
@@ -236,12 +249,19 @@ def _resumo_do_pedido(c: Conversa, dados: _Dados) -> str:
         proximos = busca.mais_proximos(o, dados.selos, ciclo.MAX_PROXIMOS, dados.analise)
         linhas += ["Os mais próximos:"] if proximos else []
         linhas += [f"• {s['ticker']}: {'; '.join(s['faltou'])}" for s in proximos]
-    return "\n".join([*linhas, "", "Confirmar guarda o pedido. Refazer começa de novo."])
+    return "\n".join([*linhas, "", "Afrouxar volta só ao que não deixou ninguém passar. Manter guarda o pedido assim mesmo."
+                      if _ninguem_passa(c, dados) else "Confirmar guarda o pedido. Refazer começa de novo."])
+
+
+def _ninguem_passa(c: Conversa, dados: _Dados) -> bool:
+    return bool(dados.selos) and not busca.filtrar(_pedido(c, dados), dados.selos, dados.analise)
 
 
 def _perguntar(c: Conversa, dados: _Dados) -> Resposta:
-    texto = _resumo_do_pedido(c, dados) if c.passo == "fim" else PERGUNTAS[c.passo]
-    return Resposta(texto, _enderecar(c, _opcoes(c.passo, dados)))
+    if c.passo != "fim":
+        return Resposta(PERGUNTAS[c.passo], _enderecar(c, _opcoes(c.passo, dados)))
+    opcoes = _opcoes("ninguem" if _ninguem_passa(c, dados) else "fim", dados)
+    return Resposta(_resumo_do_pedido(c, dados), _enderecar(c, opcoes))
 
 
 def pergunta_do_mes(con: sqlite3.Connection, mes: str) -> Resposta:
@@ -263,7 +283,7 @@ def _um_numero(texto: str, extras: set[str] = frozenset()) -> tuple[float, set[s
     texto = re.sub(r"\ba\.\s?([ma])\b\.?", r"a\1", sem_acento(texto).lower().replace("−", "-"))     # "a.m." -> "am"
     numeros = re.findall(r"-?\d(?:[\d.,]*\d)?", texto)
     palavras = set(re.findall(r"[a-z]+|%", re.sub(r"-?\d[\d.,]*", " ", texto)))
-    if len(numeros) != 1 or palavras - SOLTAS - extras:
+    if len(numeros) != 1 or palavras - SOLTAS - extras or ("menos" in palavras) != ("pelo" in palavras):
         raise ValueError(texto)
     return quantidade(numeros[0]), palavras
 
@@ -276,7 +296,7 @@ def _dividendo(por_ano: float) -> dict:
 
 
 def _dividendo_digitado(texto: str) -> dict:
-    n, palavras = _um_numero(texto, MES | ANO | {"%"})
+    n, palavras = _um_numero(texto, MES | ANO | PISO | {"%"})
     if palavras & MES:
         return _dividendo(12 * n)
     campos = _dividendo(n)
@@ -291,6 +311,21 @@ def _faixa(campo: str, n: float, maximo: float, divide: int = 1) -> dict:
     if not 0 < n <= maximo:
         raise ValueError(n)
     return {campo: round(n / divide, 6)}
+
+
+def _roe_digitado(texto: str) -> dict:
+    n, palavras = _um_numero(texto, ANO | PISO | {"%"})
+    campos = _faixa("roe_min", n, 100, divide=100)
+    if n >= 1 or "%" in palavras:
+        return campos
+    inteiro = round(100 * n, 4)                 # 0,15 costuma ser 15% escrito em fração
+    raise _DeNovo(f"Você quis dizer {_numero(inteiro)}%?",
+                  [[(f"Sim, {_numero(inteiro)}%", repr(inteiro)), (f"Não, é {_numero(n)}%", repr(n))]])
+
+
+def _valor_digitado(texto: str) -> dict:
+    n, palavras = _um_numero(texto, MES | {"mil"})
+    return _valor(round(n * (1000 if "mil" in palavras else 1) * 100))
 
 
 def _valor(v: int) -> dict:
@@ -366,7 +401,7 @@ def _setor_do_botao(valor: str, c: Conversa, dados: _Dados) -> dict:
 
 def _entender_texto(texto: str, con: sqlite3.Connection, c: Conversa, dados: _Dados) -> dict:
     if c.passo == "fim":
-        raise _DeNovo(f"{NAO_PASSA}. Toque em Confirmar ou Refazer.")
+        raise _DeNovo(f"{NAO_PASSA}. Toque num dos botões.")
     if sem_acento(texto).lower().strip(" .!") in PULAR:
         return _campos_livres(c.passo, dados)
     if c.passo == "setor":
@@ -377,11 +412,8 @@ def _entender_texto(texto: str, con: sqlite3.Connection, c: Conversa, dados: _Da
         if c.passo == "dividendo":
             return _dividendo_digitado(texto)
         if c.passo == "pl":
-            return _faixa("pl_max", _um_numero(texto)[0], PL_MAXIMO)
-        if c.passo == "roe":
-            return _faixa("roe_min", _um_numero(texto, ANO | {"%"})[0], 100, divide=100)
-        _um_numero(texto)
-        return _valor(centavos(re.search(r"-?\d(?:[\d.,]*\d)?", texto.replace("−", "-"))[0]))
+            return _faixa("pl_max", _um_numero(texto, TETO)[0], PL_MAXIMO)
+        return _roe_digitado(texto) if c.passo == "roe" else _valor_digitado(texto)
     except ValueError:
         raise _DeNovo(f"{NAO_PASSA} “{texto[:40]}”.") from None
 
@@ -404,18 +436,23 @@ def _entender_botao(valor: str, c: Conversa, dados: _Dados) -> dict:
 
 # ---------- andar ----------
 
-def _seguinte(passo: str, respostas: dict) -> str:
-    """A próxima pergunta que faz sentido: setor já diz o tipo, e FII não tem P/L nem ROE."""
-    for p in PASSOS[PASSOS.index(passo) + 1:]:
-        if (p == "tipo" and "tipo" in respostas) or (p in ("pl", "roe") and respostas.get("tipo") == "fiis"):
-            continue
-        return p
+def _seguinte(respostas: dict) -> str:
+    """A primeira pergunta ainda sem resposta (o setor já responde o tipo). FII não tem P/L nem ROE."""
+    nao_vale = {"pl", "roe"} if respostas.get("tipo") == "fiis" else set()
+    return next((p for p in PASSOS[:-1] if CAMPO[p] not in respostas and p not in nao_vale), PASSOS[-1])
+
+
+def _afrouxar(con: sqlite3.Connection, c: Conversa, dados: _Dados) -> Resposta:
+    """Pergunta de novo só o que não deixou ninguém passar. Conversa de número novo: o resumo de antes não vale mais."""
+    tirar = set(objetivo.filtros_para_afrouxar(_pedido(c, dados), dados.selos, dados.analise))
+    if "setor" in tirar:
+        tirar |= {"o_que_falta"} | ({"tipo"} if c.respostas.get("setor") else set())        # o tipo veio do setor
+    respostas = {k: v for k, v in c.respostas.items() if k not in tirar}
+    return _perguntar(_guardar(con, replace(c, vez=c.vez + 1, respostas=respostas, passo=_seguinte(respostas))), dados)
 
 
 def _aviso_da_meta(antes: Conversa, depois: Conversa, dados: _Dados) -> str:
     """Uma linha se esta resposta bateu de frente com a meta de longo prazo; o que já foi dito não se repete."""
-    if not dados.selos and antes.passo != "dividendo":      # sem avaliação, tudo pareceria fora
-        return ""
     (_, era), (dentro, frase) = (objetivo.dentro_da_meta(_pedido(c, dados), dados.selos, dados.analise)
                                  for c in (antes, depois))
     return "" if dentro or frase == era else f"⚠️ {frase}"
@@ -428,8 +465,10 @@ ROTULOS = {"setor": "Setor", "tipo": "Tipo", "dividendo": "Dividendo mínimo", "
 def _andar(con: sqlite3.Connection, c: Conversa, campos: dict, dados: _Dados) -> Resposta:
     """Guarda a resposta, repete o que foi entendido e faz a pergunta seguinte."""
     respostas = {k: v for k, v in {**c.respostas, **campos}.items() if k != "achados"}
-    nova = _guardar(con, replace(c, respostas=respostas, passo=_seguinte(c.passo, respostas)))
-    ditos = dict(ciclo.linhas_do_pedido(vars(_pedido(nova, dados))))
+    if respostas.get("tipo") == "fiis":
+        respostas = {k: v for k, v in respostas.items() if k not in ("pl_max", "roe_min")}
+    nova = _guardar(con, replace(c, respostas=respostas, passo=_seguinte(respostas)))
+    ditos = dict(textos.linhas_do_pedido(vars(_pedido(nova, dados))))
     linhas = [f"✅ {ROTULOS[c.passo]}: {ditos[ROTULOS[c.passo]]}."]
     if c.passo == "setor" and "tipo" in campos:
         linhas.append(f"Esse setor é só de {ditos['Tipo']}, então já marquei o tipo.")
@@ -495,6 +534,8 @@ def _botao_da_conversa(con: sqlite3.Connection, mes: str, vez: int, passo: str, 
         return Resposta("Essa pergunta já foi respondida. Para recomeçar, mande /objetivo.")
     dados = _Dados(con)
     if passo == "fim":
+        if valor == "afrouxar":
+            return _afrouxar(con, c, dados)
         return _confirmar(con, c, dados) if valor == "sim" else _perguntar(_nova(con, mes), dados)
     try:
         return _andar(con, c, _entender_botao(valor, c, dados), dados)
@@ -523,12 +564,12 @@ def texto_resumo() -> str:
         mes, dados, limites = _mes(), _Dados(con), carregar_limites()
         o = objetivo.efetivo(con, mes)
         passaram = busca.filtrar(o, dados.selos, dados.analise)
-        linhas = [f"🌳 Longo prazo, {mes_e_ano(mes)}", "", "🎯 Pedido", *(f"{a}: {b}" for a, b in ciclo.linhas_do_pedido(vars(o)))]
-        linhas += filter(None, [ciclo.origem_do_pedido(vars(o))])
+        linhas = [f"🌳 Longo prazo, {mes_e_ano(mes)}", "", "🎯 Pedido", *(f"{a}: {b}" for a, b in textos.linhas_do_pedido(vars(o)))]
+        linhas += filter(None, [textos.origem_do_pedido(vars(o))])
         linhas += ["", "🏁 Metas", *(f"{nome}: {atual} (meta {meta})" for nome, atual, meta in
-                                     ciclo.linhas_das_metas(metas.medir(con, _agora().date()), limites["metas"]))]
-        linhas += ["", f"🏢 Passam hoje: {len(passaram)}" if dados.selos else "🏢 Ainda não há avaliação das empresas."]
-        linhas += [f"{ciclo.ICONES[s['nivel']]} {s['ticker']}, {regras.NOME_NIVEL[s['nivel']]}"
+                                     textos.linhas_das_metas(metas.medir(con, _agora().date()), limites["metas"]))]
+        linhas += ["", f"🏢 Passam hoje: {len(passaram)}" if dados.selos else "🏢 Ainda sem dados do mercado."]
+        linhas += [f"{textos.ICONES[s['nivel']]} {s['ticker']}, {regras.NOME_NIVEL[s['nivel']]}"
                    for s in passaram[:ciclo.MAX_LISTA]]
         if len(passaram) > ciclo.MAX_LISTA:
             linhas.append(f"e mais {len(passaram) - ciclo.MAX_LISTA}")
@@ -550,7 +591,7 @@ def registrar(app, protegido, chat_configurado: str) -> None:
             log.exception("A conversa do objetivo do mês falhou")
             r = Resposta("⚠️ Não consegui fazer isso agora. O erro ficou registrado no log do servidor.")
         if r is not None:
-            await context.bot.send_message(chat_id=chat.id, text=r.texto[:ciclo.LIMITE_MENSAGEM], reply_markup=r.teclado())
+            await context.bot.send_message(chat_id=chat.id, text=r.texto[:textos.LIMITE_MENSAGEM], reply_markup=r.teclado())
 
     async def botao(update, context) -> None:
         try:
