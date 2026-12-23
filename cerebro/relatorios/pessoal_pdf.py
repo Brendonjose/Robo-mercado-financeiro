@@ -1,7 +1,8 @@
 """Relatório pessoal em PDF (A4): a primeira página responde em números grandes; depois, um assunto por vez.
 
 Letra grande para dar para ler no celular. As tabelas são desenhadas linha a linha: cada linha é medida antes, para
-nunca ser cortada entre duas páginas, e o cabeçalho se repete no alto da página nova.
+nunca ser cortada entre duas páginas, e o cabeçalho se repete no alto da página nova. Período de mais de dois meses
+sai resumido por mês, para continuar curto: a lista completa fica no Excel.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ LARGURA, ALTURA, MARGEM = 210, 297, 15
 UTIL = LARGURA - 2 * MARGEM
 FIM = ALTURA - 17                       # daqui para baixo fica o número da página
 MAX_LINHAS = 6                          # descrição maior que isso termina em reticências
+MAX_ITENS = 20                          # lista maior que isso, em período longo, vira uma linha por mês
+MAIORES = 10
+NO_EXCEL = "A lista completa está no Excel."
 ALTURA_LETRA = .47                      # mm de entrelinha para cada ponto de letra
 
 
@@ -69,7 +73,7 @@ class _Pdf(FPDF):
 
     def garantir(self, altura: float) -> bool:
         """Abre página nova se `altura` não cabe no que resta desta."""
-        if self.get_y() + altura <= FIM:
+        if self.get_y() + altura <= FIM + .01:
             return False
         self.add_page()
         return True
@@ -177,7 +181,7 @@ class _Pdf(FPDF):
             self.add_page()
         elif self.get_y() > 25:
             self.set_y(self.get_y() + 9)
-            self.garantir(14 + junto)
+            self.garantir(14 + (8 if explica else 0) + junto)
         self.start_section(self.limpar(titulo))
         self.escrever(MARGEM, self.get_y(), titulo, 19, "B")
         self.set_y(self.get_y() + 10)
@@ -201,15 +205,17 @@ class _Pdf(FPDF):
     def tabela(self, colunas: list[tuple[str, float, bool]], linhas: list, total: list | None = None) -> None:
         """`colunas`: [(título, largura em mm, encosta à direita)], somando UTIL. Cada linha é uma lista de células:
         texto ou {"t": texto, "sub": linha menor embaixo, "cor", "b": negrito}. Linha que é só um texto separa grupos."""
-        medidas = [(linha, *self._medir(colunas, linha)) for linha in linhas] if len(linhas) < 200 else None
-        prontas = medidas or ((linha, *self._medir(colunas, linha)) for linha in linhas)
+        prontas = ((linha, *self._medir(colunas, linha)) for linha in linhas)
         pe = self._medir(colunas, total, "B") if total else (None, 0)
+        self.garantir(self.comeco(colunas, linhas))
         self._cabecalho(colunas)
-        grupo = ""
-        for n, (linha, celulas, altura) in enumerate(prontas, start=1):
-            separa = isinstance(linha, str)
-            # o separador não fica sozinho no pé da página, nem o total sozinho no alto da outra
-            if self.garantir(altura + (12 if separa else 0) + (pe[1] if n == len(linhas) else 0)):
+        grupo, n, atual = "", 0, next(prontas, None)
+        while atual:
+            (linha, celulas, altura), seguinte = atual, next(prontas, None)
+            n, separa = n + 1, isinstance(linha, str)
+            # o separador vai junto da linha seguinte e o total junto da última: nenhum dos dois fica sozinho
+            junto = seguinte[2] if separa and seguinte else 0
+            if self.garantir(altura + junto + (pe[1] if n + bool(junto) == len(linhas) else 0)):
                 self._cabecalho(colunas)
                 if grupo and not separa:
                     self._separador(grupo + " (continuação)")
@@ -218,10 +224,16 @@ class _Pdf(FPDF):
                 self._separador(linha)
             else:
                 self._linha(colunas, celulas, altura)
+            atual = seguinte
         if total:
             self.barra(MARGEM, self.get_y(), UTIL, pe[1], _rgb("#E7ECFF"), 1.5)
             self._linha(colunas, *pe, risco=False)
         self.set_y(self.get_y() + 2)
+
+    def comeco(self, colunas, linhas: list) -> float:
+        """Altura do cabeçalho com a primeira linha (e o separador antes dela): o mínimo para a tabela começar na página."""
+        n = 2 if linhas and isinstance(linhas[0], str) else 1
+        return 5.8 + sum(self._medir(colunas, linha)[1] for linha in linhas[:n])
 
     def _cabecalho(self, colunas) -> None:
         x, y = MARGEM, self.get_y()
@@ -354,6 +366,24 @@ def _pct(v: float | None) -> str:
     return "" if v is None else ("−" if v < 0 else "+" if v > 0 else "") + f"{abs(v):.1f}%".replace(".", ",")
 
 
+def _traco(v: int) -> str:
+    return brl(v) if v else "—"
+
+
+def _mes(texto: str) -> str:
+    return mes_e_ano(texto).capitalize()
+
+
+def _por_mes(itens: list[dict], mes_de, chaves: dict) -> list[tuple]:
+    """[(mês, {nome: soma})] em ordem; `chaves`: {nome: função que diz quanto do item entra nele}."""
+    meses: dict[str, dict] = {}
+    for x in itens:
+        m = meses.setdefault(mes_de(x), dict.fromkeys(chaves, 0))
+        for nome, valor in chaves.items():
+            m[nome] += valor(x)
+    return sorted(meses.items())
+
+
 def _parte(valor: int, total: int) -> str:
     pct = 100 * valor / total
     return f"{pct:.0f}%" if pct >= 1 else "menos de 1%"
@@ -370,17 +400,24 @@ def _capa(pdf: _Pdf, d: dict) -> None:
     pdf.escrever(MARGEM, 30, p["titulo"], 24, "B", BRANCO)
     if p["subtitulo"]:
         pdf.escrever(MARGEM, 41, p["subtitulo"], 12, cor=AZUL_APOIO)
-    pdf.escrever(MARGEM, 56, "Gastou", 14, cor=AZUL_APOIO)
-    pdf.dinheiro(MARGEM, 63, r["gastou"], 52, UTIL)
+    coluna = UTIL / 3
+    # no que ainda não começou, a pergunta é quanto falta pagar; no que está em andamento, as duas
+    titulo, valor = ("Falta pagar", r["falta"]) if p["futuro"] else ("Gastou", r["gastou"])
+    pdf.escrever(MARGEM, 56, titulo, 14, cor=AZUL_APOIO)
+    pdf.dinheiro(MARGEM, 63, valor, 52, UTIL if r["falta"] is None or p["futuro"] else 2 * coluna - 5)
+    if r["falta"] is not None and not p["futuro"]:
+        pdf.escrever(MARGEM + 2 * coluna, 56, "Falta pagar", 14, cor=AZUL_APOIO)
+        pdf.dinheiro(MARGEM + 2 * coluna, 71, r["falta"], 28, coluna)
     dia = "hoje" if p["em_aberto"] else f"em {data_br(p['data_carteira'])}"
     rende = r["rendimento"]
     grade = [
+        [("Recebeu", r["recebeu"], "Já lançado nessas datas"), ("Gastou", r["gastou"], "Já lançado nessas datas"),
+         ("Dividendos previstos", r["previsto"], "Estimativa, valor bruto")] if p["futuro"] else
         [("Recebeu", r["recebeu"], "Sem transferências"),
          ("Sobrou" if r["sobrou"] >= 0 else "Gastou a mais", abs(r["sobrou"]), "Recebeu menos gastou" if r["sobrou"] >= 0 else "Do que recebeu"),
          ("Dividendos recebidos", r["dividendos"], f"Mais {brl(r['previsto'])} previstos" if r["previsto"] else "Já entraram")],
-        [("Patrimônio investido", r["investido"], f"Rendeu {brl(rende['valor'], sinal=True)}" if rende and rende["valor"] else f"Valor {dia}"),
+        [("Patrimônio investido", r["investido"], f"Rendeu {brl(rende['valor'], sinal=True)} no período" if rende and rende["valor"] else f"Valor {dia}"),
          ("Dívida", r["divida"], f"Parcelas e cartões {dia}"), ("Saldo nas contas", r["saldo"], f"Sem os cartões, {dia}")]]
-    coluna = UTIL / 3
     for i, linha in enumerate(grade):
         y = 90 + 28 * i
         pdf.risco(y, AZUL_LINHA, .25)
@@ -392,7 +429,12 @@ def _capa(pdf: _Pdf, d: dict) -> None:
                 nota = "nessa data"
             else:
                 pdf.dinheiro(x, y + 11.5, valor, 19, coluna - 5)
-            pdf.escrever(x, y + 20, nota, 9.5, cor=AZUL_APOIO)
+            tamanho = 9.5
+            pdf.fonte(tamanho)
+            while pdf.get_string_width(nota) > coluna - 3 and tamanho > 6:
+                tamanho -= .25
+                pdf.fonte(tamanho)
+            pdf.escrever(x, y + 20, nota, tamanho, cor=AZUL_APOIO)
     pdf.set_y(158)
     _destaque(pdf, d)
     if d["notas"]:
@@ -412,6 +454,8 @@ def _capa(pdf: _Pdf, d: dict) -> None:
 
 def _destaque(pdf: _Pdf, d: dict) -> None:
     """O que cabe embaixo dos números: para onde foi o dinheiro."""
+    if d["periodo"]["futuro"] and not d["categorias"]["despesas"]:
+        return                                          # nem começou: não há o que dizer de gasto
     livre = FIM - pdf.get_y() - (sum(len(pdf.quebrar(n, UTIL - 12, 10.5, maximo=5)) * 5 + 2 for n in d["notas"]) + 18 if d["notas"] else 0)
     n = min(int((livre - 12) // 7.8), 11)
     if n < 2:
@@ -433,15 +477,15 @@ def _destaque(pdf: _Pdf, d: dict) -> None:
 def _receitas_e_despesas(pdf: _Pdf, d: dict) -> None:
     pdf.secao("Receitas e despesas", "Transferências entre contas e dinheiro de investimento ficam fora destas somas.", 70)
     r, meses = d["resumo"], d["meses"]
-    if not meses:
+    if len(meses) < 2 and not any(d["categorias"].values()):
         pdf.frase("Nenhuma receita ou despesa neste período.")
         return
     if len(meses) > 1:
         if len(meses) <= 14:
             pdf.colunas_por_mes(meses)
-        pdf.tabela([("Mês", 54, False), ("Recebeu", 42, True), ("Gastou", 42, True), ("Sobrou", 42, True)],
-                   [[mes_e_ano(m["mes"]).capitalize(), brl(m["receitas"]), brl(m["despesas"]), _com_sinal(m["receitas"] - m["despesas"])] for m in meses],
-                   ["Total", brl(r["recebeu"]), brl(r["gastou"]), brl(r["sobrou"], sinal=True)])
+        pdf.tabela([("Mês", 44, False), ("Recebeu", 35, True), ("Gastou", 35, True), ("Sobrou", 35, True), ("Dividendos", 31, True)],
+                   [[_mes(m["mes"]), brl(m["receitas"]), brl(m["despesas"]), _com_sinal(m["receitas"] - m["despesas"]), _traco(m["dividendos"])]
+                    for m in meses], ["Total", brl(r["recebeu"]), brl(r["gastou"]), brl(r["sobrou"], sinal=True), brl(r["dividendos"])])
     for titulo, chave, total in (("Gasto por categoria", "despesas", r["gastou"]), ("Receita por categoria", "receitas", r["recebeu"])):
         itens = d["categorias"][chave]
         if itens:
@@ -454,8 +498,9 @@ def _contas_a_pagar(pdf: _Pdf, d: dict) -> None:
     a, p = d["apagar"], d["periodo"]
     todas = a["atrasadas"] + a["itens"]
     como = f"Falta pagar {brl(a['falta'])} de {brl(a['total'])}." if a["falta"] else "Tudo pago."
-    pdf.secao("Contas a pagar", f"Como estão hoje, {data_br(p['hoje'])}. {como}" if todas else "")
+    explica = f"Como estão hoje, {data_br(p['hoje'])}. {como}"
     if not todas:
+        pdf.secao("Contas a pagar")
         pdf.frase("Nenhuma conta para pagar neste período.")
         return
     cores = {"atrasada": PERDA, "paga": APOIO}
@@ -465,6 +510,25 @@ def _contas_a_pagar(pdf: _Pdf, d: dict) -> None:
         detalhe = i["detalhe"][:1].upper() + i["detalhe"][1:] + (f", {i['conta']}" if i["conta"] and i["origem"] != "fatura" else "")
         return [data_br(i["vencimento"])[:5], {"t": i["descricao"], "sub": detalhe}, {"t": pessoal.situacao(i), "cor": cores.get(i["situacao"], TEXTO)},
                 {"t": brl(valor), "b": i["situacao"] != "paga", "sub": f"falta {brl(i['falta'])}" if parte and valor != i["falta"] else ""}]
+
+    colunas = [("Vence", 25, False), ("Conta", 87, False), ("Situação", 28, False), ("Valor", 40, True)]
+    if p["longo"] and len(todas) > MAX_ITENS:
+        pdf.secao("Contas a pagar", explica)
+        linhas = [[_mes(m), str(v["contas"]), brl(v["valor"]), _traco(v["pago"]), {"t": _traco(v["falta"]), "b": bool(v["falta"])}]
+                  for m, v in _por_mes(a["itens"], lambda i: i["vencimento"][:7],
+                                       {"contas": lambda i: 1, **{k: lambda i, k=k: i[k] for k in ("valor", "pago", "falta")}})]
+        if a["atrasadas"]:
+            atraso = brl(sum(i["falta"] for i in a["atrasadas"]))
+            linhas.insert(0, ["Atrasadas de antes", str(len(a["atrasadas"])), atraso, "—", {"t": atraso, "b": True}])
+        pdf.tabela([("Mês", 50, False), ("Contas", 22, True), ("Valor", 36, True), ("Pago", 36, True), ("Falta", 36, True)], linhas,
+                   ["Total", str(len(todas)), brl(a["total"]), brl(a["pago"]), brl(a["falta"])])
+        faltam = [i for i in todas if i["falta"]]
+        if faltam:
+            linhas = [[data_br(i["vencimento"]), *linha(i, i["falta"])[1:]] for i in faltam[:MAIORES]]
+            pdf.subtitulo("O que falta pagar" if len(faltam) <= MAIORES else f"As {MAIORES} primeiras que faltam", pdf.comeco(colunas, linhas))
+            pdf.tabela(colunas, linhas)
+        pdf.paragrafo(NO_EXCEL)
+        return
 
     linhas: list = []
     if a["atrasadas"]:
@@ -477,7 +541,8 @@ def _contas_a_pagar(pdf: _Pdf, d: dict) -> None:
             linhas.append(mes_e_ano(i["mes"]).capitalize())
         mes = i["mes"]
         linhas.append(linha(i, i["valor"]))
-    pdf.tabela([("Vence", 25, False), ("Conta", 87, False), ("Situação", 28, False), ("Valor", 40, True)], linhas,
+    pdf.secao("Contas a pagar", explica, pdf.comeco(colunas, linhas))
+    pdf.tabela(colunas, linhas,
                ["Total", {"t": f"Já pago {brl(a['pago'])}"}, "", brl(a["total"])])
 
 
@@ -506,6 +571,13 @@ def _operacoes(pdf: _Pdf, d: dict) -> None:
     if not o["itens"]:
         pdf.frase("Nenhuma compra ou venda neste período.")
         return
+    if d["periodo"]["longo"] and len(o["itens"]) > MAX_ITENS:
+        meses = _por_mes(o["itens"], lambda x: x["data"][:7], {
+            "compra": lambda x: x["total"] if x["operacao"] == "compra" else 0, "venda": lambda x: x["total"] if x["operacao"] == "venda" else 0})
+        pdf.tabela([("Mês", 80, False), ("Comprou", 50, True), ("Vendeu", 50, True)],
+                   [[_mes(m), _traco(v["compra"]), _traco(v["venda"])] for m, v in meses], ["Total", brl(o["compras"]), brl(o["vendas"])])
+        pdf.paragrafo(NO_EXCEL)
+        return
     pdf.tabela([("Data", 27, False), ("Ativo", 77, False), ("Operação", 34, False), ("Total", 42, True)], [
         [data_br(x["data"]), {"t": x["ticker"], "sub": f"{quantidade_br(x['quantidade'])} x {brl(x['preco'])}" + (f", {x['corretora']}" if x["corretora"] else "")},
          x["operacao"].capitalize(), brl(x["total"])] for x in o["itens"]])
@@ -519,13 +591,21 @@ def _dividendos(pdf: _Pdf, d: dict) -> None:
     if not v["por_ativo"]:
         pdf.frase("Nenhum dividendo recebido ou previsto neste período.")
         return
-    traco = lambda c: brl(c) if c else "—"              # noqa: E731
     n = 3 if t["previsto"] else 2                       # sem previsão, a coluna dela não aparece
     pdf.tabela([("Ativo", 80 if n == 3 else 130, False), ("Recebido", 50, True), ("Previsto", 50, True)][:n],
-               [[x["ticker"] or "Sem ativo identificado", {"t": traco(x["recebido"]), "b": bool(x["recebido"])},
-                 {"t": traco(x["previsto"]), "cor": APOIO}][:n] for x in v["por_ativo"]],
+               [[x["ticker"] or "Sem ativo identificado", {"t": _traco(x["recebido"]), "b": bool(x["recebido"])},
+                 {"t": _traco(x["previsto"]), "cor": APOIO}][:n] for x in v["por_ativo"]],
                ["Total", brl(t["recebido"]), brl(t["previsto"])][:n])
-    if v["recebidos"]:
+    if d["periodo"]["longo"] and len(v["recebidos"]) + len(v["previstos"]) > MAX_ITENS:
+        meses = _por_mes([{"mes": x["data"][:7], "recebido": x["valor"], "previsto": 0} for x in v["recebidos"]]
+                         + [{"mes": x["mes"], "recebido": 0, "previsto": x["valor"]} for x in v["previstos"]],
+                         lambda x: x["mes"], {k: lambda x, k=k: x[k] for k in ("recebido", "previsto")})
+        pdf.subtitulo("Mês a mês")
+        pdf.tabela([("Mês", 80 if n == 3 else 130, False), ("Recebido", 50, True), ("Previsto", 50, True)][:n],
+                   [[_mes(m), _traco(x["recebido"]), {"t": _traco(x["previsto"]), "cor": APOIO}][:n] for m, x in meses],
+                   ["Total", brl(t["recebido"]), brl(t["previsto"])][:n])
+        pdf.paragrafo(NO_EXCEL)
+    elif v["recebidos"]:
         pdf.subtitulo("O que entrou, dia a dia")
         pdf.tabela([("Data", 30, False), ("Ativo", 68, False), ("Pagamento", 40, False), ("Recebido", 42, True)],
                    [[data_br(x["data"]), x["ticker"] or "Sem ativo identificado", x["tipo"], brl(x["valor"])] for x in v["recebidos"]],
@@ -534,8 +614,24 @@ def _dividendos(pdf: _Pdf, d: dict) -> None:
 
 def _lancamentos(pdf: _Pdf, d: dict) -> None:
     itens, r = d["lancamentos"]["itens"], d["resumo"]
-    pdf.secao("Lançamentos", "Transferências e investimentos aparecem em cinza e não entram nas somas." if any(map(pessoal.fora_das_somas, itens)) else "")
+    colunas = [("Dia", 15, False), ("Descrição", 72, False), ("Categoria e conta", 59, False), ("Valor", 34, True)]
+    if d["periodo"]["longo"]:
+        gastos = [x for x in itens if x["tipo"] == "despesa" and not pessoal.fora_das_somas(x)]
+        maiores = sorted(gastos, key=lambda x: (-x["valor"], x["data"]))[:MAIORES]
+        colunas = [("Data", 26, False), ("Descrição", 65, False), ("Categoria e conta", 53, False), ("Valor", 36, True)]
+        linhas = [[data_br(x["data"]), pessoal.nome_do_lancamento(x), {"t": "", "sub": f"{x['categoria']}, {x['conta']}"},
+                   {"t": brl(x["valor"]), "b": True}] for x in maiores]
+        pdf.secao("Maiores gastos", junto=pdf.comeco(colunas, linhas))
+        if maiores:
+            pdf.tabela(colunas, linhas)
+        else:
+            pdf.frase("Nenhum gasto neste período.")
+        if itens:
+            pdf.paragrafo(NO_EXCEL)
+        return
+    explica = "Transferências e investimentos aparecem em cinza e não entram nas somas." if any(map(pessoal.fora_das_somas, itens)) else ""
     if not itens:
+        pdf.secao("Lançamentos")
         pdf.frase("Nenhum lançamento neste período.")
         return
     linhas, mes = [], ""
@@ -549,7 +645,8 @@ def _lancamentos(pdf: _Pdf, d: dict) -> None:
                  {"t": brl(x["valor"] if receita else -x["valor"], sinal=True), "cor": APOIO if fora else GANHO if receita else TEXTO, "b": not fora})
         linhas.append([data_br(x["data"])[:5], {"t": pessoal.nome_do_lancamento(x), "cor": APOIO if fora else TEXTO},
                        {"t": "", "sub": onde}, valor])
-    pdf.tabela([("Dia", 15, False), ("Descrição", 72, False), ("Categoria e conta", 59, False), ("Valor", 34, True)], linhas)
+    pdf.secao("Lançamentos", explica, pdf.comeco(colunas, linhas))
+    pdf.tabela(colunas, linhas)
     pdf.tabela([("Somas do período", 90, False), ("", 90, True)], [["Recebeu", brl(r["recebeu"])], ["Gastou", brl(r["gastou"])]],
                ["Sobrou" if r["sobrou"] >= 0 else "Gastou a mais", brl(abs(r["sobrou"]))])
 

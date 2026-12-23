@@ -43,12 +43,22 @@
     <div class="capa">
       <h2>{{ quando.titulo }}</h2>
       {% if quando.subtitulo %}<p class="capa-sub">{{ quando.subtitulo }}</p>{% endif %}
-      <p class="topo-rotulo">Gastou</p>
-      <p class="topo-numero">{{ r.gastou|dinheiro }}</p>
+      <div class="capa-topo">
+        <div>
+          <p class="topo-rotulo">{{ 'Falta pagar' if quando.futuro else 'Gastou' }}</p>
+          <p class="topo-numero">{{ (r.falta if quando.futuro else r.gastou)|dinheiro }}</p>
+        </div>
+        {% if quando.em_aberto and not quando.futuro %}{{ da_capa('Falta pagar', r.falta) }}{% endif %}
+      </div>
       <div class="capa-numeros">
         {{ da_capa('Recebeu', r.recebeu) }}
+        {% if quando.futuro %}
+        {{ da_capa('Gastou', r.gastou) }}
+        {{ da_capa('Dividendos previstos', r.previsto) }}
+        {% else %}
         {{ da_capa('Sobrou' if r.sobrou >= 0 else 'Gastou a mais', r.sobrou|abs) }}
         {{ da_capa('Dividendos recebidos', r.dividendos) }}
+        {% endif %}
         {{ da_capa('Patrimônio investido', r.investido) }}
         {{ da_capa('Dívida', r.divida) }}
         {{ da_capa('Saldo nas contas', r.saldo) }}
@@ -58,9 +68,9 @@
     {% if previa.notas %}<ul class="pontos capa-notas">{% for n in previa.notas %}<li>{{ n|com_valores }}</li>{% endfor %}</ul>{% endif %}
     <p class="nota so-escondido">Os valores estão escondidos só aqui na tela. Nos arquivos eles aparecem.</p>
     {% else %}
-    <div class="vazio"><p>{{ 'Corrija as datas para ver os números e baixar o relatório.' if e.tipo == 'datas' else e.erro }}</p></div>
+    <div class="vazio"><p>{% if not e.erro %}Escolha as duas datas para ver os números e baixar o relatório.{% elif e.tipo == 'datas' %}Corrija as datas para ver os números e baixar o relatório.{% else %}{{ e.erro }}{% endif %}</p></div>
     {% endif %}
-    <div class="acoes">
+    <div class="acoes" data-baixar>
       <button class="botao" form="escolher" formaction="/relatorios/baixar" name="formato" value="pdf"{% if not previa %} disabled{% endif %}>Baixar em PDF</button>
       <button class="botao" form="escolher" formaction="/relatorios/baixar" name="formato" value="xlsx"{% if not previa %} disabled{% endif %}>Baixar em Excel</button>
     </div>

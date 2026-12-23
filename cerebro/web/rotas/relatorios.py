@@ -6,6 +6,7 @@ o endereço de baixar volta para ela em vez de entregar um período que ninguém
 
 from __future__ import annotations
 
+import threading
 from datetime import date
 from urllib.parse import urlencode
 
@@ -34,8 +35,11 @@ def _data(texto: str, qual: str) -> str:
         raise ValueError(f"Escolha a data {qual}.") from None
 
 
-def _datas(de: str, ate: str) -> tuple[str, str]:
-    de, ate = _data(de, "inicial"), _data(ate, "final")
+def _datas(de: str, ate: str) -> tuple[str, str] | None:
+    """O período, ou None enquanto falta escolher uma das datas; a que já veio é conferida."""
+    de, ate = de and _data(de, "inicial"), ate and _data(ate, "final")
+    if not (de and ate):
+        return None
     if ate < de:
         raise ValueError("A data final vem antes da inicial. Troque uma das duas.")
     d = date.fromisoformat(de)
@@ -46,6 +50,7 @@ def _datas(de: str, ate: str) -> tuple[str, str]:
 
 def _escolha(tipo: str, mes: str, ano: str, de: str, ate: str) -> dict:
     """O que foi pedido: {"tipo", "mes" (1 a 12), "ano", "de", "ate" (como vieram), "periodo", "erro"}.
+    Sem erro e sem período: falta escolher as datas.
 
     `mes` aceita 1 a 12, com `ano`, ou AAAA-MM. Campo que não veio vale o mês de hoje."""
     hoje, tipo = fin.hoje(), filtros.escolha(tipo, dict(TIPOS), "mes")
@@ -92,18 +97,21 @@ def pagina(request: Request, tipo: str = "", mes: str = "", ano: str = "", de: s
         "mes_passado": f"/relatorios?tipo=mes&mes={int(passado[5:])}&ano={passado[:4]}"})
 
 
-FORMATOS = {"xlsx": (pessoal.excel, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-            "pdf": (pessoal.pdf, "application/pdf")}
+_um_por_vez = threading.Lock()      # dois relatórios grandes juntos ocupariam o servidor pequeno
+FORMATOS = {"xlsx": (lambda d: pessoal.excel(d), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            "pdf": (lambda d: pessoal.pdf(d), "application/pdf")}
 
 
 @router.get("/relatorios/baixar")
 def baixar(tipo: str = "", mes: str = "", ano: str = "", de: str = "", ate: str = "", formato: str = ""):
     e = _escolha(tipo, mes.strip(), ano.strip(), de.strip(), ate.strip())
-    if e["erro"] or formato not in FORMATOS:
+    if not e["periodo"] or formato not in FORMATOS:
         volta = {"tipo": tipo, "mes": mes, "ano": ano, "de": de, "ate": ate}
         return RedirectResponse("/relatorios?" + urlencode({k: v for k, v in volta.items() if v}), status_code=303)
-    with dados.abrir() as con:
-        relatorio = pessoal.montar(con, *e["periodo"])
     gerar, mime = FORMATOS[formato]
-    return Response(gerar(relatorio), media_type=mime, headers={
+    with _um_por_vez:
+        with dados.abrir() as con:
+            relatorio = pessoal.montar(con, *e["periodo"])
+        conteudo = gerar(relatorio)
+    return Response(conteudo, media_type=mime, headers={
         "Content-Disposition": f'attachment; filename="{relatorio["periodo"]["arquivo"]}.{formato}"', "Cache-Control": "no-store"})

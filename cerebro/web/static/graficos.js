@@ -14,6 +14,7 @@
    data-limpa="campo" em volta de um filtro: mudar esse filtro esvazia o outro campo.
    <button data-escolhe="ordem=valor-asc"> dentro do alvo põe o valor no campo do formulário e aplica.
    data-leva="#bloco" no link ou em volta do gráfico: depois do toque, a tela sobe até esse bloco.
+   data-baixar em volta dos botões que baixam arquivo (formaction): um por vez, com "Preparando…".
    data-se="chave" some quando o número não existe; data-so-se="p=datas" (ou "tipo=mes|ano") aparece só
      com esse filtro.
 
@@ -527,6 +528,7 @@
         const posto = document.getElementById(velho.id);
         if (foco) [...posto.querySelectorAll('[aria-label]')].find((x) => x.getAttribute('aria-label').startsWith(foco))?.focus();
         iniciar(posto);
+        pintarBaixar();
       });
     } catch (e) {
       // o bloco fica como estava: o título dele diz de quando é
@@ -538,6 +540,46 @@
         p.classList.add('frase-troca');
         const titulo = b.querySelector(':scope > .sub') || b.querySelector(':scope > h2');
         if (titulo) titulo.after(p); else b.prepend(p);
+      });
+    }
+  }
+
+  /* Baixar arquivo: um por vez. Enquanto o servidor prepara, os botões param e o apertado diz "Preparando…". */
+  let baixando = null;                        // o valor do botão apertado
+  function pintarBaixar() {
+    if (!baixando) return;
+    document.querySelectorAll('[data-baixar] button').forEach((b) => {
+      b.dataset.antes = b.dataset.antes || JSON.stringify([b.textContent, b.disabled]);
+      b.disabled = true;
+      if (b.value === baixando) b.textContent = 'Preparando…';
+    });
+  }
+  async function baixar(form, botao) {
+    if (baixando) return;
+    const url = botao.formAction + '?' + new URLSearchParams(new FormData(form, botao));
+    document.querySelectorAll('.falha-baixar').forEach((x) => x.remove());
+    baixando = botao.value;
+    pintarBaixar();
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(r.status);
+      if (r.redirected) { location.assign(r.url); return; }           // a página diz o que corrigir
+      const a = no('a'), arquivo = URL.createObjectURL(await r.blob());
+      a.href = arquivo;
+      a.download = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '')?.[1] || 'relatorio';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(arquivo), 60000);
+    } catch (e) {
+      const p = no('p', 'nota falha-baixar', 'Não deu para preparar o arquivo. Tente de novo.');
+      p.setAttribute('role', 'alert');
+      document.querySelector('[data-baixar]')?.after(p);
+    } finally {
+      baixando = null;
+      document.querySelectorAll('[data-baixar] button[data-antes]').forEach((b) => {
+        [b.textContent, b.disabled] = JSON.parse(b.dataset.antes);
+        delete b.dataset.antes;
       });
     }
   }
@@ -584,7 +626,7 @@
     const datas = datasDe(form);
     if (datas.length && datas.every((c) => !c.value)) {
       if (e.target.type !== 'date') datas[0].focus();
-      return;
+      if (datas[0].closest('[data-padrao]')) return;      // sem período padrão, a página diz que faltam as datas
     }
     if (datas.some(anoIncompleto)) return;
     aplicar(form);
@@ -623,8 +665,8 @@
     espera = setTimeout(() => aplicar(e.target.form), 350);
   });
   document.addEventListener('submit', (e) => {
-    // botão com endereço próprio (formaction), como os de baixar relatório: o navegador envia
-    if (e.target.dataset.filtros === undefined || e.submitter?.hasAttribute('formaction')) return;
+    if (e.submitter?.closest('[data-baixar]')) { e.preventDefault(); baixar(e.target, e.submitter); return; }
+    if (e.target.dataset.filtros === undefined) return;
     e.preventDefault();
     aplicar(e.target);
   });

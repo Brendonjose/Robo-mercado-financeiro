@@ -681,6 +681,10 @@ fieldset.par { display: block; }
 .capa-sub { color: var(--topo-apoio); }
 .capa .topo-rotulo { margin-top: 18px; }
 .capa .topo-numero { font-size: clamp(38px, 11vw, 56px); overflow-wrap: anywhere; }
+.capa-topo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; align-items: end; }
+.capa-topo > :first-child { grid-column: span 2; }
+.capa .capa-topo .indicador { border-top: 0; padding: 0 0 6px; }
+.capa .capa-topo .indicador-valor { font-size: 26px; }
 .capa-numeros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; margin-top: 20px; }
 .capa .indicador { padding: 12px 0; border-top: 1px solid var(--topo-linha); }
 .capa .indicador-rotulo { color: var(--topo-apoio); }
@@ -697,7 +701,13 @@ fieldset.par { display: block; }
   .previa > .nota:last-child { margin-bottom: 20px; }
   .previa .botao { flex: 1 1 130px; padding: 0 12px; }
   .capa { padding: 20px 18px 14px; }
-  .capa-numeros { grid-template-columns: 1fr; }
+  .capa-topo, .capa-numeros { grid-template-columns: 1fr; }
+  .capa-numeros { margin-top: 0; }
+  .capa-topo { margin-bottom: 16px; }
+  .capa-topo:has(.indicador) { margin-bottom: 0; }
+  .capa .capa-topo .indicador { margin-top: 16px; padding: 10px 0; border-top: 1px solid var(--topo-linha); }
+  .capa .capa-topo .indicador-valor { font-size: 21px; }
+  .capa-topo > :first-child { grid-column: auto; }
   .capa .indicador { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; }
 }
 

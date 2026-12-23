@@ -2,6 +2,9 @@
 
 import io
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from urllib.parse import urlencode
 
@@ -206,6 +209,15 @@ def test_excel_nao_executa_formula(cheio):
     assert "com  sino" in por_valor
 
 
+def test_excel_corta_texto_pelo_limite_do_excel(cheio):
+    conta = fin.contas(cheio)[0]["id"]
+    cheio.execute("INSERT INTO fin_lancamentos (data, descricao, valor, tipo, categoria, conta_id) "
+                  "VALUES ('2026-12-01', ?, 100, 'despesa', 'x', ?)", ("a" + "🥖" * 20_000, conta))
+    livro = _abrir(pessoal.excel(pessoal.montar(cheio, *DEZEMBRO)))
+    texto = next(c.value for c in livro["Lançamentos"]["B"] if "🥖" in str(c.value))
+    assert 32_000 <= len(texto.encode("utf-16-le")) // 2 <= 32_767 and texto.endswith("🥖")
+
+
 # ---------------------------------------------------------------- PDF
 def _paginas(conteudo: bytes) -> int:
     return len(re.findall(rb"/Type /Page\b", conteudo))
@@ -229,6 +241,104 @@ def test_pdf_com_texto_estranho(cheio):
         fin.lancar(cheio, "2026-12-02", texto, 100_00, "despesa", conta, texto[:60] or "Outros")
     fin.lancar(cheio, "2026-12-02", "Prédio", 90_000_000_00, "despesa", conta, "Moradia")
     assert pessoal.pdf(pessoal.montar(cheio, *DEZEMBRO)).startswith(b"%PDF-")
+
+
+def _textos(monkeypatch, dados) -> list[str]:
+    """Tudo o que o PDF escreve, na ordem."""
+    from cerebro.relatorios import pessoal_pdf
+    saida, escrever, dinheiro = [], pessoal_pdf._Pdf.escrever, pessoal_pdf._Pdf.dinheiro
+    with monkeypatch.context() as m:
+        m.setattr(pessoal_pdf._Pdf, "escrever", lambda self, x, y, texto, *a, **k: (saida.append(texto), escrever(self, x, y, texto, *a, **k))[1])
+        m.setattr(pessoal_pdf._Pdf, "dinheiro", lambda self, x, y, v, *a, **k: (saida.append(brl(v)), dinheiro(self, x, y, v, *a, **k))[1])
+        pessoal.pdf(dados)
+    return saida
+
+
+def test_pdf_longo_e_resumido(cheio, monkeypatch):
+    conta = fin.contas(cheio)[0]["id"]
+    for nome in ("Aluguel", "Escola"):                                      # 24 contas a mais: também saem por mês
+        fixas.salvar(cheio, nome, 1_234_00, 6, conta, "Moradia", "2026-01")
+    paga = apagar.do_mes(cheio, "2026-01")["itens"][0]
+    apagar.pagar(cheio, paga["id"], conta, "2026-01-06")
+    for n in range(300):
+        dia = f"2026-{n % 11 + 1:02d}-{n % 28 + 1:02d}"
+        fin.lancar(cheio, dia, f"Compra {n}", 1_00 + n, "despesa", conta, "Mercado")
+        inv.registrar_provento(cheio, dia, "ALFA3", "Dividendo", 1_00 + n)
+    d = pessoal.montar(cheio, *ANO)
+    textos = _textos(monkeypatch, d)
+    assert "A lista completa está no Excel." in textos and "Maiores gastos" in textos and "Compra 5" not in textos
+    maiores = sorted((x["valor"] for x in d["lancamentos"]["itens"]
+                      if x["tipo"] == "despesa" and x["origem"] != "investimento"), reverse=True)[:10]
+    inicio = textos.index("Maiores gastos")
+    assert [t for t in textos[inicio:] if t.startswith("R$ ")][:10] == [brl(v) for v in maiores]
+    assert _paginas(pessoal.pdf(d)) <= 10
+    # os totais são os mesmos do Excel, mês a mês e no fim
+    livro = _abrir(pessoal.excel(d))
+    linhas = list(livro["Mês a mês"].iter_rows(values_only=True))
+    assert linhas[0] == ("Mês", "Recebeu", "Gastou", "Sobrou", "Dividendos")
+    r = d["resumo"]
+    assert [round(v * 100) for v in linhas[-1][1:]] == [r["recebeu"], r["gastou"], r["sobrou"], r["dividendos"]]
+    assert sum(m["dividendos"] for m in d["meses"]) == r["dividendos"]
+    for linha in linhas[1:]:
+        assert all(brl(round(v * 100)) in textos for v in (linha[1], linha[2], linha[4]) if v), linha
+    for v in (d["apagar"]["total"], d["apagar"]["pago"], d["apagar"]["falta"]):
+        assert brl(v) in textos
+
+    de_62 = _textos(monkeypatch, pessoal.montar(cheio, "2026-01-01", "2026-03-03"))
+    assert "Compra 5" not in de_62 and "Compra 0" in de_62 and "Maiores gastos" not in de_62           # 62 dias: lista tudo
+    assert "Maiores gastos" in _textos(monkeypatch, pessoal.montar(cheio, "2026-01-01", "2026-03-04"))
+
+
+def test_mes_so_com_dividendo_entra_no_mes_a_mes(con):  # noqa: F811
+    fin.lancar(con, "2026-05-05", "Feira", 10_00, "despesa", fin.contas(con)[0]["id"])
+    inv.registrar_provento(con, "2026-02-10", "ALFA3", "Dividendo", 7_00)
+    inv.registrar_provento(con, "2026-07-10", "ALFA3", "Dividendo", 8_00)
+    meses = pessoal.montar(con, *ANO)["meses"]
+    assert [(m["mes"], m["despesas"], m["dividendos"]) for m in meses] == [
+        ("2026-02", 0, 7_00), ("2026-03", 0, 0), ("2026-04", 0, 0), ("2026-05", 10_00, 0), ("2026-06", 0, 0), ("2026-07", 0, 8_00)]
+    assert pessoal.pdf(pessoal.montar(con, "2026-02-01", "2026-02-28")).startswith(b"%PDF-")
+
+
+def test_falta_pagar_na_capa(cheio, monkeypatch):
+    dezembro = pessoal.montar(cheio, *DEZEMBRO)
+    assert dezembro["resumo"]["falta"] == apagar.do_mes(cheio, "2026-12")["falta"] == pessoal.resumo(cheio, *DEZEMBRO)["resumo"]["falta"]
+    textos = _textos(monkeypatch, dezembro)
+    assert textos.index("Gastou") < textos.index("Falta pagar") < textos.index("Recebeu")
+    assert any(t.startswith("Rendeu ") and t.endswith(" no período") for t in textos)
+    futuro = _textos(monkeypatch, pessoal.montar(cheio, "2027-02-01", "2027-02-28"))
+    assert futuro.index("Falta pagar") < futuro.index("Gastou")
+    assert futuro[futuro.index("Falta pagar") + 1] == brl(apagar.do_mes(cheio, "2027-02")["falta"])
+    passado = pessoal.montar(cheio, "2026-11-01", "2026-11-30")
+    assert passado["resumo"]["falta"] is None and "Falta pagar" not in _textos(monkeypatch, passado)
+
+
+def test_mes_nunca_fica_sozinho_no_pe_da_pagina(monkeypatch):
+    from cerebro.relatorios import pessoal_pdf
+    passos = []
+    for nome in ("_separador", "_linha", "add_page"):
+        original = getattr(pessoal_pdf._Pdf, nome)
+        monkeypatch.setattr(pessoal_pdf._Pdf, nome, lambda self, *a, _n=nome, _f=original, **k: (passos.append(_n), _f(self, *a, **k))[1])
+    colunas = [("A", 60, False), ("B", 120, True)]
+    for quantas in (30, 250):                                               # as tabelas grandes são medidas aos poucos
+        for sobra in range(4, 80, 3):
+            pdf = pessoal_pdf._Pdf("x")
+            pdf.add_page()
+            pdf.set_y(pessoal_pdf.FIM - sobra)
+            passos.clear()
+            pdf.tabela(colunas, ["Janeiro", ["palavra " * 60, "1"], *[["b", "2"]] * quantas], ["Total", "3"])
+            assert "_separador,add_page" not in ",".join(passos), sobra
+
+
+def test_nota_da_previsao_do_mes_inteiro(cheio):
+    aviso = "mês inteiro"
+    assert any(aviso in n for n in pessoal.resumo(cheio, "2026-12-15", "2027-01-10")["notas"])
+    assert not any(aviso in n for n in pessoal.resumo(cheio, *DEZEMBRO)["notas"])
+    assert not any(aviso in n for n in pessoal.resumo(cheio, "2026-11-10", "2026-11-20")["notas"])
+
+
+def test_periodo_de_um_dia(cheio):
+    p = pessoal.montar(cheio, "2024-02-29", "2024-02-29")["periodo"]
+    assert (p["titulo"], p["arquivo"]) == ("29/02/2024", "relatorio_2024-02-29")
 
 
 def test_periodo_vazio_gera_arquivo(con):  # noqa: F811
@@ -274,7 +384,6 @@ def test_datas_invertidas_da_aviso(site, cheio):  # noqa: F811
     casos = [(dict(de="2026-12-10", ate="2026-12-01"), "A data final vem antes da inicial"),
              (dict(de="0202-12-10", ate="2026-12-01"), "entre 2000 e 2100"),
              (dict(de="2026-12-10", ate="2026-99-01"), "Escolha a data final"),
-             (dict(de="", ate="2026-12-01"), "Escolha a data inicial"),
              (dict(de="2000-01-01", ate="2026-12-01"), "no máximo")]
     for q, motivo in casos:
         pagina = site.get("/relatorios?" + urlencode({"tipo": "datas", **q}))
@@ -290,6 +399,47 @@ def test_datas_invertidas_da_aviso(site, cheio):  # noqa: F811
         assert site.get("/relatorios?" + urlencode(q)).status_code == 200
         assert _baixar(site, formato="pdf", **q).status_code == 303, q               # nunca baixa um mês que não foi pedido
     assert _baixar(site, tipo="mes", mes="11", ano="2026", formato="doc").status_code == 303
+
+
+def test_datas_em_branco_ficam_neutras(site, cheio):  # noqa: F811
+    for q in ({}, dict(de="2026-12-01"), dict(ate="2026-12-01")):
+        html = site.get("/relatorios?" + urlencode({"tipo": "datas", **q})).text
+        assert not _texto(re.search(r'<p[^>]*id="erro-datas".*?</p>', html, re.S)[0]).strip(), q
+        assert "Escolha as duas datas" in _texto(html) and "Corrija" not in _texto(html)
+        botoes = re.findall(r"<button[^>]*formaction[^>]*>", html)
+        assert len(botoes) == 2 and all("disabled" in b for b in botoes)
+        assert _baixar(site, tipo="datas", formato="pdf", **q).status_code == 303
+    assert "entre 2000 e 2100" in site.get("/relatorios?tipo=datas&de=0202-12-10").text       # a que já veio é conferida
+
+
+def test_um_relatorio_por_vez(site, cheio, monkeypatch):  # noqa: F811
+    trava, dentro, maximo = threading.Lock(), [0], [0]
+
+    def devagar(fazer):
+        def nova(*a):
+            with trava:
+                dentro[0] += 1
+                maximo[0] = max(maximo[0], dentro[0])
+            time.sleep(.05)
+            try:
+                return fazer(*a)
+            finally:
+                with trava:
+                    dentro[0] -= 1
+        return nova
+    monkeypatch.setattr(pessoal, "montar", devagar(pessoal.montar))
+    monkeypatch.setattr(pessoal, "excel", devagar(pessoal.excel))
+    with ThreadPoolExecutor(3) as tarefas:
+        assert {r.status_code for r in tarefas.map(lambda _: _baixar(site, formato="xlsx"), range(3))} == {200}
+    assert maximo[0] == 1
+
+
+def test_previa_mostra_o_que_falta_pagar(site, cheio):  # noqa: F811
+    t = _texto(site.get("/relatorios").text)
+    assert "Falta pagar" in t and brl(apagar.do_mes(cheio, "2026-12")["falta"]) in t
+    futuro = _texto(site.get("/relatorios?tipo=mes&mes=2&ano=2027").text)
+    assert futuro.index("Falta pagar") < futuro.index("Gastou") and brl(apagar.do_mes(cheio, "2027-02")["falta"]) in futuro
+    assert "Falta pagar" not in _texto(site.get("/relatorios?tipo=mes&mes=10&ano=2026").text)
 
 
 def test_pagina_vazia_abre(site):  # noqa: F811

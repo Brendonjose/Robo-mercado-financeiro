@@ -64,7 +64,8 @@ def _celula(ws, valor, tipo: str = "texto", fonte=NORMAL, fundo=None, direita: b
     if valor is None:
         pass
     elif isinstance(valor, str):
-        c.value = PROIBIDOS.sub("", valor)[:32_000]
+        # o limite do Excel é 32.767 meias letras (UTF-16): figurinha conta por duas
+        c.value = PROIBIDOS.sub("", valor).encode("utf-16-le", "ignore")[:2 * 32_767].decode("utf-16-le", "ignore")
         c.data_type = "s"                               # "=1+1" é texto
         c.quotePrefix = c.value[:1] in tuple("=+-@#\t\n")    # e continua texto se a pessoa editar a célula
         c.alignment = Alignment(vertical="top", wrap_text=quebra, horizontal="right" if direita else "left",
@@ -138,10 +139,11 @@ def _sem_borda(c: WriteOnlyCell) -> WriteOnlyCell:
 
 
 def _meses(livro: Workbook, d: dict) -> None:
-    aba, r = _Aba(livro, "Mês a mês", [("Mês", "mes", 20), ("Recebeu", "reais", 18), ("Gastou", "reais", 18), ("Sobrou", "reais", 18)]), d["resumo"]
+    aba, r = _Aba(livro, "Mês a mês", [("Mês", "mes", 20), ("Recebeu", "reais", 18), ("Gastou", "reais", 18), ("Sobrou", "reais", 18),
+                                       ("Dividendos", "reais", 18)]), d["resumo"]
     for m in d["meses"]:
-        aba.por([_dia(m["mes"] + "-01"), m["receitas"], m["despesas"], m["receitas"] - m["despesas"]])
-    aba.fechar(["Total do período", r["recebeu"], r["gastou"], r["sobrou"]], "Nada neste período")
+        aba.por([_dia(m["mes"] + "-01"), m["receitas"], m["despesas"], m["receitas"] - m["despesas"], m["dividendos"]])
+    aba.fechar(["Total do período", r["recebeu"], r["gastou"], r["sobrou"], r["dividendos"]], "Nada neste período")
 
 
 def _categorias(livro: Workbook, d: dict) -> None:
