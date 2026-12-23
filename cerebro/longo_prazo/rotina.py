@@ -2,7 +2,8 @@
 
 - Cada fonte é uma etapa separada: se uma cai, as outras rodam e o selo usa os últimos dados dela.
 - Arquivo da CVM que não mudou não é baixado de novo.
-- Grava só em data/longo_prazo.db. Da carteira do Brendon, lê quais papéis ele tem.
+- Os dados públicos ficam em data/longo_prazo.db. Do banco pessoal, lê a carteira e a lista do mês, e nele
+  anota só os avisos já dados.
 
 Rodar à mão:  python -m cerebro.longo_prazo.rotina
 """
@@ -26,6 +27,7 @@ from cerebro.investimentos import carteira
 from cerebro.investimentos.historico import Busca, buscar_yahoo
 from cerebro.longo_prazo import avisos_mes, indicadores, mercado, selo, universo
 from comum import avisos, pessoal_db, rede
+from comum.calendario import tem_pregao
 from comum.config import carregar_env
 from comum.estado import FUSO
 from comum.logs import configurar_logs
@@ -33,13 +35,14 @@ from comum.logs import configurar_logs
 log = logging.getLogger("longo_prazo.rotina")
 
 PRIMEIRO_ANO = 2020             # dos balanços: 5 anos fechados e o de antes, que prova quem já era aberta
+PAUSA_YAHOO = 0.3               # segundos entre um papel e outro
 MES_DO_ARQUIVO_NOVO = 6         # até maio, o arquivo do ano atual pode ainda não existir na CVM
 # Aumente 1 quando mudar a regra de leitura em coleta/cvm.py: na noite seguinte, todos os arquivos são lidos de
 # novo, mesmo os que não mudaram no site.
 VERSAO_LEITURA = 1
 
 CADASTRO, BALANCOS = "CVM (cadastro)", "CVM (balanços)"
-INFORMES, FATOS = "CVM (informes de FII)", "CVM (fatos relevantes)"
+INFORMES, FATOS = "CVM (informes de FII)", avisos_mes.FONTE_FATOS
 PRECOS, DIVIDENDOS, SELOS = "Preços guardados", "Yahoo (dividendos)", "Cálculo dos selos"
 
 Etapa = Callable[[], str]       # devolve até que dia vão os dados
@@ -87,51 +90,51 @@ def _url(tipo: str, ano: int) -> str:
     return cvm.URL_CIA.format(tipo=tipo.upper(), nome=f"{tipo}_cia_aberta_{ano}")
 
 
-def _mudaram(con: sqlite3.Connection, hoje: date, ano: int, tipos: Collection[str], internet: Rede) -> dict[str, str]:
-    """Dos arquivos do ano, os que precisam ser baixados: {endereço: versão}."""
-    novos = {}
-    for tipo in tipos:
-        url = _url(tipo, ano)
-        guardado = con.execute("SELECT marca, leitura, baixado_em FROM lp_arquivos WHERE url = ?", (url,)).fetchone()
-        lido = guardado if guardado and guardado["leitura"] == VERSAO_LEITURA else None
-        if lido and ano < hoje.year - 1:
-            continue
-        marca = internet.marca(url)
-        if marca is None:
-            cedo = ano == hoje.year and (tipo == "dfp" or hoje.month < MES_DO_ARQUIVO_NOVO)
-            if guardado or not cedo:
-                raise cvm.ErroCVM(f"{url} não está no site da CVM")
-            log.info("Ainda não publicado: %s", url)
-        elif not lido or (lido["marca"] != marca if marca else lido["baixado_em"] != hoje.isoformat()):
-            novos[url] = marca
-    return novos
+def _mudou(con: sqlite3.Connection, hoje: date, ano: int, tipo: str, internet: Rede) -> str | None:
+    """A versão do arquivo, se ele precisa ser baixado; None se não precisa ou se ainda não existe."""
+    url = _url(tipo, ano)
+    guardado = con.execute("SELECT marca, leitura, baixado_em FROM lp_arquivos WHERE url = ?", (url,)).fetchone()
+    lido = guardado if guardado and guardado["leitura"] == VERSAO_LEITURA else None
+    if lido and ano < hoje.year - 1:
+        return None
+    marca = internet.marca(url)
+    if marca is None:
+        cedo = ano == hoje.year and (tipo == "dfp" or hoje.month < MES_DO_ARQUIVO_NOVO)
+        if guardado or not cedo:
+            raise cvm.ErroCVM("não está no site da CVM")
+        log.info("Ainda não publicado: %s", url)
+        return None
+    igual = lido and (lido["marca"] == marca if marca else lido["baixado_em"] == hoje.isoformat())
+    return None if igual else marca
 
 
 def _carregar(con: sqlite3.Connection, hoje: date, tipos_do_ano: dict[int, Collection[str]],
               ler: Callable[[int, cvm.Baixar], object], internet: Rede) -> None:
-    """Baixa e grava o que mudou, um ano de cada vez. O ano que falha não impede os outros."""
+    """Baixa e grava o que mudou, um arquivo de cada vez. O que falha não impede os outros."""
     erros = []
-    for ano, tipos in sorted(tipos_do_ano.items()):
-        try:
-            novos = _mudaram(con, hoje, ano, tipos, internet)
-            if not novos:
-                continue
+    for ano, tipo in ((a, t) for a, tipos in sorted(tipos_do_ano.items()) for t in tipos):
+        url = _url(tipo, ano)
 
-            def baixar(url: str) -> bytes | None:
-                if url not in novos:            # não mudou, ou não interessa: o leitor pula
-                    return None
-                conteudo = internet.baixar(url)
-                if conteudo is None:
-                    raise cvm.ErroCVM(f"{url} sumiu na hora de baixar")
-                return conteudo
+        def baixar(pedido: str) -> bytes | None:
+            if pedido != url:                   # o leitor de balanços pede DFP e ITR: aqui vai um de cada vez
+                return None
+            conteudo = internet.baixar(url)
+            if conteudo is None:
+                raise cvm.ErroCVM("sumiu na hora de baixar")
+            return conteudo
+        try:
+            marca = _mudou(con, hoje, ano, tipo, internet)
+            if marca is None:
+                continue
             ler(ano, baixar)
             with con:
-                con.executemany("INSERT OR REPLACE INTO lp_arquivos VALUES (?, ?, ?, ?)",
-                                [(url, marca, VERSAO_LEITURA, hoje.isoformat()) for url, marca in novos.items()])
+                con.execute("INSERT OR REPLACE INTO lp_arquivos VALUES (?, ?, ?, ?)",
+                            (url, marca, VERSAO_LEITURA, hoje.isoformat()))
         except Exception as e:
             con.rollback()
-            log.exception("CVM, ano %d: falhou", ano)
-            erros.append(f"{ano}: {e}")
+            nome = url.rsplit("/", 1)[1]
+            log.exception("%s: falhou", nome)
+            erros.append(f"{nome}: {e}")
     if erros:
         raise cvm.ErroCVM("; ".join(erros))
 
@@ -149,20 +152,37 @@ def _fim_do_mes(mes: str, hoje: date) -> str:
 
 
 def _precos(con: sqlite3.Connection, hoje: date) -> str:
-    """Só lê os arquivos da B3 que a coleta das 21h30 já guardou."""
+    """Só lê os arquivos da B3 que a coleta das 21h30 já guardou. Os FIIs têm fonte própria, na coleta."""
     if not universo.atualizar_precos(con, cotahist.PASTA_PRECOS, cotahist.PASTA_FIIS):
         raise RuntimeError("nenhum preço guardado pela coleta")
-    return _maior(con, "SELECT MAX(data) FROM lp_mercado WHERE data <= ?", hoje)
+    ultimo = _pregoes(con).get("acao")
+    if ultimo is None:
+        raise RuntimeError("nenhum preço de ação guardado pela coleta")
+    dias = cotahist.dias_uteis(date.fromisoformat(ultimo) + timedelta(days=1), hoje)
+    if sum(tem_pregao(d) for d in dias) > mercado.carregar_periodos()["pregoes_sem_preco"]:
+        raise RuntimeError(f"preços das ações parados em {ultimo[8:10]}/{ultimo[5:7]}")
+    return ultimo
 
 
 def _dividendos(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str], buscar: Busca) -> str:
+    """Primeiro os que já responderam um dia, do mais atrasado ao mais novo; depois os que nunca responderam.
+
+    O Yahoo está fora com 10 falhas seguidas de quem já respondeu, ou nas 10 primeiras da noite. Código
+    que nunca respondeu (BDR, código trocado) não conta: o problema é dele."""
     feitos = dict(con.execute("SELECT ticker, ultima_ok FROM lp_dividendos_busca").fetchall())
-    # o mais atrasado primeiro; código que nunca respondeu por último, para não parecer que a fonte caiu
     faltam = sorted((p.ticker for p in universo.papeis(con, da_carteira) if feitos.get(p.ticker) != hoje.isoformat()),
                     key=lambda t: (t not in feitos, feitos.get(t, ""), t))
-    r = universo.atualizar_dividendos(con, faltam, buscar)
-    if r["fonte_fora"] or (faltam and not r["ok"] and hoje.isoformat() not in feitos.values()):
-        raise RuntimeError(f"{len(r['falhou'])} papéis ficaram sem resposta")
+    seguidas, ok = 0, 0
+    for ticker in faltam:
+        if universo.atualizar_dividendos(con, [ticker], buscar)["ok"]:
+            seguidas, ok = 0, ok + 1
+        else:
+            seguidas += ticker in feitos or not ok
+        if seguidas == universo.FALHAS_SEGUIDAS_MAX:
+            raise RuntimeError(f"{seguidas} falhas seguidas; {len(faltam) - ok} papéis sem resposta, busca interrompida")
+        time.sleep(PAUSA_YAHOO)
+    if faltam and not ok and hoje.isoformat() not in feitos.values():
+        raise RuntimeError(f"nenhum dos {len(faltam)} papéis respondeu")
     return hoje.isoformat()
 
 
@@ -343,46 +363,65 @@ def papeis_da_carteira(con_pessoal: sqlite3.Connection) -> set[str]:
     return {p.ticker for p in carteira.calcular(con_pessoal) if p.tipo != "Renda fixa"}
 
 
-def papeis_da_lista(con_pessoal: sqlite3.Connection) -> set[str]:
-    """Papéis que o Brendon escolheu acompanhar no último relatório do mês. Vazio até existir a tabela."""
-    if not con_pessoal.execute("SELECT 1 FROM sqlite_master WHERE name = 'lp_decisoes'").fetchone():
-        return set()
-    return {r[0] for r in con_pessoal.execute(
-        "SELECT ticker FROM lp_decisoes WHERE mes = (SELECT MAX(mes) FROM lp_decisoes) AND decisao NOT LIKE 'nao%'")}
+def _tem_tabela(con: sqlite3.Connection, nome: str) -> bool:
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (nome,)).fetchone() is not None
 
 
-def _papeis_do_brendon() -> tuple[set[str], set[str]]:
-    con = pessoal_db.conectar()
+def papeis_da_lista(con_pessoal: sqlite3.Connection, hoje: date | None = None) -> set[str]:
+    """Os papéis do relatório deste mês e os que o Brendon marcou "vou comprar". Vazio sem as tabelas."""
+    mes = (hoje or datetime.now(FUSO).date()).isoformat()[:7]
+    papeis = set()
+    if _tem_tabela(con_pessoal, "lp_relatorios"):
+        relatorio = con_pessoal.execute("SELECT dados FROM lp_relatorios WHERE mes = ?", (mes,)).fetchone()
+        papeis |= {p["ticker"] for p in json.loads(relatorio[0])["papeis"]} if relatorio else set()
+    if _tem_tabela(con_pessoal, "lp_decisoes"):         # a outra decisão, 'agora_nao', não põe nada na lista
+        papeis |= {r[0] for r in con_pessoal.execute(
+            "SELECT ticker FROM lp_decisoes WHERE mes = ? AND decisao = 'comprar'", (mes,))}
+    return papeis
+
+
+def _ler_pessoal(o_que: str, ler: Callable[[sqlite3.Connection], set[str]]) -> set[str] | None:
+    """None se não deu para ler."""
     try:
-        return papeis_da_carteira(con), papeis_da_lista(con)
+        con = pessoal_db.conectar()
+        try:
+            return ler(con)
+        finally:
+            con.close()
+    except Exception:
+        log.exception("%s: não deu para ler", o_que)
+        return None
+
+
+def _avisar(con: sqlite3.Connection, hoje: date, da_carteira: set[str] | None, da_lista: set[str]) -> None:
+    con_pessoal = pessoal_db.conectar()
+    try:
+        avisos_mes.enviar_do_dia(con, con_pessoal, hoje, da_carteira, da_lista, avisos.enviar)
     finally:
-        con.close()
+        con_pessoal.close()
 
 
 def main() -> int:
-    """Devolve 0 se os selos do dia saíram e os avisos foram conferidos. Fonte fora do ar não é erro do programa."""
+    """Devolve 0 se leu a carteira e a lista, gravou os selos e conferiu os avisos. Fonte fora do ar não é
+    erro do programa."""
     configurar_logs("longo_prazo.log")
     carregar_env()                      # o token do Telegram, para os avisos
     hoje = datetime.now(FUSO).date()
+    da_carteira = _ler_pessoal("Carteira", lambda c: papeis_da_carteira(c))
+    da_lista = _ler_pessoal("Lista do mês", lambda c: papeis_da_lista(c, hoje))
+    con = None
     try:
-        da_carteira, da_lista = _papeis_do_brendon()
-        leu_carteira = True
-    except Exception:
-        log.exception("A carteira não pôde ser lida: hoje só os papéis mais negociados, sem avisos")
-        da_carteira, da_lista, leu_carteira = set(), set(), False
-    con = mercado.conectar()
-    try:
-        resumo = rodar(con, hoje, da_carteira=da_carteira)
+        con = mercado.conectar()
+        resumo = rodar(con, hoje, da_carteira=(da_carteira or set()) | (da_lista or set()))
         log.info("Rotina: %d selos; falhou: %s", resumo["selos"], ", ".join(resumo["erros"]) or "nada")
-        if not leu_carteira:
-            return 1
-        avisos_mes.enviar_do_dia(con, hoje, da_carteira, da_lista, avisos.enviar)
-        return 1 if SELOS in resumo["erros"] else 0
+        _avisar(con, hoje, da_carteira, da_lista or set())
+        return 1 if SELOS in resumo["erros"] or da_carteira is None or da_lista is None else 0
     except Exception:
         log.exception("A rotina do longo prazo falhou")
         return 1
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 if __name__ == "__main__":

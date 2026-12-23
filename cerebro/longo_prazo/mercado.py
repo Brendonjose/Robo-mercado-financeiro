@@ -16,7 +16,8 @@ from comum.estado import FUSO
 
 CAMINHO_PADRAO = RAIZ / "data" / "longo_prazo.db"
 
-PERIODOS = ("dias_fora_da_lista", "dias_sem_repetir", "dias_guardar_selos", "dias_fonte_fora")
+PERIODOS = ("dias_fora_da_lista", "dias_sem_repetir", "dias_guardar_selos", "dias_fonte_fora", "dias_fato_novo",
+            "dias_selo_novo", "pregoes_sem_preco")
 DIAS_DE_HISTORIA = 60           # de selos, que os avisos olham para achar o que mudou
 
 TABELAS = """
@@ -76,9 +77,6 @@ CREATE TABLE IF NOT EXISTS lp_selos (
     itens TEXT NOT NULL, alertas TEXT NOT NULL, indicadores TEXT NOT NULL,  -- JSON
     PRIMARY KEY (data, ticker));
 CREATE INDEX IF NOT EXISTS lp_selos_papel ON lp_selos (ticker, data);
-CREATE TABLE IF NOT EXISTS lp_avisos (
-    chave TEXT PRIMARY KEY,             -- o que já foi dito (ver avisos_mes.py)
-    criado_em TEXT NOT NULL);
 """
 
 
@@ -89,7 +87,7 @@ def conectar(caminho: Path | str | None = None) -> sqlite3.Connection:
 
 
 def carregar_periodos(pasta: Path | None = None) -> dict[str, int]:
-    """Seção `rotina` de config/longo_prazo.yaml: por quantos dias guardar, mostrar e não repetir."""
+    """Seção `rotina` de config/longo_prazo.yaml: prazos para guardar, mostrar e avisar."""
     periodos = config._ler_yaml(pasta or config.PASTA_CONFIG, "longo_prazo.yaml").get("rotina")
     periodos = periodos if isinstance(periodos, dict) else {}
     ruins = [c for c in PERIODOS if type(periodos.get(c)) is not int or periodos[c] <= 0]

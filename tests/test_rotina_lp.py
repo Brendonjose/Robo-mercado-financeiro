@@ -23,6 +23,7 @@ def con(tmp_path, monkeypatch):
     monkeypatch.setattr(rotina.avisos, "enviar", lambda *a, **k: pytest.fail("mensagem de verdade num teste"))
     monkeypatch.setattr(rotina.requests, "head", lambda *a, **k: pytest.fail("internet num teste"))
     monkeypatch.setattr(cvm.rede.requests, "get", lambda *a, **k: pytest.fail("internet num teste"))
+    monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
     c = mercado.conectar(tmp_path / "longo_prazo.db")
     universo.criar_tabelas(c)
     yield c
@@ -73,13 +74,24 @@ class Telegram:
 
 def avisar(con, hoje=HOJE, carteira=("AAAA3",), lista=(), telegram=None):
     telegram = telegram or Telegram()
-    avisos_mes.enviar_do_dia(con, hoje, set(carteira), set(lista), telegram)
+    p = pessoal_db.conectar()
+    avisos_mes.enviar_do_dia(con, p, hoje, None if carteira is None else set(carteira), set(lista), telegram)
+    p.close()
     return telegram.textos
+
+
+def montar(con, hoje=HOJE):
+    p = pessoal_db.conectar()
+    try:
+        return avisos_mes.montar(con, p, hoje, {"AAAA3"}, set())
+    finally:
+        p.close()
 
 
 def ja_rodou(con):
     """A primeira noite, que só aprende o que já existia."""
     fato(con, "antigo", "2026-12-01")
+    mercado.fonte_ok(con, rotina.FATOS, "2026-12-01")
     assert avisar(con, HOJE - timedelta(days=9)) == []
 
 
@@ -481,6 +493,7 @@ def test_aviso_curto_diz_quantos_ficaram_de_fora(con):
 def test_primeira_rodada_nao_dispara_avisos_antigos(con):
     empresa(con)
     fato(con, "p1")
+    mercado.fonte_ok(con, rotina.FATOS, "2026-12-22")
     gravar_selo(con, "AAAA3", "2026-12-23", "fora", ["Patrimônio líquido negativo"])
     assert avisar(con) == []
     amanha = HOJE + timedelta(days=1)
@@ -503,9 +516,9 @@ def test_telegram_fora_tenta_de_novo_no_dia_seguinte(con):
 def test_montar_so_monta(con):
     empresa(con)
     ja_rodou(con)
-    assert avisos_mes.montar(con, HOJE, {"AAAA3"}, set()) is None
+    assert montar(con) is None
     fato(con, "p1")
-    assert avisos_mes.montar(con, HOJE, {"AAAA3"}, set()) == avisos_mes.montar(con, HOJE, {"AAAA3"}, set()) != None
+    assert montar(con) and montar(con) == montar(con)
 
 
 def test_nenhum_texto_manda_vender(con):
@@ -523,7 +536,6 @@ def test_nenhum_texto_manda_vender(con):
 
 @pytest.fixture
 def programa(con, tmp_path, monkeypatch):
-    monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
     monkeypatch.setattr(mercado, "CAMINHO_PADRAO", tmp_path / "longo_prazo.db")
     monkeypatch.setattr(rotina, "configurar_logs", lambda nome: None)
     monkeypatch.setattr(rotina, "carregar_env", lambda: None)
@@ -554,6 +566,41 @@ def test_programa_avalia_a_carteira_e_avisa(con, programa, monkeypatch):
     assert rotina.main() == 0
     assert rotina.selo_atual(con, "BDRX34")["nivel"] == "sem_dados"
     assert len(telegram.textos) == 1 and rotina.BALANCOS in telegram.textos[0]
+
+
+def test_lista_do_mes(programa):
+    hoje = date(2026, 12, 23)
+    assert rotina.papeis_da_lista(programa, hoje) == set()           # nenhuma das tabelas existe ainda
+    programa.execute("CREATE TABLE lp_decisoes (mes TEXT, ticker TEXT, decisao TEXT, criado_em TEXT, PRIMARY KEY (mes, ticker))")
+    programa.executemany("INSERT INTO lp_decisoes VALUES (?, ?, ?, '')", [
+        ("2026-12", "AAAA3", "comprar"), ("2026-12", "BBBB3", "agora_nao"), ("2026-12", "CCCC3", "outra coisa"),
+        ("2026-11", "DDDD3", "comprar")])
+    assert rotina.papeis_da_lista(programa, hoje) == {"AAAA3"}
+    programa.execute("CREATE TABLE lp_relatorios (mes TEXT PRIMARY KEY, dados TEXT, criado_em TEXT)")
+    programa.executemany("INSERT INTO lp_relatorios VALUES (?, ?, '')", [
+        ("2026-11", json.dumps({"papeis": [{"ticker": "EEEE3"}]})),
+        ("2026-12", json.dumps({"papeis": [{"ticker": "FFFF3"}, {"ticker": "BBBB3"}]}))])
+    assert rotina.papeis_da_lista(programa, hoje) == {"AAAA3", "BBBB3", "FFFF3"}
+    programa.execute("DROP TABLE lp_decisoes")
+    assert rotina.papeis_da_lista(programa, hoje) == {"BBBB3", "FFFF3"}
+
+
+def test_programa_sem_ler_a_lista_ainda_usa_a_carteira(con, programa, monkeypatch):
+    banco.registrar_operacao(programa, "2026-03-02", "BDRX34", "compra", 10, 1000)
+    papel_no_mercado(con)
+    vistos = []
+    monkeypatch.setattr(rotina, "papeis_da_lista", quebra)
+    monkeypatch.setattr(avisos_mes, "enviar_do_dia", lambda con, p, hoje, c, l, enviar: vistos.append((c, l)))
+    assert rotina.main() == 1 and vistos == [({"BDRX34"}, set())] and rotina.selo_atual(con, "BDRX34")
+
+
+def test_programa_sem_ler_a_carteira_ainda_avisa_da_lista(con, programa, monkeypatch):
+    papel_no_mercado(con)
+    vistos = []
+    monkeypatch.setattr(rotina, "papeis_da_carteira", quebra)
+    monkeypatch.setattr(rotina, "papeis_da_lista", lambda p, hoje: {"AAAA3"})
+    monkeypatch.setattr(avisos_mes, "enviar_do_dia", lambda con, p, hoje, c, l, enviar: vistos.append((c, l)))
+    assert rotina.main() == 1 and vistos == [(None, {"AAAA3"})]
 
 
 def test_programa_sem_ler_a_carteira_ainda_faz_os_selos(con, programa, monkeypatch):
@@ -605,16 +652,19 @@ def test_a_rotina_limpa_e_se_a_limpeza_falha_os_selos_ficam(con, monkeypatch):
 
 # ---------- períodos do yaml ----------
 
+PADRAO = {"dias_fora_da_lista": 10, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 3,
+          "dias_fato_novo": 15, "dias_selo_novo": 10, "pregoes_sem_preco": 3}
+
+
 def _periodos(tmp_path, **troca):
-    linhas = {"dias_fora_da_lista": 10, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 3} | troca
+    linhas = PADRAO | troca
     (tmp_path / "longo_prazo.yaml").write_text(
         "rotina:\n" + "".join(f"  {c}: {v}\n" for c, v in linhas.items() if v is not None), encoding="utf-8")
     return mercado.carregar_periodos(tmp_path)
 
 
 def test_periodos_do_arquivo_de_verdade():
-    assert mercado.carregar_periodos() == {"dias_fora_da_lista": 10, "dias_sem_repetir": 30,
-                                           "dias_guardar_selos": 400, "dias_fonte_fora": 3}
+    assert mercado.carregar_periodos() == PADRAO
 
 
 @pytest.mark.parametrize("campo, valor", [("dias_fonte_fora", None), ("dias_fonte_fora", 0), ("dias_sem_repetir", "x"),
@@ -632,8 +682,7 @@ def test_sem_a_secao_rotina_diz_o_que_falta(tmp_path):
 
 
 def test_os_periodos_do_yaml_valem_na_lista_e_nos_avisos(con, monkeypatch):
-    monkeypatch.setattr(mercado, "carregar_periodos", lambda: {
-        "dias_fora_da_lista": 2, "dias_sem_repetir": 30, "dias_guardar_selos": 400, "dias_fonte_fora": 1})
+    monkeypatch.setattr(mercado, "carregar_periodos", lambda: PADRAO | {"dias_fora_da_lista": 2, "dias_fonte_fora": 1})
     gravar_selo(con, "AAAA3", "2026-12-23", "quase")
     gravar_selo(con, "BBBB3", "2026-12-20", "quase")
     assert [s["ticker"] for s in rotina.selos_do_dia(con)] == ["AAAA3"]
@@ -654,3 +703,120 @@ def test_regra_de_leitura_nova_le_tudo_de_novo_uma_vez(con, leitores, monkeypatc
     site.baixados.clear()
     rotina.rodar(con, HOJE, rede=site.rede())
     assert site.baixados == []
+
+
+# ---------- revisão ----------
+
+def test_queda_diz_o_melhor_nivel_dos_3_pregoes_e_a_queda_maior_avisa_depois(con):
+    def dia(n):
+        return HOJE + timedelta(days=n)
+    itens = {n: [{"chave": n, "nome": f"Item de {n}", "valor": "1", "limite": "2", "situacao": "reprovou"}]
+             for n in ("quase", "fora")}
+    for n, nivel in ((-3, "aprovada"), (-2, "quase"), (-1, "quase"), (0, "fora")):
+        gravar_selo(con, "AAAA3", dia(n).isoformat(), nivel, itens=itens.get(nivel, ()))
+    [texto] = avisar(con)
+    assert "Aprovada para Quase lá e ficou assim ou pior por 3" in texto and "Item de quase" in texto and "ora" not in texto.split("Motivo")[1]
+    gravar_selo(con, "AAAA3", dia(1).isoformat(), "fora", itens=itens["fora"])
+    assert avisar(con, dia(1)) == []
+    gravar_selo(con, "AAAA3", dia(2).isoformat(), "fora", itens=itens["fora"])
+    [texto] = avisar(con, dia(2))                                    # terceiro pregão seguido em Fora
+    assert "Quase lá para Fora" in texto and "Item de fora" in texto
+
+
+def _preco_na_pasta(pasta, dia, ticker):
+    linha = {"data": pd.Timestamp(dia), "ticker": ticker, "nome": ticker, "especi": "ON", "isin": "BRAAAAACNOR1",
+             "fechamento": 11.0, "volume": 5e6}
+    cotahist.acrescentar(pd.DataFrame([linha]).reindex(columns=cotahist.COLUNAS), pasta)
+
+
+def test_preco_das_acoes_parado_e_falha_mesmo_com_fii_em_dia(con, tmp_path):
+    _preco_na_pasta(tmp_path / "acoes", "2026-12-17", "AAAA3")       # quinta; depois: 18, 21, 22 e 23
+    _preco_na_pasta(tmp_path / "fiis", "2026-12-23", "FFFF11")
+    assert rotina.PRECOS not in rotina.rodar(con, date(2026, 12, 22), rede=sem_rede())["erros"]
+    erro = rotina.rodar(con, HOJE, rede=sem_rede())["erros"][rotina.PRECOS]
+    assert "17/12" in erro and mercado.fontes(con)[rotina.PRECOS]["dados_ate"] == "2026-12-17"
+    assert con.execute("SELECT data FROM lp_mercado WHERE ticker = 'FFFF11'").fetchone()[0] == "2026-12-23"
+
+
+def test_feriado_nao_faz_o_preco_parecer_parado(con, tmp_path):
+    _preco_na_pasta(tmp_path / "acoes", "2026-12-22", "AAAA3")       # depois: 23, 28 e 29 (24 e 25 sem pregão)
+    assert rotina.PRECOS not in rotina.rodar(con, date(2026, 12, 29), rede=sem_rede())["erros"]
+    assert rotina.PRECOS in rotina.rodar(con, date(2026, 12, 30), rede=sem_rede())["erros"]
+
+
+def test_primeira_noite_pela_metade_nao_anuncia_fatos_velhos_depois(con):
+    empresa(con)
+    fato(con, "p1")
+    mercado.fonte_falhou(con, rotina.FATOS, "2025: caiu", HOJE)      # um dos anos não veio
+    assert avisar(con) == []
+    fato(con, "p2")
+    amanha = HOJE + timedelta(days=1)
+    mercado.fonte_ok(con, rotina.FATOS, "2026-12-22")
+    assert avisar(con, amanha) == []
+    fato(con, "p3", amanha.isoformat(), assunto="Este é novo")
+    assert "Este é novo" in avisar(con, HOJE + timedelta(days=2))[0]
+
+
+def test_dfp_que_falha_na_conferencia_nao_impede_o_itr(con, leitores):
+    papel_no_mercado(con)
+    site = CVM(_todos())
+    internet = site.rede()
+    marca = lambda url: quebra() if "dfp_cia_aberta_2026" in url else internet.marca(url)
+    r = rotina.rodar(con, HOJE, rede=rotina.Rede(marca, site.baixar, quebra))
+    assert "dfp_cia_aberta_2026" in r["erros"][rotina.BALANCOS] and "itr_cia_aberta_2026" in site.baixados
+
+
+def _papeis_novos(con, quantos, letra):
+    tickers = [f"{letra}A{chr(65 + n)}A3" for n in range(quantos)]
+    for t in tickers:
+        papel_no_mercado(con, t)
+    return tickers
+
+
+def test_papel_que_nunca_respondeu_nao_derruba_a_fonte(con):
+    mortos = _papeis_novos(con, 12, "A")
+    papel_no_mercado(con, "ZZZZ3")
+    con.execute("INSERT INTO lp_dividendos_busca VALUES ('ZZZZ3', '2026-01-01')")
+    con.commit()
+    pedidos = []
+    r = rotina.rodar(con, HOJE, rede=_so_yahoo(_yahoo(pedidos, mortos)))
+    assert rotina.DIVIDENDOS not in r["erros"] and len(pedidos) == 13
+
+
+def test_dez_que_ja_responderam_falhando_e_fonte_fora(con):
+    conhecidos = _papeis_novos(con, 12, "A")
+    con.executemany("INSERT INTO lp_dividendos_busca VALUES (?, ?)",
+                    [(t, f"2026-01-{n + 1:02d}") for n, t in enumerate(conhecidos)])
+    con.commit()
+    pedidos = []
+    r = rotina.rodar(con, HOJE, rede=_so_yahoo(_yahoo(pedidos, conhecidos[1:])))
+    assert "11" in r["erros"][rotina.DIVIDENDOS] and len(pedidos) == 11
+
+
+def test_dez_falhas_logo_no_comeco_e_fonte_fora(con):
+    pedidos = []
+    _papeis_novos(con, 12, "A")
+    r = rotina.rodar(con, HOJE, rede=_so_yahoo(_yahoo(pedidos, [f"AA{chr(65 + n)}A3" for n in range(12)])))
+    assert rotina.DIVIDENDOS in r["erros"] and len(pedidos) == 10
+
+
+def test_avisos_ficam_no_banco_pessoal(con):
+    empresa(con)
+    ja_rodou(con)
+    fato(con, "p1")
+    avisar(con)
+    assert not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'lp_avisos'").fetchone()
+    p = pessoal_db.conectar()
+    assert p.execute("SELECT 1 FROM lp_avisos WHERE chave = 'fato:p1'").fetchone()
+    p.close()
+
+
+def test_sem_saber_a_carteira_avisa_da_lista_e_nao_da_os_fatos_como_vistos(con):
+    empresa(con)
+    ja_rodou(con)
+    fato(con, "p1")
+    gravar_selo(con, "BBBB3", "2026-12-22", "quase")
+    gravar_selo(con, "BBBB3", "2026-12-23", "atencao", ["Patrimônio líquido negativo"])
+    [texto] = avisar(con, carteira=None, lista=["BBBB3"])
+    assert "BBBB3" in texto and "Assunto inventado" not in texto
+    assert "Assunto inventado" in avisar(con, HOJE + timedelta(days=1))[0]
