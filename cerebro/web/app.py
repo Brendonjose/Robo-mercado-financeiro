@@ -1,4 +1,4 @@
-"""Site pessoal: contas a pagar, gastos, investimentos e robô trader.
+"""Site pessoal: contas a pagar, gastos, investimentos, relatórios e robô trader.
 
 FastAPI + páginas montadas no servidor (Jinja2). Os gráficos pedem JSON em /dados/* e trocam com os
 filtros sem recarregar a página. Fonte e biblioteca de gráficos saem de /static: nada vem de fora.
@@ -12,13 +12,13 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from cerebro.web.base import PASTA, Estaticos
-from cerebro.web.rotas import apagar, dados, dividendos, gastos, geral, investimentos, robo
+from cerebro.web.rotas import apagar, dados, dividendos, gastos, geral, investimentos, relatorios, robo
 from cerebro.web.seguranca import SoDoProprioSite
 
 app = FastAPI(title="Meu patrimônio", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SoDoProprioSite)
 app.mount("/static", Estaticos(directory=str(PASTA / "static")), name="static")
-MODULOS = (geral, dados, apagar, gastos, investimentos, dividendos, robo)
+MODULOS = (geral, dados, apagar, gastos, investimentos, dividendos, relatorios, robo)
 for modulo in MODULOS:
     app.include_router(modulo.router)
 # páginas que existem: o menu e os links só apontam para elas (lido em base._contexto)

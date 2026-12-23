@@ -29,6 +29,7 @@ from comum.dinheiro import quantidade_br
 FUSO = ZoneInfo("America/Sao_Paulo")
 
 TIPOS_ATIVO = ["Ações", "FII", "ETF", "BDR", "Renda fixa"]
+NOMES_TIPO = {"FII": "Fundos imobiliários"}           # como aparece na tela, quando não é o próprio tipo
 TIPOS_PROVENTO = ["Dividendo", "JCP", "Rendimento", "Outros"]
 CORRETORAS = ["XP", "Rico", "Nu Invest", "Clear", "BTG", "Inter", "Outra"]
 
@@ -405,13 +406,15 @@ def apagar_provento(con, id_: int) -> bool:
 
 
 # ---------------------------------------------------------------- leitura
-def operacoes(con, ticker: str | None = None) -> list[sqlite3.Row]:
+def operacoes(con, ticker: str | None = None, de: str | None = None, ate: str | None = None) -> list[sqlite3.Row]:
+    """Da mais nova para a mais antiga; `de` e `ate` (inclusos) limitam a data."""
     criar_tabelas(con)
-    sql = ("SELECT o.*, a.nome, a.tipo FROM inv_operacoes o LEFT JOIN inv_ativos a USING (ticker)")
-    args: tuple = ()
+    sql = ("SELECT o.*, a.nome, a.tipo FROM inv_operacoes o LEFT JOIN inv_ativos a USING (ticker) "
+           "WHERE o.data BETWEEN ? AND ?")
+    args = [de or "", ate or "9999-99"]
     if ticker:
-        sql += " WHERE o.ticker = ?"
-        args = (ticker,)
+        sql += " AND o.ticker = ?"
+        args.append(ticker)
     return con.execute(sql + " ORDER BY o.data DESC, o.id DESC", args).fetchall()
 
 

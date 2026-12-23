@@ -78,13 +78,13 @@ def _aplicar(p: Posicao, op) -> None:
     p.historico.append((op["data"], p.quantidade))
 
 
-def percorrer(con, pos: dict[str, Posicao]) -> Iterator[tuple[sqlite3.Row, Posicao]]:
-    """Aplica as operações, na ordem, sobre `pos` e entrega (operação, posição logo depois dela).
+def percorrer(con, pos: dict[str, Posicao], ate: str | None = None) -> Iterator[tuple[sqlite3.Row, Posicao]]:
+    """Aplica as operações (até o dia `ate`), na ordem, sobre `pos` e entrega (operação, posição logo depois dela).
     É a única conta de cotas e custo: a carteira e a evolução passam por aqui."""
     banco.criar_tabelas(con)
     ativos = {r["ticker"]: r for r in con.execute("SELECT * FROM inv_ativos")}
-    for op in con.execute("SELECT * FROM inv_operacoes ORDER BY data, "
-                          "CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id"):
+    for op in con.execute("SELECT * FROM inv_operacoes WHERE data <= ? ORDER BY data, "
+                          "CASE operacao WHEN 'compra' THEN 0 ELSE 1 END, id", (ate or "9999-99",)):
         t = op["ticker"]
         if t not in pos:
             a = ativos.get(t)
@@ -93,8 +93,13 @@ def percorrer(con, pos: dict[str, Posicao]) -> Iterator[tuple[sqlite3.Row, Posic
         yield op, pos[t]
 
 
-def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
-    """Todas as posições (ordenadas da maior para a menor em valor atual)."""
+def calcular(con, incluir_zeradas: bool = False, ate: str | None = None) -> list[Posicao]:
+    """Todas as posições (ordenadas da maior para a menor em valor atual).
+
+    `ate`: um dia que já passou (AAAA-MM-DD) devolve a carteira como estava no fim dele. De hoje em diante, a de hoje."""
+    if ate and ate < _hoje().isoformat():
+        lista = _posicoes_em(con, ate)
+        return sorted((p for p in lista if incluir_zeradas or p.quantidade > 0), key=lambda p: (-p.valor_atual, p.ticker))
     pos: dict[str, Posicao] = {}
     for _ in percorrer(con, pos):
         pass
@@ -111,6 +116,30 @@ def calcular(con, incluir_zeradas: bool = False) -> list[Posicao]:
             p.cotacao, p.data_cotacao, p.erro_cotacao = round(f["fechamento"] * 100), f["data"], None
     lista = [p for p in pos.values() if incluir_zeradas or p.quantidade > 0]
     return sorted(lista, key=lambda p: (-p.valor_atual, p.ticker))
+
+
+def _posicoes_em(con, dia: str) -> list[Posicao]:
+    """Posições no fim de um dia que já passou, com o mesmo preço que a evolução usa nesse dia: o último conhecido
+    até ele; antes do primeiro, o preço pago (aí `data_cotacao` fica vazia); sem preço nenhum, o custo."""
+    pos: dict[str, Posicao] = {}
+    pago: dict[str, int] = {}
+    for op, p in percorrer(con, pos, dia):
+        if op["preco"]:
+            pago[p.ticker] = op["preco"]
+    ultimo = {r[0]: r[1] for r in con.execute("SELECT ticker, MAX(data) FROM inv_precos_dia GROUP BY ticker")}
+    no_dia = {r["ticker"]: r for r in con.execute(
+        "SELECT ticker, MAX(data) AS data, fechamento * 100 AS preco FROM inv_precos_dia WHERE data <= ? GROUP BY ticker", (dia,))}
+    # a cotação guardada só conta quando é mais nova que todo o histórico
+    guardada = {r["ticker"]: r for r in con.execute(
+        "SELECT ticker, data, preco FROM inv_cotacoes WHERE preco > 0 AND data IS NOT NULL") if r["data"] > ultimo.get(r["ticker"], "")}
+    for p in pos.values():
+        c = guardada.get(p.ticker)
+        r = c if c is not None and c["data"] <= dia else no_dia.get(p.ticker)
+        if r is not None:
+            p.cotacao, p.data_cotacao = r["preco"], r["data"]
+        elif p.tipo != "Renda fixa" and (c is not None or p.ticker in ultimo):
+            p.cotacao = pago.get(p.ticker)
+    return list(pos.values())
 
 
 def totais(posicoes: list[Posicao]) -> dict:

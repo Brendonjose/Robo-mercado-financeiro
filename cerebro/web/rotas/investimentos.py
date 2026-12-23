@@ -19,6 +19,7 @@ from fastapi.responses import RedirectResponse
 from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira, cotacoes, dividendos, evolucao
 from cerebro.investimentos.banco import ErroCampo
+from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
@@ -26,7 +27,7 @@ from cerebro.investimentos.importar_planilha import texto_relatorio as texto_pla
 from cerebro.web import filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
-from cerebro.web.rotas.geral import precos_parados, provento_antigo
+from cerebro.web.rotas.geral import precos_parados
 from comum import pessoal_db
 from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
 

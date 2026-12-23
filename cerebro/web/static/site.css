@@ -655,6 +655,52 @@ fieldset.par { display: block; }
   .filtros-linha > .filtro-lista:last-child { grid-column: 1 / -1; }
 }
 
+/* ---------- relatórios ---------- */
+.abertura > .sub { color: var(--apoio); margin-top: 4px; }
+.escolher { display: grid; gap: 18px; margin-top: 18px; }
+.chips > legend:not(.so-leitor) { float: left; width: 100%; margin-bottom: 6px; padding: 0; font-size: 14px; font-weight: 500; }
+.escolher > .chips, .doze { display: grid; grid-template-columns: repeat(3, 1fr); }
+.doze { grid-template-columns: repeat(4, 1fr); }
+.doze > legend { grid-column: 1 / -1; }
+.escolher .chips span { min-height: 44px; padding: 0 6px; }
+.duas-datas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.duas-datas input { min-width: 0; padding: 9px 10px; font-size: 15px; }
+.escolher:has(.campo-erro:not(:empty)) .duas-datas input { border-color: var(--perda); box-shadow: 0 0 0 1px var(--perda); }
+.escolher .campo-erro:empty { display: none; }
+.escolher .campo-erro { margin-top: -8px; }
+/* a prévia é a primeira página do arquivo */
+.previa { padding: 0; overflow: hidden; }
+.previa[aria-busy="true"] { opacity: 1; }
+.previa[aria-busy="true"] .capa > * { opacity: .5; transition: opacity .15s .12s; }
+.previa > :not(.capa) { margin-left: 28px; margin-right: 28px; }
+.previa > .vazio { margin-top: 28px; }
+.previa > .nota:last-child { margin-bottom: 26px; }
+.previa > .acoes { margin-top: 20px; }
+.capa { background: var(--topo); color: var(--topo-texto); padding: 26px 28px 24px; }
+.capa h2 { font-weight: 700; font-size: 24px; line-height: 1.25; letter-spacing: -.015em; }
+.capa-sub { color: var(--topo-apoio); }
+.capa .topo-rotulo { margin-top: 18px; }
+.capa .topo-numero { font-size: clamp(38px, 11vw, 56px); overflow-wrap: anywhere; }
+.capa-numeros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; margin-top: 20px; }
+.capa .indicador { padding: 12px 0; border-top: 1px solid var(--topo-linha); }
+.capa .indicador-rotulo { color: var(--topo-apoio); }
+.capa .indicador-valor { font-size: 21px; }
+.capa .capa-falta { font-size: 15px; font-weight: 600; line-height: 1.75; letter-spacing: 0; }
+.capa-notas { margin-top: 16px; margin-bottom: 0; list-style: none; padding: 0; }
+.so-escondido { display: none; }
+.esconder .so-escondido { display: block; }
+@media (max-width: 639px) {
+  .abertura h1 { font-size: 26px; margin-top: 0; }
+  .previa { padding: 0; }
+  .previa > :not(.capa) { margin-left: 18px; margin-right: 18px; }
+  .previa > .vazio { margin-top: 18px; }
+  .previa > .nota:last-child { margin-bottom: 20px; }
+  .previa .botao { flex: 1 1 130px; padding: 0 12px; }
+  .capa { padding: 20px 18px 14px; }
+  .capa-numeros { grid-template-columns: 1fr; }
+  .capa .indicador { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; }
+}
+
 /* ==========================================================================================
    Página antiga (Robô), só para ficar legível até ser refeita. Some junto com a classe .antiga.
    ========================================================================================== */

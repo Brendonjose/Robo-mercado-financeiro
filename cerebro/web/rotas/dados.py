@@ -31,9 +31,9 @@ SITUACOES = {"atrasada": "Atrasadas", "a pagar": "A pagar", "paga": "Pagas"}
 PASSOS = {"dia": "Por dia", "mes": "Por mês", "ano": "Por ano"}
 SERIES = {"investido": "Investimentos", "total": "Investimentos + saldo", "liquido": "Total menos dívidas"}
 MEDIDAS = {"pct": "Em %", "valor": "Em R$"}
-NOMES_TIPO = {"FII": "Fundos imobiliários"}
+NOMES_TIPO = inv.NOMES_TIPO
 CORES_TIPO = {tipo: f"c{n}" for n, tipo in enumerate(inv.TIPOS_ATIVO, start=1)}
-NOTA_PREVISTO = "Estimativa, valor bruto. O mês é aproximado."
+NOTA_PREVISTO = dividendos.NOTA_PREVISTO
 
 
 @contextmanager

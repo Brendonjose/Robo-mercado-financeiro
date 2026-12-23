@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import date, datetime
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,11 +14,10 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from cerebro.financas import banco as fin
+from comum.datas import MESES, data_br, mes_e_ano
 from comum.dinheiro import brl
 
 PASTA = Path(__file__).resolve().parent
-MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
-         "novembro", "dezembro")
 
 # (chave, nome, ícone, endereços em ordem de preferência). Só aparece no menu a página que existe.
 MENU = [("inicio", "Início", "inicio", ("/",)),
@@ -53,16 +52,6 @@ ICONES = {
 
 
 # ---------------------------------------------------------------- textos
-def data_br(v) -> str:
-    """'2026-12-21' -> '21/12/2026'."""
-    if not v:
-        return "—"
-    if isinstance(v, (date, datetime)):
-        return v.strftime("%d/%m/%Y")
-    s = str(v)[:10]
-    return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" if len(s) == 10 and s[4] == "-" else s
-
-
 def _pct(v, sinal: bool = True) -> str:
     if v is None:
         return "—"
@@ -72,8 +61,7 @@ def _pct(v, sinal: bool = True) -> str:
 
 def mes_por_extenso(mes: str) -> str:
     """'2026-12' -> 'dezembro'; de outro ano, 'janeiro de 2027'."""
-    nome = MESES[int(mes[5:7]) - 1]
-    return nome if mes[:4] == fin.mes_atual()[:4] else f"{nome} de {mes[:4]}"
+    return MESES[int(mes[5:7]) - 1] if mes[:4] == fin.mes_atual()[:4] else mes_e_ano(mes)
 
 
 def dinheiro(centavos: int | None, sinal: bool = False, chave: str = "", de: str = "") -> Markup:

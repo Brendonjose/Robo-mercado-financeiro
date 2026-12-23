@@ -10,10 +10,10 @@ from fastapi import APIRouter, Request
 
 from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira, dividendos
+from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.web import filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
-from cerebro.web.rotas.geral import provento_antigo
 
 router = APIRouter()
 

@@ -93,6 +93,14 @@ def test_contas_e_gastos_no_navegador(con, endereco, tmp_path, monkeypatch):  # 
     _roteiro("navegador_contas.js", endereco, extrato)
 
 
+def test_relatorios_no_navegador(con, endereco):  # noqa: F811
+    _semear(con)
+    conta = fin.contas(con)[0]["id"]
+    fin.lancar(con, "2026-11-03", "Feira", 11_11, "despesa", conta)
+    fin.lancar(con, "2026-12-03", "Feira", 12_12, "despesa", conta)
+    _roteiro("navegador_relatorios.js", endereco)
+
+
 def test_investimentos_e_dividendos_no_navegador(con, endereco):  # noqa: F811
     for n in range(10):                             # AAAA3 rende mais, JJJJ3 perde; os dois últimos são FII
         ticker, tipo = f"{chr(65 + n) * 4}{'11' if n > 7 else '3'}", "FII" if n > 7 else "Ações"

@@ -14,7 +14,8 @@
    data-limpa="campo" em volta de um filtro: mudar esse filtro esvazia o outro campo.
    <button data-escolhe="ordem=valor-asc"> dentro do alvo põe o valor no campo do formulário e aplica.
    data-leva="#bloco" no link ou em volta do gráfico: depois do toque, a tela sobe até esse bloco.
-   data-se="chave" some quando o número não existe; data-so-se="p=datas" aparece só com esse filtro.
+   data-se="chave" some quando o número não existe; data-so-se="p=datas" (ou "tipo=mes|ano") aparece só
+     com esse filtro.
 
    O JSON vem de cerebro/web/rotas/dados.py, em centavos: aqui só se formata. Texto de dado entra
    sempre por textContent. */
@@ -506,7 +507,8 @@
   }
 
   const vezDaTroca = new Map();               // id do bloco -> número do último pedido
-  /** Refaz no servidor os blocos com data-troca (listas e tabelas) e põe no lugar dos velhos. */
+  /** Refaz no servidor os blocos com data-troca (listas e tabelas) e põe no lugar dos velhos. Com
+      data-troca="quieto", uma falha não escreve nada no bloco. */
   async function trocarBlocos(blocos) {
     if (!blocos.length) return;
     const vezes = new Map(blocos.map((b) => [b.id, (vezDaTroca.get(b.id) || 0) + 1]));
@@ -530,6 +532,7 @@
       // o bloco fica como estava: o título dele diz de quando é
       doPedido().forEach((b) => {
         b.removeAttribute('aria-busy');
+        if (b.dataset.troca === 'quieto') return;      // só um recado do formulário: quem avisa é o bloco maior
         b.querySelector(':scope > .frase-troca')?.remove();
         const p = avisoDeFalha('Não deu para atualizar esta lista.', () => trocarBlocos([b]));
         p.classList.add('frase-troca');
@@ -541,7 +544,7 @@
 
   function mostrarOpcionais(form) {
     form.querySelectorAll('[data-so-se]').forEach((x) => {
-      const [nome, valor] = x.dataset.soSe.split('='), liga = new FormData(form).get(nome) === valor;
+      const [nome, valores] = x.dataset.soSe.split('='), liga = valores.split('|').includes(new FormData(form).get(nome));
       x.hidden = !liga;
       x.querySelectorAll('input, select').forEach((c) => { c.disabled = !liga; });
     });
@@ -620,7 +623,8 @@
     espera = setTimeout(() => aplicar(e.target.form), 350);
   });
   document.addEventListener('submit', (e) => {
-    if (e.target.dataset.filtros === undefined) return;
+    // botão com endereço próprio (formaction), como os de baixar relatório: o navegador envia
+    if (e.target.dataset.filtros === undefined || e.submitter?.hasAttribute('formaction')) return;
     e.preventDefault();
     aplicar(e.target);
   });

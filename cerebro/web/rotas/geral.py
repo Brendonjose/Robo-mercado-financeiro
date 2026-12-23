@@ -12,21 +12,15 @@ from fastapi import APIRouter, Request
 from cerebro.financas import apagar, banco as fin
 from cerebro.financas import resumo as res_fin
 from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.web import filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
 
 router = APIRouter()
 
-DIAS_PROVENTO_ANTIGO = 45
 DIAS_PRECO_PARADO = 5           # fim de semana mais feriado não é preço parado
 ITENS_A_VISTA = 6               # contas mostradas antes do "ver as outras"
-
-
-def provento_antigo(con, hoje: date) -> str | None:
-    """Data do último provento lançado, só quando ela está velha."""
-    ultimo = dividendos.ultimo_lancado(con)
-    return ultimo if ultimo and (hoje - date.fromisoformat(ultimo[:10])).days > DIAS_PROVENTO_ANTIGO else None
 
 
 def precos_parados(posicoes, hoje: date) -> dict | None:

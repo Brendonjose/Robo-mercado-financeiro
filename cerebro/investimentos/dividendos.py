@@ -19,6 +19,8 @@ from cerebro.financas.banco import somar_meses
 from cerebro.investimentos import banco, carteira
 
 DIAS_ATE_PAGAR = 60     # entre a data-com e o pagamento a pessoa pode ter vendido as cotas
+DIAS_PROVENTO_ANTIGO = 45
+NOTA_PREVISTO = "Estimativa, valor bruto. O mês é aproximado."
 
 
 def _mes_de(hoje: date | str | None) -> str:
@@ -44,6 +46,12 @@ def ultimo_lancado(con) -> str | None:
     """Data do último provento lançado (a tela avisa quando ela está velha)."""
     banco.criar_tabelas(con)
     return con.execute("SELECT MAX(data) FROM inv_proventos").fetchone()[0]
+
+
+def provento_antigo(con, hoje: date) -> str | None:
+    """Data do último provento lançado, só quando ela está velha."""
+    ultimo = ultimo_lancado(con)
+    return ultimo if ultimo and (hoje - date.fromisoformat(ultimo[:10])).days > DIAS_PROVENTO_ANTIGO else None
 
 
 def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]:

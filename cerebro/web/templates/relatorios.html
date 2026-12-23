@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% block titulo %}Relatórios{% endblock %}
+{% block classe %}{% endblock %}
+
+{% macro da_capa(rotulo, centavos, nota='') %}
+<div class="indicador">
+  <p class="indicador-rotulo">{{ rotulo }}</p>
+  {% if centavos is none %}<p class="indicador-valor capa-falta">{{ sem_registro }}</p>
+  {% else %}<p class="indicador-valor">{{ centavos|dinheiro }}</p>{% endif %}
+  {% if nota %}<p class="indicador-nota">{{ nota }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% block conteudo %}
+<div class="abertura">
+  <h1>Relatórios</h1>
+  <p class="sub">Um arquivo com tudo do período: contas, gastos, carteira e dividendos.</p>
+</div>
+<div class="grade relatorios">
+  {% call p.bloco('De quando', '', 'larga-5 ao-alto', 'periodo') %}
+  <form class="escolher" id="escolher" action="/relatorios" data-filtros="#periodo, #previa">
+    {{ p.chips('tipo', tipos, e.tipo, 'Tipo de período') }}
+    <div data-so-se="tipo=mes"{% if e.tipo != 'mes' %} hidden{% endif %}>
+      <fieldset class="chips doze"><legend>Mês</legend>
+        {% for n, nome in meses %}<label><input type="radio" name="mes" value="{{ n }}" aria-label="{{ nomes_meses[n - 1]|capitalize }}"{% if n == e.mes %} checked{% endif %}><span>{{ nome|capitalize }}</span></label>{% endfor %}
+      </fieldset>
+    </div>
+    <label class="campo" data-so-se="tipo=mes|ano"{% if e.tipo == 'datas' %} hidden{% endif %}><span>Ano</span>
+      <select name="ano">{% for a in anos %}<option{% if a == e.ano %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    <div class="duas-datas" data-so-se="tipo=datas"{% if e.tipo != 'datas' %} hidden{% endif %}>
+      <label class="campo"><span>De</span><input type="date" name="de" value="{{ e.de }}" min="2000-01-01" max="2100-12-31" aria-describedby="erro-datas"></label>
+      <label class="campo"><span>Até</span><input type="date" name="ate" value="{{ e.ate }}" min="2000-01-01" max="2100-12-31" aria-describedby="erro-datas"></label>
+    </div>
+    <p class="campo-erro" id="erro-datas" data-troca="quieto" role="alert">{{ e.erro }}</p>
+    <button class="so-leitor" tabindex="-1">Ver os números</button>
+  </form>
+  <p class="acao"><a class="botao secundario" data-filtro href="{{ mes_passado }}">Mês passado</a></p>
+  {% endcall %}
+
+  <section class="bloco larga-7 previa" id="previa" data-bloco data-troca aria-label="Números principais do relatório">
+    {% if previa %}{% set r, quando = previa.resumo, previa.periodo %}
+    <div class="capa">
+      <h2>{{ quando.titulo }}</h2>
+      {% if quando.subtitulo %}<p class="capa-sub">{{ quando.subtitulo }}</p>{% endif %}
+      <p class="topo-rotulo">Gastou</p>
+      <p class="topo-numero">{{ r.gastou|dinheiro }}</p>
+      <div class="capa-numeros">
+        {{ da_capa('Recebeu', r.recebeu) }}
+        {{ da_capa('Sobrou' if r.sobrou >= 0 else 'Gastou a mais', r.sobrou|abs) }}
+        {{ da_capa('Dividendos recebidos', r.dividendos) }}
+        {{ da_capa('Patrimônio investido', r.investido) }}
+        {{ da_capa('Dívida', r.divida) }}
+        {{ da_capa('Saldo nas contas', r.saldo) }}
+      </div>
+    </div>
+    {% if not tem_dado %}<p class="nota">Ainda não há nada lançado. O arquivo sai, mas vazio.</p>{% endif %}
+    {% if previa.notas %}<ul class="pontos capa-notas">{% for n in previa.notas %}<li>{{ n|com_valores }}</li>{% endfor %}</ul>{% endif %}
+    <p class="nota so-escondido">Os valores estão escondidos só aqui na tela. Nos arquivos eles aparecem.</p>
+    {% else %}
+    <div class="vazio"><p>{{ 'Corrija as datas para ver os números e baixar o relatório.' if e.tipo == 'datas' else e.erro }}</p></div>
+    {% endif %}
+    <div class="acoes">
+      <button class="botao" form="escolher" formaction="/relatorios/baixar" name="formato" value="pdf"{% if not previa %} disabled{% endif %}>Baixar em PDF</button>
+      <button class="botao" form="escolher" formaction="/relatorios/baixar" name="formato" value="xlsx"{% if not previa %} disabled{% endif %}>Baixar em Excel</button>
+    </div>
+    <p class="nota">PDF para ler no celular e imprimir. Excel para filtrar e fazer contas.</p>
+  </section>
+</div>
+{% endblock %}
