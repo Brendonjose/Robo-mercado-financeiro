@@ -283,3 +283,61 @@ def test_cotacao_velha_aparece_com_a_data(con, dia, avisa):
     achou = [f for f in metas.medir(con, HOJE)["faltam"] if "Cotação antiga" in f]
     assert bool(achou) is avisa
     assert not avisa or "AAAA3 (30/05/2026)" in achou[0]
+
+
+# um pagamento por mês, de 15/06/2025 a 15/05/2026; os de até 11/04/2026 já deveriam ter caído na conta
+MESES = [f"2025-{m:02d}-15" for m in range(6, 13)] + [f"2026-{m:02d}-15" for m in range(1, 6)]
+
+
+@pytest.mark.parametrize("parte, lancados, conhecido", [
+    (1.0, MESES, True), (0.85, MESES, True), (0.825, MESES, True),      # JCP chega sem o imposto
+    (1.0, MESES[:6], False), (1.0, [], False)])
+def test_proventos_lancados_comparados_com_os_pagos(con, parte, lancados, conhecido):
+    _um_ano(con)
+    _pagou(con, "AAAA3", {d: 0.10 for d in MESES})
+    for d in lancados:
+        _provento(con, d, "AAAA3", int(1000 * parte))
+    m = metas.medir(con, HOJE)
+    avisos = [f for f in m["faltam"] if "Movimentação" in f]
+    assert (m["crescimento_12m"] is not None) is (m["parte_dividendo"] is not None) is conhecido
+    assert m["parte_preco"] == pytest.approx(0.10)
+    assert len(avisos) == (0 if conhecido else 1)
+    assert not [f for f in m["faltam"] if f not in avisos]          # um aviso só, sem repetir
+
+
+def test_centavo_arredondado_nao_vira_falta(con):
+    _um_ano(con, cotas=1)
+    _pagou(con, "AAAA3", {d: 0.024 for d in MESES})                  # 2,4 centavos, líquido 1,98: cai 1
+    for d in MESES:
+        _provento(con, d, "AAAA3", 1)
+    assert metas.medir(con, HOJE)["crescimento_12m"] is not None
+
+
+def test_comparacao_usa_as_cotas_de_cada_data(con):
+    _um_ano(con, antes=20.0)
+    _pagou(con, "AAAA3", {"2025-07-15": 0.10, "2026-01-15": 0.10})  # Yahoo já fala na cota de hoje
+    _compra(con, "2025-12-12", "AAAA3", 100, 0)
+    _evento(con, "AAAA3", "2025-12-10", 2)
+    _compra(con, "2026-02-10", "AAAA3", 800, 1100)                  # não tinha estas cotas nos pagamentos
+    _provento(con, "2025-07-20", "AAAA3", 2000)
+    _provento(con, "2026-01-20", "AAAA3", 2000)
+    assert metas.medir(con, HOJE)["crescimento_12m"] is not None
+    con.execute("DELETE FROM inv_proventos WHERE data = '2026-01-20'")
+    con.commit()
+    assert metas.medir(con, HOJE)["crescimento_12m"] is None        # 100 cotas antigas = 200 de hoje: metade
+
+
+def test_bdr_tem_mais_imposto_la_fora(con):
+    _compra(con, "2025-01-10", "AAAA34", 100, 1000, "BDR")
+    _precos(con, "AAAA34", {"2025-06-10": 10.0, HOJE: 11.0})
+    _pagou(con, "AAAA34", {"2025-12-15": 1.0})
+    _provento(con, "2026-01-15", "AAAA34", 6700)
+    assert metas.medir(con, HOJE)["crescimento_12m"] is not None
+
+
+def test_aviso_unico_cita_ate_5_ativos(con):
+    for letra in "ABCDEFG":
+        _um_ano(con, f"AAA{letra}3")
+        _pagou(con, f"AAA{letra}3", {"2025-12-15": 0.10})
+    avisos = [f for f in metas.medir(con, HOJE)["faltam"] if "Movimentação" in f]
+    assert len(avisos) == 1 and avisos[0].count("AAA") == 5 and "mais 2" in avisos[0]
