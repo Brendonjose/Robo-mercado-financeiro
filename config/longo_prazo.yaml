@@ -55,3 +55,13 @@ negociacao:
   pregoes_media: 60
   pregoes_min: 20                # com menos pregões guardados que isso, a média não vale
   dias_parado_max: 7             # dias corridos sem negócio: o código pode ter mudado ou estar suspenso
+
+# Dados velhos ou absurdos não entram nas contas: ficam "sem dado"
+indicadores:
+  balanco_meses_max: 12          # balanço mais velho que isso não fala dos últimos 12 meses
+  cota_meses_max: 5              # informe mensal do FII
+  busca_dias_max: 45             # última resposta do Yahoo (dividendos e desdobramentos)
+  pvp_fii_min: 0.1               # preço ÷ valor patrimonial fora da faixa: o dado deve estar na escala errada
+  pvp_fii_max: 5
+  pvp_acao_min: 0.02
+  pvp_acao_max: 50

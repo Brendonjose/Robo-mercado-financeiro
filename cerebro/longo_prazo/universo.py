@@ -41,8 +41,13 @@ CREATE TABLE IF NOT EXISTS lp_dividendos (
     ticker TEXT, data TEXT,             -- data-com
     valor REAL,                         -- por papel, na quantidade de hoje (desdobramento já descontado)
     PRIMARY KEY (ticker, data));
+CREATE TABLE IF NOT EXISTS lp_desdobramentos (
+    ticker TEXT, data TEXT,
+    fator REAL NOT NULL CHECK (fator > 0),  -- papéis novos por antigo: 2 = 1 virou 2; 0,1 = 10 viraram 1
+    PRIMARY KEY (ticker, data));
 CREATE TABLE IF NOT EXISTS lp_dividendos_busca (
     ticker TEXT PRIMARY KEY,            -- está aqui e não tem dividendo = não pagou; fora daqui = sem dado
+                                        -- (vale igual para os desdobramentos: é a mesma busca)
     ultima_ok TEXT NOT NULL);
 """
 
@@ -193,7 +198,7 @@ def papeis(con: sqlite3.Connection, da_carteira: Iterable[str] = ()) -> list[Pap
 
 def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar: Busca = buscar_yahoo,
                          pausa: float = 0.3) -> dict:
-    """Pagamentos por papel dos 5 últimos anos fechados e do atual.
+    """Pagamentos por papel e desdobramentos dos 5 últimos anos fechados e do atual.
 
     Devolve {"ok": n, "falhou": [tickers sem atualizar], "fonte_fora": bool}. Depois de 10 falhas
     seguidas para e marca fonte_fora; os dados antigos ficam.
@@ -214,6 +219,9 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
                 con.execute("DELETE FROM lp_dividendos WHERE ticker = ?", (ticker,))
                 con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)",
                                 [(ticker, d, v) for d, v in r["dividendos"]])
+                con.execute("DELETE FROM lp_desdobramentos WHERE ticker = ?", (ticker,))
+                con.executemany("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)",
+                                [(ticker, d, f) for d, f in r["desdobramentos"]])
                 con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, hoje.isoformat()))
             ok, seguidas = ok + 1, 0
         except Exception as e:          # rede e yfinance levantam vários tipos de erro

@@ -233,6 +233,27 @@ def test_falha_depois_de_ter_dados_mantem_os_antigos(con):
     assert dividendos(con, "AAAA3") == [("2026-05-04", 0.5)]
 
 
+def desdobramentos(con, ticker):
+    return [tuple(r) for r in con.execute("SELECT data, fator FROM lp_desdobramentos WHERE ticker=? ORDER BY data", (ticker,))]
+
+
+def test_desdobramentos_trocam_junto_com_os_dividendos(con):
+    respostas = [{**resposta(), "desdobramentos": [("2026-05-04", 2.0), ("2026-06-01", 0.1)]},
+                 {**resposta(), "desdobramentos": [("2026-05-04", 4.0)]}]
+    for r in respostas:
+        universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: r, pausa=0)
+        assert desdobramentos(con, "AAAA3") == r["desdobramentos"]
+    universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: {**resposta(), "precos": []}, pausa=0)
+    assert desdobramentos(con, "AAAA3") == [("2026-05-04", 4.0)]        # falhou: fica o que havia
+
+
+def test_desdobramento_ilegivel_nao_troca_nem_os_dividendos(con):
+    universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: resposta(("2026-05-04", 0.5)), pausa=0)
+    ruim = {**resposta(("2026-05-04", 0.25)), "desdobramentos": [("2026-06-01", None)]}
+    assert universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: ruim, pausa=0)["falhou"] == ["AAAA3"]
+    assert dividendos(con, "AAAA3") == [("2026-05-04", 0.5)]
+
+
 def test_busca_cobre_5_anos_fechados_e_espera_entre_os_papeis(con, monkeypatch):
     pausas, desde = [], []
     monkeypatch.setattr(universo.time, "sleep", pausas.append)

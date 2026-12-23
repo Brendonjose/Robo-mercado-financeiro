@@ -10,18 +10,33 @@ from __future__ import annotations
 import calendar
 import math
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING
+
+from comum import config
 
 if TYPE_CHECKING:
     from cerebro.longo_prazo.universo import Papel
 
 ANOS = 5
-BALANCO_MESES_MAX = 12          # balanço mais velho que isso não fala dos últimos 12 meses
-COTA_MESES_MAX = 5              # idem para o informe mensal do FII
-PVP_PLAUSIVEL_FII = (0.3, 3)    # fora disso a cota deve ter sido desdobrada e a CVM ainda não mostra
-PVP_PLAUSIVEL_ACAO = (0.02, 50)     # fora disso a quantidade de ações deve estar mil vezes errada (CBAV3)
+LIMITES = ("balanco_meses_max", "cota_meses_max", "busca_dias_max",
+           "pvp_fii_min", "pvp_fii_max", "pvp_acao_min", "pvp_acao_max")
+
+
+def carregar_limites(pasta=None) -> dict:
+    """Seção `indicadores` de config/longo_prazo.yaml: idade máxima dos dados e faixas plausíveis."""
+    limites = config._ler_yaml(pasta or config.PASTA_CONFIG, "longo_prazo.yaml").get("indicadores")
+    limites = limites if isinstance(limites, dict) else {}
+    ruins = [c for c in LIMITES if type(limites.get(c)) not in (int, float) or not limites[c] > 0]
+    if ruins:
+        raise config.ErroConfiguracao(
+            f"longo_prazo.yaml: em indicadores, precisa ser número maior que zero: {', '.join(ruins)}")
+    for tipo in ("fii", "acao"):
+        if limites[f"pvp_{tipo}_min"] >= limites[f"pvp_{tipo}_max"]:
+            raise config.ErroConfiguracao(
+                f"longo_prazo.yaml: em indicadores, pvp_{tipo}_min precisa ser menor que pvp_{tipo}_max")
+    return limites
 
 
 @dataclass(frozen=True)
@@ -96,8 +111,8 @@ def _um_ano_antes(dia: date) -> date:
 class _Balancos:
     """Balanços de uma empresa até hoje. `fim` é a data do mais novo, mesmo que velho demais para usar."""
 
-    def __init__(self, con: sqlite3.Connection, cnpj: str | None, hoje: date):
-        self.linhas = {(_mes(r["fim"]), r["meses"]): r for r in con.execute(
+    def __init__(self, con: sqlite3.Connection, cnpj: str | None, hoje: date, meses_max: float):
+        self.linhas = {(_mes(r["fim"]), r["meses"]): _sem_zeros_de_enfeite(r) for r in con.execute(
             "SELECT * FROM lp_balancos WHERE cnpj = ? AND fim <= ? ORDER BY fim", (cnpj, hoje.isoformat()))}
         self.mes = max((mes for mes, _ in self.linhas), default=None)
         self.novo = self.ano = None         # o balanço mais novo e o último ano fechado antes dele
@@ -106,7 +121,7 @@ class _Balancos:
             return
         novo = self.linhas[max(c for c in self.linhas if c[0] == self.mes)]
         self.fim = novo["fim"]
-        if _mes(hoje.isoformat()) - self.mes > BALANCO_MESES_MAX:
+        if _mes(hoje.isoformat()) - self.mes > meses_max:
             return
         self.novo = novo
         anos = [mes for mes, meses in self.linhas if meses == 12]
@@ -114,17 +129,18 @@ class _Balancos:
             self.ano = max(anos)
 
     def em_12_meses(self, conta) -> float | None:
-        """Ano fechado + acumulado atual - mesmo acumulado do ano anterior.
+        """Ano fechado + acumulado atual - mesmo acumulado do ano anterior. Faltando um deles, None.
 
-        Sem os dois acumulados, vale o ano fechado."""
+        O ano fechado só vale sozinho quando é o próprio balanço mais novo."""
         if self.ano is None:
             return None
-        fechado, decorridos = conta(self.linhas[self.ano, 12]), self.mes - self.ano
-        atual, anterior = (self.linhas.get((mes, decorridos)) for mes in (self.mes, self.mes - 12))
-        if fechado is None or atual is None or anterior is None:
-            return fechado
-        atual, anterior = conta(atual), conta(anterior)
-        return fechado if atual is None or anterior is None else fechado + atual - anterior
+        periodos, decorridos = [(self.ano, 12)], self.mes - self.ano
+        if decorridos:
+            periodos += [(self.mes, decorridos), (self.mes - 12, decorridos)]
+        valores = [conta(self.linhas[p]) if p in self.linhas else None for p in periodos]
+        if None in valores:
+            return None
+        return valores[0] + valores[1] - valores[2] if decorridos else valores[0]
 
     def lucros_anuais(self) -> tuple[float, ...]:
         """Anos fechados seguidos, do mais antigo ao mais novo; para no primeiro ano sem dado."""
@@ -138,39 +154,85 @@ class _Balancos:
         return tuple(reversed(lucros))
 
 
-def _lucro(balanco: sqlite3.Row) -> float | None:
+def _sem_zeros_de_enfeite(balanco: sqlite3.Row) -> dict:
+    """Há empresa que entrega o período todo zerado (GPAR3, 09/2026): é campo não preenchido, não é zero."""
+    b = dict(balanco)
+    for campos, sinais in ((("lucro", "ebit", "depreciacao", "receita"), ("lucro", "ebit", "receita")),
+                           (("patrimonio", "divida_bruta", "caixa"),) * 2):
+        if not any(b[c] for c in sinais):
+            b |= dict.fromkeys(campos)
+    return b
+
+
+def _lucro(balanco: dict) -> float | None:
     return balanco["lucro"]
 
 
-def _ebitda(balanco: sqlite3.Row) -> float | None:
+def _ebitda(balanco: dict) -> float | None:
     """A depreciação vem negativa. Zero ou positiva é preenchimento errado: a conta sairia menor do que é."""
     ebit, depreciacao = balanco["ebit"], balanco["depreciacao"]
     return None if ebit is None or depreciacao is None or depreciacao >= 0 else ebit - depreciacao
 
 
-def _divida_liquida(balanco: sqlite3.Row) -> float | None:
+def _divida_liquida(balanco: dict) -> float | None:
     divida, caixa = balanco["divida_bruta"], balanco["caixa"]
     return None if divida is None or caixa is None else divida - caixa
 
 
-def _acoes(con: sqlite3.Connection, cnpj: str | None, fim: str | None) -> float | None:
-    """Quantidade de ações do próprio balanço: a de outra data pode ser de antes de um desdobramento."""
-    linha = con.execute("SELECT quantidade FROM lp_acoes WHERE cnpj = ? AND fim = ?", (cnpj, fim)).fetchone()
-    return linha[0] if linha and linha[0] and linha[0] > 0 else None
+# ---------- desdobramentos ----------
+
+def _na_quantidade_de_hoje(quantidade: float, anterior: float | None, desdobramentos: list[tuple[str, float]],
+                           fim_anterior: str | None, fim: str) -> float | None:
+    """Aplica à quantidade informada em `fim` os desdobramentos de depois dela. None = não dá para saber.
+
+    A empresa às vezes já informa a quantidade nova. Quem diz é a comparação com o período anterior:
+    ou ela não mudou (falta aplicar), ou mudou pelo fator (já aplicado)."""
+    depois = [f for d, f in desdobramentos if d > fim]
+    if not depois:
+        return quantidade
+    if not anterior:
+        return None
+    total = math.prod(depois)
+    # quanto a quantidade pode já ter mudado: nada, só o 1º desdobramento, os dois primeiros...
+    possiveis = {round(math.prod(depois[:n]), 9) for n in range(len(depois) + 1)}
+    if len(possiveis) == 1:
+        return quantidade
+    esperada = anterior * math.prod(f for d, f in desdobramentos if fim_anterior < d <= fim)
+    distancias = sorted((abs(math.log(quantidade / esperada / p)), p) for p in possiveis)
+    (perto, aplicado), (longe, _) = distancias[:2]
+    return quantidade * total / aplicado if perto <= longe / 3 else None
+
+
+def _acoes(con: sqlite3.Connection, cnpj: str | None, fim: str, desdobramentos: list) -> float | None:
+    """Quantidade de ações do próprio balanço (a de outra data não serve), na quantidade de hoje."""
+    linhas = con.execute("SELECT fim, quantidade FROM lp_acoes WHERE cnpj = ? AND fim <= ? AND "
+                         "(quantidade > 0 OR fim = ?) ORDER BY fim DESC LIMIT 2", (cnpj, fim, fim)).fetchall()
+    if not linhas or linhas[0]["fim"] != fim or not linhas[0]["quantidade"] or linhas[0]["quantidade"] < 0:
+        return None
+    fim_anterior, anterior = linhas[1] if len(linhas) > 1 else (None, None)
+    return _na_quantidade_de_hoje(linhas[0]["quantidade"], anterior, desdobramentos, fim_anterior, fim)
 
 
 # ---------- dividendos ----------
 
 class _Dividendos:
-    """Pagamentos por papel. As contas param no dia da última busca: depois dele não se sabe se pagou."""
+    """Pagamentos por papel e desdobramentos, que vêm da mesma busca.
 
-    def __init__(self, con: sqlite3.Connection, ticker: str, hoje: date):
+    As contas param no dia da última busca: depois dele não se sabe se pagou.
+    Busca velha demais vale como não feita."""
+
+    def __init__(self, con: sqlite3.Connection, ticker: str, hoje: date, dias_max: float):
         busca = con.execute("SELECT ultima_ok FROM lp_dividendos_busca WHERE ticker = ?", (ticker,)).fetchone()
+        if busca and (hoje - date.fromisoformat(busca[0][:10])).days > dias_max:
+            busca = None
         self.buscou = busca is not None
         self.ate = min(hoje, date.fromisoformat(busca[0][:10])) if busca else hoje
         self.anos = range(self.ate.year - ANOS, self.ate.year)          # os 5 últimos anos fechados
         self.pagos = con.execute("SELECT data, valor FROM lp_dividendos WHERE ticker = ? AND data <= ? ORDER BY data",
                                  (ticker, self.ate.isoformat())).fetchall() if busca else []
+        self.desdobramentos = [tuple(r) for r in con.execute(
+            "SELECT data, fator FROM lp_desdobramentos WHERE ticker = ? AND data <= ? ORDER BY data",
+            (ticker, hoje.isoformat()))]
 
     def no_ano(self, ano: int) -> float | None:
         return sum(v for d, v in self.pagos if d[:4] == str(ano)) if self.buscou else None
@@ -199,47 +261,66 @@ def _contas_do_fii(pagamentos: _Dividendos, preco: float | None) -> dict:
 
 # ---------- papel ----------
 
-def _valor_patrimonial(con: sqlite3.Connection, cnpj: str | None, preco: float | None, hoje: date) -> dict:
+def _ultimo_dia(mes: str) -> str:
+    return f"{mes}-{calendar.monthrange(int(mes[:4]), int(mes[5:7]))[1]}"
+
+
+def _valor_patrimonial(con: sqlite3.Connection, papel: Papel, pagamentos: _Dividendos, hoje: date,
+                       limites: dict) -> dict:
     """Preço ÷ valor patrimonial da cota do mês mais novo informado à CVM."""
-    linha = con.execute("SELECT mes, vp_cota FROM lp_fii_mes WHERE cnpj = ? AND vp_cota > 0 AND mes <= ? "
-                        "ORDER BY mes DESC LIMIT 1", (cnpj, hoje.isoformat()[:7])).fetchone()
-    if linha is None:
+    linhas = con.execute("SELECT mes, vp_cota FROM lp_fii_mes WHERE cnpj = ? AND vp_cota > 0 AND mes <= ? "
+                         "ORDER BY mes DESC LIMIT 2", (papel.cnpj, hoje.isoformat()[:7])).fetchall()
+    if not linhas:
         return {}
-    ano, mes = int(linha["mes"][:4]), int(linha["mes"][5:7])
-    pvp = _dividir(preco, linha["vp_cota"])
-    if pvp is not None and (_mes(hoje.isoformat()) - _mes(linha["mes"]) > COTA_MESES_MAX
-                            or not PVP_PLAUSIVEL_FII[0] <= pvp <= PVP_PLAUSIVEL_FII[1]):
+    (mes, vp), (mes_anterior, vp_anterior) = linhas[0], linhas[1] if len(linhas) > 1 else (None, None)
+    fim = _ultimo_dia(mes)
+    pvp = None
+    if pagamentos.buscou and _mes(hoje.isoformat()) - _mes(mes) <= limites["cota_meses_max"]:
+        # o valor da cota anda ao contrário da quantidade: 1 ÷ valor = cotas por real de patrimônio.
+        # (as cotas emitidas não servem para comparar: mudam também quando o fundo capta dinheiro)
+        cotas_por_real = _na_quantidade_de_hoje(
+            1 / vp, 1 / vp_anterior if vp_anterior else None, pagamentos.desdobramentos,
+            _ultimo_dia(mes_anterior) if mes_anterior else None, fim)
+        pvp = None if papel.preco is None or cotas_por_real is None else papel.preco * cotas_por_real
+    if pvp is not None and not limites["pvp_fii_min"] <= pvp <= limites["pvp_fii_max"]:
         pvp = None
-    return {"pvp": pvp, "data_balanco": f"{linha['mes']}-{calendar.monthrange(ano, mes)[1]}"}
+    return {"pvp": pvp, "data_balanco": fim}
 
 
-def _bazin_do_papel(balancos: _Balancos, pagamentos: _Dividendos) -> float | None:
-    """Ano sem pagamento vale zero, mas só se a empresa já tinha capital aberto: a prova é ter pago
-    ou entregado balanço próprio (versao > 0) até o fim do primeiro ano."""
+def _bazin_do_papel(con: sqlite3.Connection, balancos: _Balancos,
+                    pagamentos: _Dividendos) -> tuple[float | None, bool]:
+    """(Bazin, se ele não se aplica). Ano sem pagamento vale zero só se a empresa já era aberta.
+
+    Já era: pagou ou entregou balanço próprio (versao > 0) até o fim do primeiro ano.
+    Não era (o Bazin não se aplica): não fez nada disso, e os balanços daquele ano foram carregados,
+    porque há os de outras empresas. Sem esses balanços não se sabe: None, e não é "não se aplica"."""
     if not pagamentos.buscou:
-        return None
-    por_ano = [pagamentos.no_ano(ano) for ano in pagamentos.anos]
-    primeiro = _mes(f"{pagamentos.anos[0]}-12")
-    if not por_ano[0] and not any(mes <= primeiro and r["versao"] > 0 for (mes, _), r in balancos.linhas.items()):
-        return None
-    return bazin(por_ano)
+        return None, False
+    por_ano, ano = [pagamentos.no_ano(a) for a in pagamentos.anos], pagamentos.anos[0]
+    if por_ano[0] or any(mes <= _mes(f"{ano}-12") and r["versao"] > 0 for (mes, _), r in balancos.linhas.items()):
+        return bazin(por_ano), False
+    ano_carregado = con.execute("SELECT 1 FROM lp_balancos WHERE versao > 0 AND fim BETWEEN ? AND ? LIMIT 1",
+                                (f"{ano}-01-01", f"{ano}-12-31")).fetchone()
+    return None, ano_carregado is not None
 
 
-def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, pagamentos: _Dividendos) -> dict:
+def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, pagamentos: _Dividendos,
+                    limites: dict) -> dict:
     lucro, novo = balancos.em_12_meses(_lucro), balancos.novo
     patrimonio = novo["patrimonio"] if novo else None
-    acoes = _acoes(con, papel.cnpj, novo["fim"]) if novo else None
+    # sem resposta do Yahoo não se sabe se desdobrou depois do balanço
+    acoes = _acoes(con, papel.cnpj, novo["fim"], pagamentos.desdobramentos) if novo and pagamentos.buscou else None
     por_papel = papel.acoes_por_papel / acoes if papel.acoes_por_papel and acoes else None
     if por_papel and papel.preco and patrimonio:
-        minimo, maximo = PVP_PLAUSIVEL_ACAO
-        if not minimo <= papel.preco / abs(patrimonio * por_papel) <= maximo:
-            por_papel = None
+        pvp = papel.preco / abs(patrimonio * por_papel)
+        if not limites["pvp_acao_min"] <= pvp <= limites["pvp_acao_max"]:
+            por_papel = None        # quantidade de ações mil vezes errada (CBAV3)
     lpa = None if lucro is None or por_papel is None else lucro * por_papel
     vpa = None if patrimonio is None or por_papel is None else patrimonio * por_papel
     dividendo = pagamentos.em_12_meses()
-    preco_bazin, preco_graham = _bazin_do_papel(balancos, pagamentos), graham(lpa, vpa)
-    # um dos dois pode não existir (prejuízo, empresa nova); se falta DADO, a média sairia torta
-    completo = lpa is not None and vpa is not None and pagamentos.buscou
+    (preco_bazin, bazin_nao_se_aplica), preco_graham = _bazin_do_papel(con, balancos, pagamentos), graham(lpa, vpa)
+    # um só vale sozinho se o outro não se aplica (prejuízo, empresa nova); se falta DADO, a média sairia torta
+    completo = lpa is not None and vpa is not None and (preco_bazin is not None or bazin_nao_se_aplica)
     contas = {
         "dy_12m": _dividir(dividendo, papel.preco), "payout": _dividir(dividendo, lpa),
         "roe": _dividir(lucro, patrimonio), "lucro_12m": lucro, "lucros_anuais": balancos.lucros_anuais(),
@@ -253,12 +334,18 @@ def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, 
     return contas
 
 
-def calcular(con: sqlite3.Connection, papel: Papel, hoje: date) -> Indicadores:
-    pagamentos = _Dividendos(con, papel.ticker, hoje)
+def calcular(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict | None = None) -> Indicadores:
+    """Quem calcula muitos papéis passa `limites` (carregar_limites) para não reler o yaml a cada um."""
+    limites = limites or carregar_limites()
+    pagamentos = _Dividendos(con, papel.ticker, hoje, limites["busca_dias_max"])
+    if papel.data_preco and any(d > papel.data_preco for d, _ in pagamentos.desdobramentos):
+        papel = replace(papel, preco=None)      # preço de antes do desdobramento: espera o próximo pregão
     if papel.tipo == "fii":
-        contas = _contas_do_fii(pagamentos, papel.preco) | _valor_patrimonial(con, papel.cnpj, papel.preco, hoje)
+        contas = _contas_do_fii(pagamentos, papel.preco) | _valor_patrimonial(
+            con, papel, pagamentos, hoje, limites)
     else:
-        contas = _contas_da_acao(con, papel, _Balancos(con, papel.cnpj, hoje), pagamentos)
+        balancos = _Balancos(con, papel.cnpj, hoje, limites["balanco_meses_max"])
+        contas = _contas_da_acao(con, papel, balancos, pagamentos, limites)
     cadastro = con.execute("SELECT recuperacao_judicial FROM lp_empresas WHERE cnpj = ?", (papel.cnpj,)).fetchone()
     return Indicadores(
         ticker=papel.ticker, tipo=papel.tipo, preco=papel.preco, volume_medio=papel.volume_medio,
@@ -266,10 +353,12 @@ def calcular(con: sqlite3.Connection, papel: Papel, hoje: date) -> Indicadores:
         recuperacao_judicial=bool(cadastro and cadastro[0]), **contas)
 
 
-def historico(con: sqlite3.Connection, papel: Papel, hoje: date) -> list[dict]:
+def historico(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict | None = None) -> list[dict]:
     """Os 5 últimos anos fechados, do mais antigo ao mais novo. Dividendo por papel; o resto é da empresa."""
-    pagamentos = _Dividendos(con, papel.ticker, hoje)
-    anuais = {(mes - 1) // 12: r for (mes, meses), r in _Balancos(con, papel.cnpj, hoje).linhas.items() if meses == 12}
+    limites = limites or carregar_limites()
+    pagamentos = _Dividendos(con, papel.ticker, hoje, limites["busca_dias_max"])
+    balancos = _Balancos(con, papel.cnpj, hoje, limites["balanco_meses_max"])
+    anuais = {(mes - 1) // 12: r for (mes, meses), r in balancos.linhas.items() if meses == 12}
     linhas = []
     for ano in pagamentos.anos:
         r = anuais.get(ano)

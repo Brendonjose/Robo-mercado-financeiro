@@ -3,9 +3,11 @@
 from datetime import date
 
 import pytest
+import yaml
 
 from cerebro.longo_prazo import indicadores, mercado, universo
 from cerebro.longo_prazo.indicadores import bazin, calcular, graham, historico, media_dos_que_existem
+from comum.config import PASTA_CONFIG, ErroConfiguracao
 
 HOJE = date(2026, 12, 23)
 CNPJ, FUNDO = "11.111.111/0001-11", "22.222.222/0001-22"
@@ -109,12 +111,24 @@ def test_ano_sem_pagamento_entra_como_zero_no_bazin(con):
     assert i.bazin == pytest.approx(1.2 * 3 / 5 / 0.06) and i.anos_com_dividendo == 3
 
 
-def test_empresa_nova_nao_tem_bazin(con):
+def _so_paga_desde_2023(con):
     empresa_boa(con)
     con.execute("DELETE FROM lp_dividendos WHERE data < '2023'")
     balanco(con, "2021-12-31", 12, lucro=100, patrimonio=900, versao=0)    # só como "ano anterior"
+
+
+def test_empresa_nova_nao_tem_bazin_e_vale_o_graham(con):
+    """A carga tem os balanços de 2021 das outras empresas, e ela não entregou: ainda não era aberta."""
+    _so_paga_desde_2023(con)
+    con.execute("INSERT INTO lp_balancos (cnpj, fim, meses, versao) VALUES (?, '2021-12-31', 12, 1)", (FUNDO,))
     i = calcular(con, papel(), HOJE)
-    assert i.bazin is None and i.preco_justo == i.graham
+    assert i.bazin is None and i.preco_justo == i.graham is not None
+
+
+def test_sem_prova_dos_cinco_anos_o_graham_nao_vale_sozinho(con):
+    _so_paga_desde_2023(con)                                            # sem nenhum balanço de 2021 carregado
+    i = calcular(con, papel(), HOJE)
+    assert i.bazin is None and i.graham is not None and i.preco_justo is None
 
 
 # ---------- ações por papel ----------
@@ -154,6 +168,85 @@ def test_quantidade_mil_vezes_errada_deixa_tudo_por_papel_sem_dado(con, quantida
     _sem_nada_por_papel(calcular(con, papel(), HOJE))
 
 
+# ---------- desdobramento ----------
+
+def desdobrou(con, data, fator, ticker="AAAA3"):
+    con.execute("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)", (ticker, data, fator))
+
+
+def _com_quantidades(con, antes, no_balanco):
+    empresa_boa(con)
+    acoes(con, antes, "2025-09-30")
+    acoes(con, no_balanco)
+
+
+@pytest.mark.parametrize("fator,antes,no_balanco", [
+    (2, 100, 100), (2, 97, 100),            # desdobrou 2 para 1; antes houve pequena emissão
+    (0.1, 100, 100),                        # grupamento 10 para 1
+    (1.1, 100, 100)])                       # bonificação de 10%
+def test_desdobramento_depois_do_balanco_corrige_a_quantidade(con, fator, antes, no_balanco):
+    _com_quantidades(con, antes, no_balanco)
+    desdobrou(con, "2026-02-10", fator)
+    i = calcular(con, papel(preco=10 / fator), HOJE)
+    assert i.pl == pytest.approx(5) and i.pvp == pytest.approx(1)
+    assert i.graham == pytest.approx(21.2132 / fator, abs=1e-3)
+    assert i.payout == pytest.approx(0.6 * fator)       # o dividendo do Yahoo já vem na ação de hoje
+
+
+@pytest.mark.parametrize("fator,antes", [(2, 50), (0.1, 1000), (0.1, 850), (1.1, 100 / 1.1)])
+def test_desdobramento_que_o_balanco_ja_mostra_nao_conta_duas_vezes(con, fator, antes):
+    _com_quantidades(con, antes, 100)
+    desdobrou(con, "2026-02-10", fator)
+    i = calcular(con, papel(), HOJE)
+    assert (i.pl, i.pvp) == (5.0, 1.0)
+
+
+@pytest.mark.parametrize("antes", [71, 25, None])       # no meio do caminho, fora dos dois, sem período anterior
+def test_desdobramento_sem_como_saber_deixa_tudo_por_papel_sem_dado(con, antes):
+    _com_quantidades(con, antes, 100)
+    desdobrou(con, "2026-02-10", 2)
+    _sem_nada_por_papel(calcular(con, papel(), HOJE))
+
+
+def test_dois_desdobramentos_e_so_o_primeiro_no_balanco(con):
+    _com_quantidades(con, 50, 100)
+    desdobrou(con, "2026-01-10", 2), desdobrou(con, "2026-05-10", 3)
+    assert calcular(con, papel(preco=10 / 3), HOJE).pl == pytest.approx(5)
+
+
+def test_grupamento_e_desdobramento_seguidos_se_anulam(con):
+    _com_quantidades(con, 100, 100)
+    desdobrou(con, "2026-02-10", 0.01), desdobrou(con, "2026-02-11", 100)
+    assert calcular(con, papel(), HOJE).pl == pytest.approx(5)
+
+
+def test_desdobramento_entre_os_dois_periodos_nao_confunde_o_de_depois(con):
+    _com_quantidades(con, 50, 100)                      # dobrou por causa do de novembro
+    desdobrou(con, "2025-11-10", 2), desdobrou(con, "2026-02-10", 2)
+    assert calcular(con, papel(preco=5.0), HOJE).pl == pytest.approx(5)
+
+
+@pytest.mark.parametrize("data", ["2025-12-31", "2026-12-24"])
+def test_desdobramento_ate_o_dia_do_balanco_ou_no_futuro_nao_muda_nada(con, data):
+    empresa_boa(con)
+    desdobrou(con, data, 2)
+    assert calcular(con, papel(), HOJE).pl == 5
+
+
+def test_unit_desdobra_como_as_acoes(con):
+    _com_quantidades(con, 100, 100)
+    desdobrou(con, "2026-02-10", 2)
+    assert calcular(con, papel(preco=15.0, acoes=3), HOJE).pl == pytest.approx(5)
+
+
+def test_preco_de_antes_do_desdobramento_nao_serve(con):
+    """O preço é de 22/12 e o papel desdobrou em 23/12."""
+    _com_quantidades(con, 100, 100)
+    desdobrou(con, "2026-12-23", 2)
+    i = calcular(con, papel(), HOJE)
+    assert (i.preco, i.dy_12m, i.pl, i.pvp) == (None,) * 4 and i.preco_justo is not None
+
+
 # ---------- 12 meses ----------
 
 def _com_trimestre(con):
@@ -187,10 +280,32 @@ def test_sem_trimestre_usa_ano_fechado(con):
 
 
 @pytest.mark.parametrize("fim", ["2025-09-30", "2026-09-30"])
-def test_falta_um_dos_acumulados_usa_ano_fechado(con, fim):
+def test_falta_um_dos_acumulados_fica_sem_dado(con, fim):
     _com_trimestre(con)
     balanco(con, fim, 9, lucro=None, patrimonio=1100)
-    assert calcular(con, papel(), HOJE).lucro_12m == 100
+    i = calcular(con, papel(), HOJE)
+    assert i.lucro_12m is None and i.roe is None and i.lucros_anuais == (100,)
+    con.execute("DELETE FROM lp_balancos WHERE fim = ? AND meses = 9", (fim,))
+    assert calcular(con, papel(), HOJE).lucro_12m is None
+
+
+def test_trimestre_entregue_todo_zerado_nao_vira_lucro(con):
+    """Caso real: GPAR3 em 09/2026. Prejuízo no ano, menos o prejuízo de 9 meses, parecia lucro."""
+    balanco(con, "2025-12-31", 12, lucro=-10, patrimonio=1000, ebit=80, depreciacao=-20, receita=500)
+    balanco(con, "2025-09-30", 9, lucro=-50, ebit=60, depreciacao=-15, receita=400)
+    balanco(con, "2026-09-30", 9, lucro=0, patrimonio=0, ebit=0, depreciacao=0, divida=0, caixa=0, receita=0)
+    acoes(con, 100, "2026-09-30")
+    dividendos(con, todo_ano())
+    i = calcular(con, papel(), HOJE)
+    assert (i.lucro_12m, i.patrimonio, i.ebitda, i.divida_liquida, i.roe, i.pl, i.pvp, i.preco_justo) == (None,) * 8
+    assert i.data_balanco == "2026-09-30"
+
+
+def test_patrimonio_sem_dado_deixa_sem_dado_o_que_depende_dele(con):
+    empresa_boa(con)
+    balanco(con, "2025-12-31", 12, lucro=200, patrimonio=None)
+    i = calcular(con, papel(), HOJE)
+    assert (i.patrimonio, i.roe, i.pvp, i.graham, i.preco_justo) == (None,) * 5 and i.pl == 5
 
 
 def test_falta_o_ultimo_ano_fechado_nao_usa_o_de_antes(con):
@@ -259,11 +374,12 @@ def test_empresa_sem_nenhum_dividendo_tem_dy_zero_se_yahoo_respondeu_e_none_se_f
     assert i.dy_12m == 0 and i.anos_com_dividendo == 0
 
 
-def test_sem_busca_de_dividendos_nao_ha_preco_justo_so_com_graham(con):
+def test_sem_busca_no_yahoo_nao_ha_conta_por_papel(con):
     empresa_boa(con)
     con.execute("DELETE FROM lp_dividendos_busca")
     i = calcular(con, papel(), HOJE)
-    assert i.graham is not None and i.preco_justo is None and i.payout is None
+    assert (i.graham, i.preco_justo, i.payout, i.pl, i.pvp) == (None,) * 5      # nem se sabe se desdobrou
+    assert i.roe == 0.2
 
 
 def test_dy_nao_conta_o_mesmo_dia_do_ano_passado_nem_o_futuro(con):
@@ -272,8 +388,16 @@ def test_dy_nao_conta_o_mesmo_dia_do_ano_passado_nem_o_futuro(con):
 
 
 def test_busca_antiga_conta_os_12_meses_ate_o_dia_dela(con):
-    dividendos(con, [("2025-11-10", 1.0), ("2026-05-10", 1.0)], buscado="2026-10-01")
+    dividendos(con, [("2025-11-10", 1.0), ("2026-05-10", 1.0)], buscado="2026-11-08")      # 45 dias
     assert calcular(con, papel(), HOJE).dy_12m == pytest.approx(0.2)
+
+
+def test_busca_com_mais_de_45_dias_vale_como_nao_feita(con):
+    empresa_boa(con)
+    dividendos(con, buscado="2026-11-07")
+    i = calcular(con, papel(), HOJE)
+    assert (i.dy_12m, i.payout, i.bazin, i.preco_justo, i.anos_com_dividendo, i.pl) == (None,) * 6
+    assert {l["dividendo"] for l in historico(con, papel(), HOJE)} == {None}
 
 
 def test_sem_preco_nao_ha_nada_que_dependa_dele(con):
@@ -326,6 +450,7 @@ def test_fii_sem_pagamento_ou_sem_busca(con):
 
 
 def test_fii_usa_o_valor_patrimonial_do_mes_mais_novo(con):
+    dividendos(con, ticker="FFFF11")
     vp(con, "2026-10", 200.0), vp(con, "2026-11", 125.0)
     i = calcular(con, fii(), HOJE)
     assert i.pvp == 0.8 and i.data_balanco == "2026-11-30"
@@ -335,11 +460,59 @@ def test_fii_usa_o_valor_patrimonial_do_mes_mais_novo(con):
 @pytest.mark.parametrize("mes,valor,pvp", [
     ("2026-07", 100.0, 1.0), ("2026-06", 100.0, None),                  # até 5 meses
     ("2026-11", None, None), ("2026-11", 0.0, None), ("2026-11", -5.0, None),
-    ("2026-11", 400.0, None), ("2026-11", 30.0, None),                  # 0,25 e 3,33: cota desdobrada
-    ("2026-11", 320.0, 0.3125), ("2026-11", 34.0, 100 / 34)])
+    ("2026-11", 1100.0, None), ("2026-11", 19.0, None),                 # 0,09 e 5,3: erro de escala
+    ("2026-11", 400.0, 0.25), ("2026-11", 1000.0, 0.1), ("2026-11", 20.0, 5.0)])
 def test_fii_valor_patrimonial_velho_ou_absurdo_fica_sem_dado(con, mes, valor, pvp):
+    dividendos(con, ticker="FFFF11")
     vp(con, mes, valor)
     assert calcular(con, fii(), HOJE).pvp == pvp
+
+
+@pytest.mark.parametrize("anterior,fator,pvp", [
+    (101.0, 10, 1.0), (99.0, 0.1, 1.0),                 # a CVM ainda não mostra: corrige
+    (1000.0, 10, 0.1), (10.0, 0.1, 0.1),                # a CVM já mostra: não aplica de novo
+    (300.0, 10, None), (None, 10, None)])               # sem como saber
+def test_fii_desdobrado_depois_do_mes_do_valor_patrimonial(con, anterior, fator, pvp):
+    dividendos(con, ticker="FFFF11")
+    vp(con, "2026-10", anterior), vp(con, "2026-11", 100.0)
+    desdobrou(con, "2026-12-10", fator, "FFFF11")
+    assert calcular(con, fii(preco=100 / fator if pvp == 1.0 else 10.0), HOJE).pvp == (pvp and pytest.approx(pvp))
+
+
+def test_fii_desdobrado_no_proprio_mes_nao_muda_nada(con):
+    dividendos(con, ticker="FFFF11")
+    vp(con, "2026-11", 100.0)
+    desdobrou(con, "2026-11-30", 10, "FFFF11")
+    assert calcular(con, fii(), HOJE).pvp == 1.0
+
+
+def test_fii_sem_busca_no_yahoo_nao_tem_pvp(con):
+    vp(con, "2026-11", 100.0)
+    assert calcular(con, fii(), HOJE).pvp is None
+
+
+# ---------- limites do yaml ----------
+
+def _yaml(tmp_path, **trocas):
+    dados = yaml.safe_load((PASTA_CONFIG / "longo_prazo.yaml").read_text(encoding="utf-8"))
+    dados["indicadores"].update(trocas)
+    (tmp_path / "longo_prazo.yaml").write_text(yaml.safe_dump(dados), encoding="utf-8")
+    return tmp_path
+
+
+def test_limites_do_yaml_mandam_na_conta(con, tmp_path):
+    empresa_boa(con)
+    apertado = indicadores.carregar_limites(_yaml(tmp_path, balanco_meses_max=11))
+    assert calcular(con, papel(), HOJE, apertado).lucro_12m is None
+    assert calcular(con, papel(), HOJE).lucro_12m == 200
+
+
+@pytest.mark.parametrize("trocas,trecho", [
+    ({"busca_dias_max": 0}, "busca_dias_max"), ({"cota_meses_max": "5"}, "cota_meses_max"),
+    ({"pvp_fii_min": 9}, "pvp_fii_min"), ({"pvp_acao_max": None}, "pvp_acao_max")])
+def test_limite_errado_no_yaml_da_erro_claro(tmp_path, trocas, trecho):
+    with pytest.raises(ErroConfiguracao, match=trecho):
+        indicadores.carregar_limites(_yaml(tmp_path, **trocas))
 
 
 # ---------- cadastro e histórico ----------
