@@ -20,10 +20,11 @@ TABELAS = """
 CREATE TABLE IF NOT EXISTS lp_empresas (
     cnpj TEXT PRIMARY KEY, nome TEXT, setor TEXT,
     tipo TEXT NOT NULL,                 -- comum | financeira | fii
-    recuperacao_judicial INTEGER);      -- 1, 0 ou NULL (não informado)
+    recuperacao_judicial INTEGER);      -- 1 também em recuperação extrajudicial, falência ou liquidação
+                                        -- (judicial ou não); 0 nas demais; NULL = não informado
 CREATE TABLE IF NOT EXISTS lp_codigos (
     ticker TEXT PRIMARY KEY, cnpj TEXT NOT NULL,
-    acoes_por_papel INTEGER);           -- 1; na unit, a soma; NULL se ilegível
+    acoes_por_papel INTEGER);           -- 1; na unit, a soma; NULL se ilegível ou exceção (cvm.UNITS_SEM_CONTA)
 CREATE TABLE IF NOT EXISTS lp_balancos (
     cnpj TEXT, fim TEXT, meses INTEGER,
     versao INTEGER NOT NULL,            -- 0 = veio como "ano anterior" de outro documento

@@ -30,6 +30,11 @@ URL_CIA = URL_BASE + "CIA_ABERTA/DOC/{tipo}/DADOS/{nome}.zip"
 URL_FII = URL_BASE + "FII/DOC/INF_MENSAL/DADOS/{nome}.zip"
 
 SETORES_FINANCEIROS = ("banco", "segurador", "intermediacao financeira")
+SITUACOES_GRAVES = ("recuperacao judicial", "recuperacao extrajudicial", "falencia", "liquidacao")
+# Units em que somar as ações pode dar lucro e patrimônio por papel errados: ficam sem dado.
+UNITS_SEM_CONTA = {
+    "IGTI11": "a preferencial pode ter direito econômico diferente da ordinária (não verificado)",
+}
 TICKER = re.compile(r"[A-Z][A-Z0-9]{3}(?:[3-8]|11)")
 ISIN = re.compile(r"BR[A-Z][A-Z0-9]{3,9}")
 PARTE_DA_UNIT = re.compile(
@@ -120,7 +125,8 @@ def _tipo(setor: str) -> str:
 
 
 def _recuperacao(situacao: str) -> int | None:
-    return int("recuperacao judicial" in _simples(situacao)) if situacao.strip() else None
+    """1 em recuperação (judicial ou não), falência ou liquidação; None se a empresa não informou."""
+    return int(any(s in _simples(situacao) for s in SITUACOES_GRAVES)) if situacao.strip() else None
 
 
 def _papeis(linhas) -> dict[str, tuple]:
@@ -134,7 +140,8 @@ def _papeis(linhas) -> dict[str, tuple]:
             continue
         ordem = (not fim.strip(), data, int(versao))
         if ticker not in papeis or ordem >= papeis[ticker][0]:
-            papeis[ticker] = (ordem, cnpj, acoes_da_unit(composicao) if unit else 1)
+            acoes = acoes_da_unit(composicao) if unit else 1
+            papeis[ticker] = (ordem, cnpj, None if ticker in UNITS_SEM_CONTA else acoes)
     return {t: p[1:] for t, p in papeis.items()}
 
 

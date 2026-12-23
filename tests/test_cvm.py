@@ -293,6 +293,21 @@ def test_recuperacao_judicial(con):
     assert n == 3 and r == {"ALFA": 1, "BETA": 0, "GAMA": None}
 
 
+@pytest.mark.parametrize("situacao, esperado", [
+    ("Em Falência", 1), ("Em Liquidação Extrajudicial", 1), ("Em Liquidação Judicial", 1),
+    ("Em Recuperação Extrajudicial", 1), ("Fase Pré-Operacional", 0), ("Paralisada", 0)])
+def test_falencia_liquidacao_e_recuperacao_extrajudicial_tambem_marcam(con, situacao, esperado):
+    cvm.atualizar_cadastro(con, 2026, _fca([f"1;2026-01-01;1;ALFA;Alimentos;{situacao}"]))
+    assert con.execute("SELECT recuperacao_judicial FROM lp_empresas").fetchone()[0] == esperado
+
+
+def test_unit_na_lista_de_excecoes_fica_sem_dado(con):
+    cvm.atualizar_cadastro(con, 2026, _fca([], [
+        "1;2026-01-01;1;Units;IGTI11;1 ON e 2 PN;", "1;2026-01-01;1;Ações Ordinárias;IGTI3;;"]))
+    r = dict(con.execute("SELECT ticker, acoes_por_papel FROM lp_codigos").fetchall())
+    assert r == {"IGTI11": None, "IGTI3": 1}
+
+
 def test_tipo_pelo_setor_e_versao_maior_do_cadastro(con):
     cvm.atualizar_cadastro(con, 2026, _fca([
         "1;2026-01-01;2;BANCO NOVO;Bancos;Fase Operacional",
