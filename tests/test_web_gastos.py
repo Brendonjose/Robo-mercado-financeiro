@@ -8,6 +8,7 @@ from cerebro.financas import apagar, banco as fin, dividas, fixas
 from cerebro.investimentos import banco as inv
 from cerebro.web import envios
 from comum.dinheiro import brl
+from tests.formulario import enviar
 from tests.test_web import _texto, con, site  # noqa: F401  (con e site são fixtures)
 from tests.test_web_apagar import _postar, cartao, corrente, pasta  # noqa: F401
 
@@ -298,3 +299,102 @@ def test_barra_do_celular(site):  # noqa: F811
     diretos = re.findall(r'<a href="([^"]+)"', barra.split("<details")[0])
     assert diretos[:3] == ["/", "/apagar", "/investimentos"] and "/gastos" not in diretos
     assert "/gastos" in barra and "/robo" in barra and "Mais" in _texto(barra)
+
+
+# ---------------------------------------------------------------- o saldo depois do extrato
+def _hoje(con, conta_id) -> int:
+    return fin.saldo_ate_hoje(con, conta_id)
+
+
+def _saldo_em(con, conta_id, valor):
+    fin.salvar_conta(con, fin.conta(con, conta_id)["nome"], "corrente", valor, conta_id=conta_id)
+
+
+def test_conferencia_mostra_o_saldo_e_o_informado_vale_para_hoje(site, con, corrente):  # noqa: F811
+    _saldo_em(con, corrente, 1_000_00)
+    fin.lancar(con, "2026-12-09", "Mercado Bom", 50_00, "despesa", corrente)
+    fin.lancar(con, "2026-12-30", "Matrícula", 100_00, "despesa", corrente)       # futuro: fora da conta
+    arquivo = _csv("10/12/2026,-50.00,a1,MERCADO BOM LTDA", "11/12/2026,-30.00,a2,Cinema")
+    url = _enviar(site, corrente, arquivo).headers["location"]
+    html = site.get(url).text
+    nome = fin.conta(con, corrente)["nome"]
+    assert f"Com este extrato, o saldo de {nome} fica R$ 920,00" in _texto(html)  # o Mercado já lançado não conta de novo
+    assert "Se no banco está outro valor, escreva aqui" in _texto(html)
+    assert _hoje(con, corrente) == 950_00 and len(fin.lancamentos_mes(con, "2026-12")) == 2      # mostrar não grava
+    p = enviar(site, url, "/gastos/importar/gravar", saldo_no_banco="905,50")
+    assert _hoje(con, corrente) == 905_50 and f"Saldo de {nome} hoje: R$ 905,50" in _texto(p.text)
+    assert {c["id"]: c["saldo"] for c in fin.contas(con)}[corrente] == 805_50     # a matrícula continua descontada
+
+    # o mesmo arquivo de novo não muda nada, com o campo vazio ou com o mesmo valor
+    for informado in ("", "905,50"):
+        url = _enviar(site, corrente, arquivo).headers["location"]
+        assert f"o saldo de {nome} fica R$ 905,50" in _texto(site.get(url).text)
+        enviar(site, url, "/gastos/importar/gravar", saldo_no_banco=informado)
+        assert _hoje(con, corrente) == 905_50
+
+
+def test_saldo_vazio_nao_ajusta_e_zero_ou_negativo_ajusta(site, con, corrente):  # noqa: F811
+    _saldo_em(con, corrente, 1_000_00)
+    for i, (informado, esperado) in enumerate((("", 970_00), ("0", 0), ("-12,30", -12_30))):
+        url = _enviar(site, corrente, _csv(f"11/12/2026,-30.00,z{i},Cinema {i}")).headers["location"]
+        enviar(site, url, "/gastos/importar/gravar", saldo_no_banco=informado)
+        assert _hoje(con, corrente) == esperado
+
+
+def test_saldo_que_nao_da_para_ler_nao_grava_nada(site, con, corrente):  # noqa: F811
+    _saldo_em(con, corrente, 1_000_00)
+    fin.lancar(con, "2026-12-09", "Mercado Bom", 50_00, "despesa", corrente)
+    url = _enviar(site, corrente, _csv("10/12/2026,-50.00,a1,MERCADO BOM LTDA")).headers["location"]
+    for ruim in ("mil", "99999999999999999,00"):
+        p = enviar(site, url, "/gastos/importar/gravar", sem=("par_0",), saldo_no_banco=ruim)
+        assert "Nada foi gravado" in _texto(p.text) and f'value="{ruim}"' in p.text
+        assert "checked" not in re.search(r'<input[^>]*name="par_0"[^>]*>', p.text)[0]
+        # a conta segue a resposta dada: agora o Mercado entra separado
+        assert "fica R$ 900,00" in _texto(p.text)
+        assert _hoje(con, corrente) == 950_00
+
+
+def test_importacao_recusada_nao_ajusta_o_saldo(site, con, corrente):  # noqa: F811
+    _saldo_em(con, corrente, 1_000_00)
+    dividas.salvar(con, "Carro", "2026-11-01", 90_00, 12, 10, corrente)
+    url = _enviar(site, corrente, _csv("10/12/2026,-90.00,a1,CARRO FINANC")).headers["location"]
+    par = re.search(r'<input[^>]*name="par_0"[^>]*value="([^"]*)"', site.get(url).text)[1]
+    p = enviar(site, url, "/gastos/importar/gravar", par_0=par, saldo_no_banco="500,00")
+    assert "Pague primeiro" in _texto(p.text) and _hoje(con, corrente) == 1_000_00
+
+
+def test_saldo_com_pergunta_em_aberto_diz_o_que_considera(site, con, corrente, cartao):  # noqa: F811
+    fin.lancar(con, "2026-11-20", "Loja", 80_00, "despesa", cartao)
+    t = _texto(site.get(_enviar(site, corrente, _csv("05/12/2026,-80.00,a1,PIX ENVIADO")).headers["location"]).text)
+    assert "Com este extrato, o saldo de" in t and "ainda não respondeu" in t
+
+
+def test_cartao_nao_tem_o_campo_do_saldo(site, con, cartao):  # noqa: F811
+    url = _enviar(site, cartao, b"date,title,amount\n2026-12-06,Padaria,12.00\n").headers["location"]
+    assert "saldo_no_banco" not in site.get(url).text and "Com este extrato" not in _texto(site.get(url).text)
+    p = enviar(site, url, "/gastos/importar/gravar", saldo_no_banco="500,00")
+    assert fin.conta(con, cartao)["saldo_inicial"] == 0 and "Saldo de" not in _texto(p.text)
+
+
+def test_saldo_de_hoje_na_conta_nao_inclui_o_futuro(site, con, corrente):  # noqa: F811
+    _saldo_em(con, corrente, 1_000_00)
+    fin.lancar(con, "2026-12-30", "Matrícula", 100_00, "despesa", corrente)
+    pagina = f"/gastos/contas/{corrente}"
+    assert "O site calcula R$ 1.000,00" in _texto(site.get(pagina).text)
+    enviar(site, pagina, pagina, saldo_hoje="1.000,00")                    # o que a tela mostra: nada muda
+    assert _hoje(con, corrente) == 1_000_00
+
+
+def test_conta_fora_de_uso_so_fica_no_filtro_se_tem_o_que_mostrar(site, con, corrente):  # noqa: F811
+    vazia, usada = (fin.salvar_conta(con, n, "corrente", 0) for n in ("Sem nada", "Antiga"))
+    fin.lancar(con, "2026-12-09", "Café", 5_00, "despesa", usada)
+    fixas.salvar(con, "Luz", 80_00, 28, usada, "Outros", "2026-12")
+    for c, nome in ((vazia, "Sem nada"), (usada, "Antiga")):
+        fin.salvar_conta(con, nome, "corrente", 0, conta_id=c, ativa=False)
+
+    def filtro(url):
+        return _texto(re.search(r'<select name="conta".*?</select>', site.get(url).text, re.S)[0])
+    for url in ("/gastos", "/apagar"):
+        assert "Antiga" in filtro(url) and "Sem nada" not in filtro(url), url
+    assert "Antiga" not in filtro("/apagar?mes=2026-11")
+    assert "Sem nada" in filtro(f"/apagar?conta={vazia}") and "Sem nada" in filtro(f"/gastos?conta={vazia}")    # a escolhida fica

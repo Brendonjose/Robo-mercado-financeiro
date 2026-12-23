@@ -12,7 +12,7 @@
     {{ f.texto('nome', 'Apelido', v.nome, classe='inteiro', obrigatorio=true, maxlength=40, placeholder='Banco, carteira, cartão', autocomplete='off') }}
     {{ f.escolha('tipo', 'Tipo', tipos.items(), v.tipo, classe='inteiro') }}
     <div class="condicional inteiro" data-so-se="tipo=corrente|carteira"{% if v.tipo == 'cartao' %} hidden{% endif %}>
-      {% set ajuda %}{% if c and c.tipo != 'cartao' %}O site calcula {{ c.saldo|dinheiro }}. Preencha só se o banco mostra outro valor.{% else %}Quanto há na conta agora.{% endif %}{% endset %}
+      {% set ajuda %}{% if c and c.tipo != 'cartao' %}O site calcula {{ c.saldo_hoje|dinheiro }}{% if c.saldo != c.saldo_hoje %}, sem os lançamentos futuros{% endif %}. Preencha só se o banco mostra outro valor.{% else %}Quanto há na conta agora.{% endif %}{% endset %}
       {{ f.reais('saldo_hoje', 'Saldo de hoje', v.saldo_hoje, ajuda) }}
     </div>
     <div class="condicional inteiro sub-ficha" data-so-se="tipo=cartao"{% if v.tipo != 'cartao' %} hidden{% endif %}>

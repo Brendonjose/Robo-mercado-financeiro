@@ -23,7 +23,7 @@ from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
 from cerebro.investimentos.importar_planilha import texto_relatorio as texto_planilha
-from cerebro.web import filtros
+from cerebro.web import envios, filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
 from cerebro.web.rotas.geral import precos_parados, provento_antigo
@@ -32,6 +32,8 @@ from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
 
 router = APIRouter()
 LIMITE_ARQUIVO = 15 * 1024 * 1024
+CONSELHO = "Confira se escolheu o arquivo certo."
+CAMPO_ARQUIVO = envios.campo_arquivo(CONSELHO, LIMITE_ARQUIVO)      # Dividendos tem o mesmo formulário
 LINHAS_A_VISTA = 6              # operações e dividendos mostrados antes do "ver os outros"
 
 # colunas da tabela de ativos: chave, título, como a ordem começa no primeiro toque
@@ -317,13 +319,16 @@ def apagar_provento(id_: int):
 # ---------------------------------------------------------------- importação
 @router.get("/investimentos/importar")
 def pagina_importar(request: Request):
-    return templates.TemplateResponse(request, "investimentos/importar.html", _base(request))
+    return templates.TemplateResponse(request, "investimentos/importar.html", {
+        **_base(request), "campo_arquivo": CAMPO_ARQUIVO})
 
 
-async def _salvar_temporario(arquivo: UploadFile) -> Path | None:
+async def _salvar_temporario(arquivo: UploadFile) -> Path:
     dados = await arquivo.read(LIMITE_ARQUIVO + 1)
-    if not dados or len(dados) > LIMITE_ARQUIVO:
-        return None
+    if not dados:
+        raise ValueError("O arquivo veio vazio. Escolha o arquivo e envie de novo.")
+    if len(dados) > LIMITE_ARQUIVO:
+        raise ValueError(envios.aviso_grande(LIMITE_ARQUIVO, CONSELHO))
     tmp = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
     tmp.write(dados)
     tmp.close()
@@ -334,9 +339,10 @@ async def _salvar_temporario(arquivo: UploadFile) -> Path | None:
 async def importar(fonte: str, arquivo: UploadFile = File(...)):
     if fonte not in ("planilha", "b3"):
         return _volta("/investimentos/importar", "Tipo de importação desconhecido.", erro=True)
-    caminho = await _salvar_temporario(arquivo)
-    if caminho is None:
-        return _volta("/investimentos/importar", "Arquivo vazio ou maior que 15 MB.", erro=True)
+    try:
+        caminho = await _salvar_temporario(arquivo)
+    except ValueError as e:
+        return _volta("/investimentos/importar", str(e), erro=True)
     try:
         with _con() as con:
             if fonte == "planilha":

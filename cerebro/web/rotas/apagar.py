@@ -48,12 +48,14 @@ def pagina(request: Request, mes: str = "", conta: str = "", origem: str = "", s
         proximos = apagar.proximos(con, atual)
         contas = banco.contas(con, so_ativas=False)
         ativas = [c for c in contas if c["ativa"]]
+        # conta fora de uso só fica no filtro enquanto há algo dela no mês, ou se é a escolhida
+        no_mes = {i["conta_id"] for i in todas["itens"] + todas["atrasadas"]} | {escolhidos["conta_id"]}
         ctx = {
             "do_mes": todas, "lista": lista, **_listas(lista), **_dividas(con), **_fixas(con),
             "divida": apagar.divida_total(con), "proximos_total": sum(p["falta"] for p in proximos),
             "atraso": apagar.do_mes(con, atual, situacao="atrasada") if m == atual else None,
             "contas": ativas, "conta_padrao": banco.conta_padrao(con)["id"] if ativas else None,
-            "opcoes_conta": [("", "Conta")] + [(c["id"], c["nome"]) for c in contas],
+            "opcoes_conta": [("", "Conta")] + [(c["id"], c["nome"]) for c in contas if c["ativa"] or c["id"] in no_mes],
             "cartoes_sem_dias": [c for c in ativas if c["tipo"] == "cartao" and not c["fatura_desde"]],
         }
     return templates.TemplateResponse(request, "apagar/index.html", {
@@ -236,16 +238,20 @@ def criar_divida(campos: Campos):
     return voltar("/apagar#dividas", f"Dívida {form.texto(campos, 'descricao')} criada.")
 
 
+CONSELHO = "Envie uma cópia só com a aba das dívidas."
+
+
 # as rotas da planilha vêm antes de /dividas/{divida_id}
 @router.get("/dividas/planilha")
 def planilha(request: Request):
-    return templates.TemplateResponse(request, "apagar/planilha.html", form.aviso(request))
+    return templates.TemplateResponse(request, "apagar/planilha.html", {
+        **form.aviso(request), "campo_arquivo": envios.campo_arquivo(CONSELHO)})
 
 
 @router.post("/dividas/planilha")
 def enviar_planilha(campos: Campos):
     try:
-        nome, conteudo = envios.receber(campos.get("arquivo"), "Envie uma cópia só com a aba das dívidas.")
+        nome, conteudo = envios.receber(campos.get("arquivo"), CONSELHO)
         linhas = dividas_planilha.ler(io.BytesIO(conteudo))
         if not linhas:
             raise ValueError(f'A aba "{dividas_planilha.ABA}" não tem nenhuma dívida.')

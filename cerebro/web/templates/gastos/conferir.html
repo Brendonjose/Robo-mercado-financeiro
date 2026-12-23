@@ -61,6 +61,18 @@
   {% if contagem.pagamento %}<p class="nota">{{ 'Um pagamento de fatura não vira' if contagem.pagamento == 1 else contagem.pagamento ~ ' pagamentos de fatura não viram' }} receita. O dinheiro aparece quando você importar o extrato da conta de onde saiu.</p>{% endif %}
   {% endcall %}
 
+  {% if conta.tipo != 'cartao' %}
+  {% call p.bloco('Saldo da conta', '', '', 'saldo') %}
+  {% if saldo is not none %}
+  <p class="saldo-depois">Com este extrato, o saldo de {{ conta.nome }} fica <b>{{ saldo|dinheiro }}</b></p>
+  <p class="nota">{% if sem_resposta %}O que você ainda não respondeu conta como separado. {% endif %}Considera o que veio marcado quando a página abriu e só o que tem data até hoje.</p>
+  {% else %}
+  <p class="nota">Do jeito que está marcado não dá para salvar, então o saldo não foi calculado.</p>
+  {% endif %}
+  {{ f.reais('saldo_no_banco', 'Se no banco está outro valor, escreva aqui', saldo_no_banco, 'O saldo que o aplicativo do banco mostra hoje. Vazio, nada é ajustado.') }}
+  {% endcall %}
+  {% endif %}
+
   <div class="acoes acoes-fixas"><button class="botao">Salvar extrato</button><button class="botao secundario" form="cancelar">Cancelar</button></div>
 </form>
 <form id="cancelar" method="post" action="/gastos/importar/cancelar"><input type="hidden" name="envio" value="{{ envio }}"></form>

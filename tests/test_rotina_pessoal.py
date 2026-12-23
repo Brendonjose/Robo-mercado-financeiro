@@ -5,12 +5,15 @@ import pytest
 from cerebro import rotina_pessoal
 from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, cotacoes, evolucao, historico
-from comum import pessoal_db
+from comum import config, pessoal_db
+
+ENVIAR = rotina_pessoal.avisos.enviar
 
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
     monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
+    monkeypatch.setattr(config, "RAIZ", tmp_path)            # a rotina lê o .env: aqui, só o do teste
     monkeypatch.setattr(rotina_pessoal.avisos, "enviar", lambda texto: pytest.fail("aviso fora de hora: " + texto))
     c = pessoal_db.conectar()
     banco.criar_tabelas(c)
@@ -128,3 +131,66 @@ def test_por_mes_usa_o_ultimo_dia_completo(con):
     rotina_pessoal.foto(con, "2026-03-03", lambda con: {"parcelas": 2**70, "cartoes": 0, "total": 2**70})
     assert [p["data"] for p in evolucao.total(con, None, None, "mes", serie="liquido")] == ["2026-03-02"]
     assert [p["data"] for p in evolucao.total(con, None, None, "mes", serie="total")] == ["2026-03-03"]
+
+
+def test_um_valor_absurdo_sozinho_tambem_falta(con, monkeypatch):
+    """A soma do banco para em 2**63 - 1: uma conta só chega exatamente nesse número, que caberia na foto."""
+    con.execute("DELETE FROM fin_contas")
+    c = fin.salvar_conta(con, "Conta A", "corrente", 0)
+    fin.salvar_conta(con, "Conta B", "corrente", 5000)
+    con.execute("INSERT INTO fin_lancamentos (data, valor, tipo, conta_id) VALUES ('2026-01-01', ?, 'receita', ?)", (2**63 - 1, c))
+    con.commit()
+    avisos = _sem_rede(monkeypatch)
+    for ativa_b in (1, 0):                                  # com outra conta ao lado e com uma conta só
+        con.execute("UPDATE fin_contas SET ativa = ? WHERE nome = 'Conta B'", (ativa_b,))
+        con.commit()
+        avisos.clear()
+        assert rotina_pessoal.main(_divida) == 1 and "saldo das contas" in avisos[0]
+        assert [f[1] for f in _fotos(con)] == [0]
+        assert [r[0] for r in con.execute("SELECT parte FROM pat_diario_faltou")] == ["contas"]
+
+
+def test_divida_absurda_sozinha_tambem_falta(con, monkeypatch):
+    _divida_enorme(con, "Dívida A")
+    avisos = _sem_rede(monkeypatch)
+    assert rotina_pessoal.main() == 1 and "parcelas das dívidas" in avisos[0]
+
+
+def test_foto_incompleta_nao_troca_a_parte_ja_guardada_no_dia(con):
+    _cenario(con)
+    rotina_pessoal.foto(con, "2026-03-02", _divida)
+    cotacoes.definir_manual(con, "ITSA4", 1300, "2026-03-02")
+
+    def quebrada(con):
+        raise RuntimeError("banco quebrado")
+    assert set(rotina_pessoal.foto(con, "2026-03-02", quebrada)) == {"parcelas", "cartoes"}     # avisa mesmo assim
+    assert _fotos(con) == [("2026-03-02", 119000, 30000, 5000, 13000)]
+    assert con.execute("SELECT COUNT(*) FROM pat_diario_faltou").fetchone()[0] == 0
+    # a que já faltava continua faltando, e a do dia seguinte não herda nada
+    for _ in range(2):
+        rotina_pessoal.foto(con, "2026-03-03", quebrada)
+        assert _fotos(con)[1] == ("2026-03-03", 119000, 0, 0, 13000)
+        assert con.execute("SELECT COUNT(*) FROM pat_diario_faltou WHERE data = '2026-03-03'").fetchone()[0] == 2
+
+
+def test_aviso_usa_as_credenciais_do_env(con, monkeypatch, tmp_path):
+    """Quem agenda a rotina não passa variáveis: ela mesma lê o .env, como as outras rotinas."""
+    from comum import avisos
+    for nome in ("TELEGRAM_TOKEN", "TELEGRAM_CHAT_ID"):
+        monkeypatch.setenv(nome, "")                        # o monkeypatch devolve o que havia
+        monkeypatch.delenv(nome)
+    (tmp_path / ".env").write_text("TELEGRAM_TOKEN=123:inventado\nTELEGRAM_CHAT_ID=42\n", encoding="utf-8")
+    assert config.RAIZ == tmp_path                          # nunca o .env de verdade
+    _sem_rede(monkeypatch)
+    monkeypatch.setattr(rotina_pessoal.avisos, "enviar", ENVIAR)
+    pedidos = []
+
+    class Resposta:
+        def raise_for_status(self):
+            pass
+    monkeypatch.setattr(avisos.requests, "post", lambda url, **k: pedidos.append((url, k["data"])) or Resposta())
+    _divida_enorme(con, "Dívida A")
+    assert rotina_pessoal.main() == 1
+    ((url, dados),) = pedidos
+    assert url == "https://api.telegram.org/bot123:inventado/sendMessage" and dados["chat_id"] == "42"
+    assert "parcelas das dívidas" in dados["text"]

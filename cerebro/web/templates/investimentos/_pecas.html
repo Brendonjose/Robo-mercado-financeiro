@@ -61,7 +61,7 @@
 
 {% macro envio(fonte, botao) %}
 <form method="post" action="/investimentos/importar/{{ fonte }}" enctype="multipart/form-data" class="envio">
-  <label class="campo"><span>Arquivo em Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx" required></label>
+  <label class="campo"><span>Arquivo em Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx" required {{ campo_arquivo|xmlattr }}></label>
   <button class="botao">{{ botao }}</button>
 </form>
 {% endmacro %}

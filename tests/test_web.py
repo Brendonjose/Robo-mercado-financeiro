@@ -288,6 +288,26 @@ def test_saldo_do_inicio_diz_que_conta_o_futuro(site, con):
     assert "R$ 590,00" in topo() and "sem os cartões, já com os lançamentos futuros" in topo()
 
 
+def test_so_conta_no_futuro_o_que_mexe_no_saldo(site, con):
+    """O aviso vale para o saldo mostrado: conta corrente ou carteira em uso, de onde sai ou para onde vai o dinheiro."""
+    corrente, parada, outra = (fin.salvar_conta(con, n, "corrente", 100_000) for n in ("Verde", "Parada", "Lilás"))
+    cartao = fin.salvar_conta(con, "Cartão Verde", "cartao", 0)
+    fin.salvar_conta(con, "Parada", "corrente", 100_000, conta_id=parada, ativa=False)
+
+    def avisa() -> bool:
+        no_topo = [_texto(re.search(r'<section class="topo".*?</section>', site.get(u).text, re.S)[0]) for u in ("/", "/gastos")]
+        diz = ["já com os lançamentos futuros" in t for t in no_topo]
+        assert diz[0] == diz[1]                             # Início e Gastos dizem a mesma coisa
+        return diz[0]
+    for conta in (cartao, parada):
+        fin.lancar(con, "2027-01-10", "Compra", 1_000, "despesa", conta)
+    assert not avisa()
+    for de, para, esperado in ((corrente, cartao, True), (parada, corrente, True), (parada, cartao, False), (corrente, outra, True)):
+        lid = fin.lancar(con, "2027-01-10", "Transferência", 1_000, "transferencia", de, conta_destino_id=para)
+        assert avisa() is esperado, (de, para)
+        fin.excluir(con, lid)
+
+
 def test_campos_de_data_param_em_2100(site, con):
     """Sem o limite, o navegador aceita ano com seis algarismos."""
     fixas.salvar(con, "Internet", 11_990, 28, None, "Outros", "2026-12")
@@ -302,3 +322,26 @@ def test_campos_de_data_param_em_2100(site, con):
 def test_robo_chave_exige_confirmacao(site):
     r = site.post("/robo/chave", data={"acao": "parar"}, follow_redirects=False)
     assert r.status_code == 303 and "aviso" in r.headers["location"]
+
+
+def test_arquivo_grande_tem_o_mesmo_aviso_no_navegador_e_no_servidor(site, con):
+    """O navegador avisa antes de enviar, com o texto que o servidor daria."""
+    vistos = set()
+    for pagina, destino in (("/gastos/importar", "/gastos/importar"), ("/apagar/dividas/planilha", "/apagar/dividas/planilha"),
+                            ("/investimentos/importar", "/investimentos/importar/planilha"),
+                            ("/investimentos/importar", "/investimentos/importar/b3")):
+        form = re.search(rf'<form[^>]*action="{destino}".*?</form>', site.get(pagina).text, re.S)[0]
+        campo = re.search(r'<input type="file"[^>]*>', form)[0]
+        limite, aviso = int(re.search(r'data-limite="(\d+)"', campo)[1]), re.search(r'data-limite-aviso="([^"]+)"', campo)[1]
+        r = site.post(destino, data={"conta_id": str(fin.contas(con)[0]["id"])}, files={"arquivo": ("x.xlsx", b"x" * (limite + 1))})
+        assert aviso in _texto(re.search(r'<p class="aviso erro".*?</p>', r.text, re.S)[0]), destino
+        vistos.add(limite)
+    assert vistos == {5_000_000, 15 * 1024 * 1024}
+
+
+def test_importar_investimentos_tem_um_nome_so(site, con):
+    vazio = site.get("/investimentos").text
+    _investir(con)
+    for html in (vazio, site.get("/investimentos").text):
+        nomes = {_texto(t).strip() for t in re.findall(r'<a[^>]*href="/investimentos/importar"[^>]*>(.*?)</a>', html, re.S)}
+        assert nomes == {"Importar investimentos"}

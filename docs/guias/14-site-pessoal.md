@@ -36,9 +36,11 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
 3. Em **Saldo de hoje**, escreva quanto o aplicativo do banco mostra agora e toque em **Salvar conta**.
    ✅ Aparece "Conta ... salva." e o valor novo na lista.
 4. Repita nas outras. Se faltar alguma, use **Nova conta ou cartão**, no fim da página.
-5. Conta que você não usa: abra, desmarque **Em uso** e salve. Ela sai do saldo e das listas, sem perder nada.
+5. Conta que você não usa: abra, desmarque **Em uso** e salve. Ela sai do saldo e das escolhas, sem perder nada.
+   Se já teve lançamentos, continua só nos filtros, para você achar o histórico.
 
-> Depois de importar os extratos (passo 8), confira o saldo **de novo**.
+> Os extratos (passo 8) somam e tiram dinheiro desse saldo. Na hora de importar, o site mostra como ele vai ficar e deixa
+> você acertar ali mesmo.
 
 ## 3. Cadastrar os cartões
 
@@ -54,7 +56,7 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
 
 ## 4. Trazer os investimentos da planilha
 
-1. Abra **Investimentos** e toque em **Importar arquivo**. Abre a página **Importar investimentos**.
+1. Abra **Investimentos** e toque em **Importar investimentos**. Abre a página com o mesmo nome.
 2. No bloco **Sua planilha**, escolha o Excel do Controle de Patrimônio (até 15 MB) e toque em **Importar planilha**.
    ✅ Aparece um resumo com quantas operações e proventos entraram. A importação não mexe no saldo das contas.
 3. Leia o resumo até o fim. Se ele disser que algo **não** foi importado, anote o nome: você lança à mão em
@@ -95,7 +97,7 @@ que você ainda vai importar, não precisa tocar em nada.
 1. Entre na **Área do Investidor da B3** (o endereço está na página **Importar investimentos**).
 2. Lá, abra **Extratos** e depois **Movimentação**, escolha o período e baixe em Excel. Comece do último dividendo que está
    na sua planilha.
-3. No site, em **Investimentos**, **Importar arquivo**, bloco **Dividendos, da B3**, escolha o arquivo e toque em
+3. No site, em **Investimentos**, **Importar investimentos**, bloco **Dividendos, da B3**, escolha o arquivo e toque em
    **Importar da B3**.
    ✅ Aparece quantos proventos entraram e quantos já existiam.
 4. Abra **Dividendos**. ✅ As barras cheias são o que você recebeu; as listradas são uma estimativa do que vem.
@@ -105,7 +107,7 @@ Repita uma vez por mês. Pode enviar períodos repetidos: o que já está lá n�
 ## 8. Importar os extratos
 
 **De onde começar:** do mês que você anotou no passo 3. Do cartão, baixe a fatura que vence nesse mês e as seguintes.
-Da conta corrente, baixe a partir do dia em que essa primeira fatura começou. Mais antigo que isso não ajuda: as faturas
+Da conta corrente, baixe a partir do dia em que essa primeira fatura começou, **até hoje**. Mais antigo que isso não ajuda: as faturas
 velhas já contam como pagas.
 
 1. Baixe os arquivos no banco. A página de importar explica onde fica em cada um (bloco **Onde baixar**).
@@ -114,11 +116,12 @@ velhas já contam como pagas.
    ✅ Aparece **Confira o extrato**. Nada foi gravado ainda.
 4. Se houver **Responda**, escolha **É o mesmo pagamento** ou **É outro gasto** em cada um. Só você sabe.
 5. Confira o que ele diz que paga uma conta em aberto. Desmarque se não for.
-6. Toque em **Salvar extrato**. ✅ Aparece **Extrato importado**, com quantos lançamentos entraram.
-7. Faça primeiro as **contas correntes** e depois os **cartões**, um arquivo de cada vez.
-8. **Confira o saldo de novo.** O extrato soma e tira dinheiro do saldo que você informou no passo 2. Abra **Contas e
-   cartões**, toque em cada conta, escreva em **Saldo de hoje** o que o banco mostra e toque em **Salvar conta**.
-   ✅ O **Saldo nas contas** do Início fica igual à soma dos seus aplicativos.
+6. No bloco **Saldo da conta**, compare "Com este extrato, o saldo de ... fica" com o aplicativo do banco. Está
+   diferente? Escreva o valor do banco em **Se no banco está outro valor, escreva aqui**. Está igual? Deixe vazio.
+   Se a conta tem mais de um arquivo, faça isso só no último. Cartão não tem esse bloco.
+7. Toque em **Salvar extrato**. ✅ Aparece **Extrato importado**, com quantos lançamentos entraram e o saldo final da
+   conta, igual ao do banco.
+8. Faça primeiro as **contas correntes** e depois os **cartões**, um arquivo de cada vez.
 
 > Use sempre o mesmo formato (OFX ou CSV) para a mesma conta. É assim que o site sabe o que já entrou.
 
