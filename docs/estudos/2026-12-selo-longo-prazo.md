@@ -243,3 +243,31 @@ Não corrigido: imposto de 15% sobre juros sobre capital próprio, imposto do CD
 2. `medir --ate <último dia> --abrir-cofre`: as mesmas tabelas das seções 10 e 11, com compras de janeiro/2023 em diante, carteira começando do zero, e o mesmo critério da seção 1.
 
 O caminho do cofre ainda não foi executado com dados de verdade, de propósito.
+
+## 14. Emenda de 24/12/2026, escrita antes de refazer qualquer conta
+
+Um revisor independente refez as quatro carteiras da seção 10 e chegou aos mesmos números, mas achou erros de dados e de programa que
+atrapalhariam o cofre. Esta emenda vem **depois** de conhecido o resultado do período aberto e **antes** de qualquer conta nova. O cofre segue fechado.
+
+**O que não muda:** a regra de sucesso da seção 1, os limites do selo, os tratamentos da seção 8, os papéis, as datas e os custos.
+
+**Dividendos quando B3 e Yahoo discordam**
+- O tratamento principal continua como o robô faz hoje: vale o **menor** dos dois valores.
+- Entra um tratamento **exploratório**, "valor oficial da B3": na discordância, vale o valor da lista da B3, tanto no selo quanto no dinheiro recebido.
+  Se um valor é 3 vezes o outro ou mais, fica o menor, porque isso é sinal de quantidade de ações trocada, não de dividendo.
+- Ele é exploratório porque foi proposto depois do resultado. Será mostrado nos dois períodos e **nunca decide a H1**.
+
+**O que o cofre pode e não pode dizer, sabido de antemão**
+- As faixas de 24 e 36 meses da H2 sairão **em branco**: não cabem dois períodos independentes.
+- Cerca de 4 anos podem **desmentir** o selo, mas não **provar** que ele funciona.
+
+**Consertos, iguais para os dois períodos, todos em dados ou programa e nenhum em regra**
+1. Datas: as fontes terminam em dias diferentes. Nenhuma conta passa do último dia que **todas** têm.
+2. Bonificação paga em outra classe de ação, cisão em papel fora da base e troca de código não ligada. Regras, valendo para qualquer papel:
+   ação de outro código recebida entra em dinheiro, pelo primeiro fechamento dela em até 10 pregões, como já era na seção 4; se ela não tem preço
+   nos arquivos, entra o tamanho da queda do papel no primeiro dia sem direito; código novo da mesma ação é ligado ao antigo, na proporção oficial da troca.
+3. Selos guardados em disco passam a valer só para a mesma base, o mesmo código e a mesma configuração.
+4. Lucros do FRE escritos em milhares com o rótulo "Unidade": achados comparando com o balanço da mesma empresa, e multiplicados por 1.000.
+5. Saltos de preço depois de 2022: conferidos por um programa que mostra só papel, dia e fator do evento, sem preço nem rendimento.
+
+Depois, o período aberto é refeito e **todo número que mudar aparece ao lado do antigo**, inclusive se o veredito da H1 mudar.
