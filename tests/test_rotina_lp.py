@@ -568,6 +568,17 @@ def test_programa_avalia_a_carteira_e_avisa(con, programa, monkeypatch):
     assert len(telegram.textos) == 1 and rotina.BALANCOS in telegram.textos[0]
 
 
+@pytest.mark.parametrize("quantos", [3, 0])
+def test_programa_pede_os_resumos_por_ultimo(con, programa, monkeypatch, quantos):
+    papel_no_mercado(con)
+    ordem = []
+    monkeypatch.setattr(rotina, "papeis_da_carteira", lambda p: {"AAAA3"})
+    monkeypatch.setattr(rotina, "papeis_da_lista", lambda p: {"BBBB3"})
+    monkeypatch.setattr(avisos_mes, "enviar_do_dia", lambda *a: ordem.append("avisos"))
+    monkeypatch.setattr(rotina.ia, "resumir_fatos", lambda con, hoje, quais: ordem.append(quais) or quantos)
+    assert rotina.main() == 0 and ordem == ["avisos", {"AAAA3", "BBBB3"}] and rotina.selo_atual(con, "AAAA3")
+
+
 def test_lista_do_mes(programa):
     assert rotina.papeis_da_lista(programa) == set()                 # nenhuma das tabelas existe ainda
     programa.execute("CREATE TABLE lp_relatorios (mes TEXT PRIMARY KEY, dados TEXT, criado_em TEXT)")

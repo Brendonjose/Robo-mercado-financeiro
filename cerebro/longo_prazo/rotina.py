@@ -25,7 +25,7 @@ import requests
 from cerebro.coleta import cotahist, cvm
 from cerebro.investimentos import carteira
 from cerebro.investimentos.historico import Busca, buscar_yahoo
-from cerebro.longo_prazo import avisos_mes, indicadores, mercado, selo, universo
+from cerebro.longo_prazo import avisos_mes, ia, indicadores, mercado, selo, universo
 from comum import avisos, pessoal_db, rede
 from comum.calendario import tem_pregao
 from comum.config import carregar_env
@@ -418,6 +418,7 @@ def main() -> int:
         resumo = rodar(con, hoje, da_carteira=(da_carteira or set()) | (da_lista or set()))
         log.info("Rotina: %d selos; falhou: %s", resumo["selos"], ", ".join(resumo["erros"]) or "nada")
         _avisar(con, hoje, da_carteira, da_lista or set())
+        ia.resumir_fatos(con, hoje, (da_carteira or set()) | (da_lista or set()))      # por último: não atrasa nada
         return 1 if SELOS in resumo["erros"] or da_carteira is None or da_lista is None else 0
     except Exception:
         log.exception("A rotina do longo prazo falhou")

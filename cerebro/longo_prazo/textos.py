@@ -91,7 +91,8 @@ def link_do_site(mes: str) -> str | None:
 
 def _cortar(texto: str, n: int) -> str:
     texto = " ".join(texto.split())
-    return texto if len(texto) <= n else texto[:n - 1].rstrip() + "…"
+    # corta entre palavras: "R$ 1.234" pela metade viraria outro número
+    return texto if len(texto) <= n else texto[:n].rsplit(" ", 1)[0][:n - 1].rstrip() + "…"
 
 
 def _cabeca(rel: dict, n: int) -> list[str]:

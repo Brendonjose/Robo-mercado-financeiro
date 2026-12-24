@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS lp_selos (
     itens TEXT NOT NULL, alertas TEXT NOT NULL, indicadores TEXT NOT NULL,  -- JSON
     PRIMARY KEY (data, ticker));
 CREATE INDEX IF NOT EXISTS lp_selos_papel ON lp_selos (ticker, data);
+CREATE TABLE IF NOT EXISTS lp_ia_uso (  -- um pedido à IA por linha; custo em dólares
+    id INTEGER PRIMARY KEY, quando TEXT NOT NULL,
+    mes TEXT NOT NULL,                  -- AAAA-MM
+    assunto TEXT NOT NULL,              -- fato:protocolo | empresa:código | carteira
+    lidos INTEGER NOT NULL, escritos INTEGER NOT NULL,      -- tokens; o pior caso enquanto não há resposta
+    custo REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS lp_ia_textos (
+    chave TEXT PRIMARY KEY,             -- como o assunto; ou trava:AAAA-MM, o aviso de limite que já saiu
+    texto TEXT NOT NULL,                -- JSON; '' = foi pedido e não serviu
+    dados_hash TEXT NOT NULL,           -- dos dados enviados: o texto só é refeito se eles mudarem
+    criado_em TEXT NOT NULL);
 """
 
 

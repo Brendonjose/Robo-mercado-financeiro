@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from cerebro.longo_prazo import analise as regras
-from cerebro.longo_prazo import busca, mercado, metas, objetivo, rotina, textos
+from cerebro.longo_prazo import busca, ia, mercado, metas, objetivo, rotina, textos
 from cerebro.longo_prazo.selo import _pct, carregar_limites
 from comum import avisos, pessoal_db
 from comum.calendario import tem_pregao
@@ -234,7 +234,7 @@ def montar_relatorio(con_p: sqlite3.Connection, con_m: sqlite3.Connection, hoje:
     """Tudo o que a mensagem, o PDF e o site mostram, com os últimos dados guardados e a data deles. Só lê.
 
     Dinheiro da carteira e das compras em centavos; `preco` em reais. A chave opcional "textos_ia"
-    ({ticker: texto, "carteira": texto}) é posta por quem escreve com IA."""
+    ({ticker: texto, "carteira": texto}) vem depois, de `com_textos_da_ia`."""
     mes, limites = mes or hoje.isoformat()[:7], carregar_limites()
     selos, o = ler_selos(con_p, con_m), objetivo.efetivo(con_p, mes)
     analise, medidas = analisar_carteira(con_p, con_m, selos, limites, hoje), metas.medir(con_p, hoje)
@@ -255,6 +255,17 @@ def montar_relatorio(con_p: sqlite3.Connection, con_m: sqlite3.Connection, hoje:
            "analise": analise, "metas": limites["metas"], "medidas": medidas, "fontes": _fontes(con_m),
            "data_selos": max((s["data"] for s in selos), default=None)}
     return json.loads(json.dumps(rel))              # o mesmo formato de quando é lido do banco
+
+
+def com_textos_da_ia(con_m: sqlite3.Connection, rel: dict) -> dict:
+    """O relatório pronto, mais os textos que a IA conseguiu escrever; sem nenhum, igual ao que era.
+
+    Primeiro as compras sugeridas, depois os outros papéis."""
+    selos = {s["ticker"]: s for s in [*rel["lista"], *rel["proximos"]]}
+    ordem = dict.fromkeys([*(c["ticker"] for c in rel["compras"]), *rel["papeis"]])
+    escolhidos = [s for t in ordem if (s := selos.get(t) or rotina.selo_atual(con_m, t))]
+    prontos = ia.textos_do_relatorio(con_m, escolhidos, rel["analise"])
+    return {**rel, "textos_ia": prontos} if prontos else rel
 
 
 def guardar_relatorio(con: sqlite3.Connection, rel: dict) -> None:
@@ -354,8 +365,8 @@ def _mandar_pdf(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool
 
 def _montar_e_guardar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool:
     try:
-        guardar_relatorio(con, montar_relatorio(con, con_m, momento.date(), mes))
-        return True
+        rel = montar_relatorio(con, con_m, momento.date(), mes)
+        guardar_relatorio(con, rel)
     except Exception:
         log.exception("O relatório de %s não pôde ser montado", mes)
         if not _feito(con, mes, "erro") and enviar(
@@ -363,6 +374,11 @@ def _montar_e_guardar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -
                 "O erro ficou no registro do servidor."):
             anotar(con, mes, "erro", momento)
         return False
+    try:
+        guardar_relatorio(con, com_textos_da_ia(con_m, rel))
+    except Exception as e:          # sem os textos da IA, vale o que já está guardado
+        log.error("Os textos da IA de %s falharam (%s)", mes, type(e).__name__)
+    return True
 
 
 def _entregar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool:

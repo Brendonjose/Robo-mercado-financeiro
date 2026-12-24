@@ -13,7 +13,7 @@ from pathlib import Path
 
 from comum.config import RAIZ
 
-NOMES_SECRETOS = ("TELEGRAM_TOKEN", "MT5_SENHA", "MT5_LOGIN")
+NOMES_SECRETOS = ("TELEGRAM_TOKEN", "MT5_SENHA", "MT5_LOGIN", "ANTHROPIC_API_KEY")
 FORMATO = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 
 
@@ -56,3 +56,4 @@ def configurar_logs(nome_arquivo: str = "robo.log", pasta: Path | None = None) -
     raiz.addHandler(tela)
     # a biblioteca HTTP registra a URL com o token do Telegram; silenciar
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)       # a mesma, usada pela biblioteca da IA

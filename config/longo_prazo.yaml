@@ -121,3 +121,11 @@ rotina:
   dias_fato_novo: 15             # fato relevante mais velho não é avisado (a lista da CVM é semanal e atrasa)
   dias_selo_novo: 10             # idem para alerta e queda de selo, se o Telegram falhou no dia
   pregoes_sem_preco: 3           # preço das ações parado há mais pregões que isso conta como falha
+
+# Textos escritos por IA (desenho, seção 6). Só explicam: não mudam selo, nota nem compra. Sem chave, nada disso roda.
+ia:
+  gasto_mes_max: 8               # em dólares: um pedido que poderia passar disso não é enviado
+  fatos_mes_max: 40              # fatos relevantes resumidos por mês
+  dias_fatos: 60                 # fato mais velho que isso não é resumido
+  letras_max: 60000              # de cada PDF; o resto é cortado
+  empresas_max: 10               # empresas explicadas no relatório do mês
