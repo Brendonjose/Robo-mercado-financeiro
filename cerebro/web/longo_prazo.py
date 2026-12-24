@@ -18,7 +18,7 @@ from cerebro.investimentos import carteira
 from cerebro.investimentos.banco import ErroCampo, sem_acento
 from cerebro.longo_prazo import (analise, busca, ciclo, ia, indicadores, mercado, metas, objetivo, pagina, precos, rotina, textos,
                                  universo)
-from cerebro.longo_prazo.selo import _curto, _numero, _pct, _reais, carregar_limites
+from cerebro.longo_prazo.selo import ACOES_ATRASADAS, _curto, _numero, _pct, _reais, carregar_limites
 from comum.datas import data_br, mes_e_ano
 from comum.dinheiro import brl, centavos, quantidade
 from comum.estado import FUSO
@@ -432,9 +432,14 @@ def _fatos(con_m, cnpj: str | None) -> list[dict]:
 def _justo(ind: dict) -> dict:
     justo = ind["preco_justo"]
     dif = pagina.distancia_do_justo(ind["preco"], justo)
+    frase = None
+    if ind.get("acoes_atrasadas"):          # selo guardado antes desta conferência não tem o campo
+        frase = f"Sem dado: {ACOES_ATRASADAS}."
+    elif dif is not None:
+        frase = f"O preço está {_pct(abs(round(dif, 3)))} {'abaixo' if dif < 0 else 'acima'} da média."
     return {"bazin": _ou_nada(ind["bazin"], _reais), "graham": _ou_nada(ind["graham"], _reais), "media": "Não dá para calcular" if justo == 0 else _ou_nada(justo, _reais),
             "calculado": bool(justo),
-            "frase": None if dif is None else f"O preço está {_pct(abs(round(dif, 3)))} {'abaixo' if dif < 0 else 'acima'} da média."}
+            "frase": frase}
 
 
 def _cotas(texto: str) -> int | None:

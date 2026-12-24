@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -15,9 +15,6 @@ from cerebro.longo_prazo import busca, indicadores, precos
 
 if TYPE_CHECKING:
     from cerebro.longo_prazo.universo import Papel
-
-PRAZO_BALANCO = 90          # dias depois do fim do ano para entregar o balanço anual
-EMISSAO_COMUM = 1.5         # quantidade que cresceu (ou caiu) mais que isto não ficou "igual"
 
 
 # ---------- metas ----------
@@ -67,36 +64,6 @@ def ha_como_comparar(con: sqlite3.Connection, tickers: Collection[str], hoje: da
 
 # ---------- preço no fim de cada ano ----------
 
-def quantidade_atrasada(con: sqlite3.Connection, cnpj: str | None, desdobramentos: list) -> Callable[[str], bool]:
-    """Diz se a quantidade de ações informada numa data ainda era a de antes de um desdobramento já feito.
-
-    Para cada desdobramento, procura entre quais balanços a quantidade mudou por aquele fator. Emissão e recompra
-    comuns cabem na folga: um terço do fator, em escala de proporção, como em indicadores.py."""
-    contagens = con.execute("SELECT fim, quantidade FROM lp_acoes WHERE cnpj = ? AND quantidade > 0 ORDER BY fim",
-                            (cnpj,)).fetchall()
-    atrasos = []                # (dia do desdobramento, primeiro balanço com a quantidade nova)
-    for dia, fator in desdobramentos:
-        alvo = math.log(fator)
-        mudou, parada_em = [], None
-        for (antes, q_antes), (depois, q_depois) in zip(contagens, contagens[1:]):
-            outros = math.prod(f for d, f in desdobramentos if antes < d <= depois and d != dia)
-            mudanca = math.log(q_depois / q_antes / outros)
-            if abs(mudanca - alvo) <= abs(alvo) / 3:
-                mudou.append(depois)
-            elif antes < dia <= depois and abs(mudanca) <= min(abs(alvo) / 3, math.log(EMISSAO_COMUM)):
-                parada_em = antes
-        if parada_em is None:
-            continue            # mudou na hora certa, ou mudou por outro motivo junto e não dá para separar
-        if any(d < dia for d in mudou):
-            continue            # já tinha mudado antes do dia
-        if mudou:
-            atrasos.append((dia, mudou[0]))
-        elif (date.fromisoformat(dia) - date.fromisoformat(parada_em)).days > PRAZO_BALANCO:
-            atrasos.append((dia, "9999"))       # nunca mudou
-        # senão, o balanço anterior foi entregue depois do desdobramento e já trazia a quantidade nova
-    return lambda fim: any(dia <= fim < novo for dia, novo in atrasos)
-
-
 def _por_acao(con: sqlite3.Connection, papel: Papel, balanco: dict | None, desdobramentos: list) -> float | None:
     """Por quanto multiplicar o lucro e o patrimônio do ano para ter o valor por papel, na quantidade de hoje."""
     acoes = indicadores._acoes(con, papel.cnpj, balanco["fim"], desdobramentos) if balanco else None
@@ -114,12 +81,10 @@ def precos_por_ano(con: sqlite3.Connection, papel: Papel, hoje: date, limites: d
     fechamentos = precos.no_fim_do_ano(con, papel.ticker, pagamentos.anos, hoje) if pagamentos.buscou else {}
     balancos = indicadores._Balancos(con, papel.cnpj, hoje, limites["balanco_meses_max"])
     anuais = {(mes - 1) // 12: b for (mes, meses), b in balancos.linhas.items() if meses == 12}
-    atrasada = quantidade_atrasada(con, papel.cnpj, pagamentos.desdobramentos)
     linhas = []
     for ano in pagamentos.anos:
         preco, balanco, pl, pvp = fechamentos.get(ano), anuais.get(ano), None, None
-        por_acao = _por_acao(con, papel, balanco, pagamentos.desdobramentos) if preco and balanco \
-            and not atrasada(balanco["fim"]) else None
+        por_acao = _por_acao(con, papel, balanco, pagamentos.desdobramentos) if preco else None
         if por_acao:
             lucro, patrimonio = balanco["lucro"], balanco["patrimonio"]
             pl = indicadores._dividir(preco, None if lucro is None else lucro * por_acao)
