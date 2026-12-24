@@ -24,7 +24,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from cerebro.longo_prazo.analise import NOME_NIVEL, SETOR_FII, nome_do_setor
-from cerebro.longo_prazo.conferencia_ia import CODIGO, frase_proibida, numeros_inventados
+from cerebro.longo_prazo.conferencia_ia import CODIGO, frase_proibida, numeros_inventados, outro_selo
 from cerebro.longo_prazo.selo import _curto, _pct
 from comum import avisos, config, rede
 from comum.config import env
@@ -265,7 +265,8 @@ FATO = _Tipo("fato", "Resuma o fato relevante que a empresa publicou.", _objeto(
 EMPRESA = _Tipo("empresa", "Explique esta empresa ou fundo imobiliário e o selo que recebeu.", _objeto(
     empresa=_frase("2 ou 3 frases: o que faz e como está, só com o que os dados dizem"),
     pontos_fortes=_lista("de 1 a 3 frases curtas"), riscos=_lista("de 1 a 3 frases curtas"),
-    selo=_frase("1 ou 2 frases: por que recebeu este selo")))
+    selo=_frase("1 ou 2 frases: por que recebeu este selo. Fora o nome dele, não use as palavras aprovada, atenção, fora, "
+                "quase lá nem sem dados, em nenhum sentido")))
 CARTEIRA = _Tipo("carteira", "Explique a análise da carteira: o que falta, o que está concentrado e a estratégia para os "
                              "próximos aportes, que já está decidida.",
                  _objeto(texto=_frase("de 4 a 6 frases curtas, num parágrafo só")))
@@ -315,9 +316,10 @@ def _aproveitar(resposta, tipo: _Tipo, m: _Material, assunto: str) -> dict | Non
         return None
     texto = "\n".join(_folhas(list(lido.values())))
     inventados = numeros_inventados(texto, "\n".join(_folhas([m.dados, m.de_fora])))
-    if inventados or frase_proibida(texto, tipo.nome, m.selos, m.citados) or len(texto) > LETRAS_TEXTO_MAX:
+    selo_errado = tipo is EMPRESA and outro_selo(lido["selo"], m.dados["selo"])
+    if inventados or selo_errado or frase_proibida(texto, tipo.nome, m.selos, m.citados) or len(texto) > LETRAS_TEXTO_MAX:
         log.warning("%s: texto descartado (%s)", assunto,
-                    f"{len(inventados)} números que não estão nos dados" if inventados else "frase proibida ou comprido demais")
+                    f"{len(inventados)} números que não estão nos dados" if inventados else "frase proibida, outro selo ou comprido demais")
         return None
     return lido
 

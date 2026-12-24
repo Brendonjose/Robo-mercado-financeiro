@@ -164,20 +164,25 @@ REGRAS = {"fato": _juntar(*COM_QUEM_LE), "empresa": _juntar(*COM_QUEM_LE, *MAIS_
           "carteira": _juntar(*COM_QUEM_LE, *MAIS_DURAS, *NA_CARTEIRA)}
 
 # ---------- nomes dos selos ----------
-# São também palavras comuns ("atenção à dívida", "aprovada em assembleia"): só contam perto de "selo" ou como veredito.
+# "Atenção", "Fora" e "Sem dados" são também palavras comuns: fora do campo do selo, só contam perto de "selo", como veredito,
+# no começo da frase ou com maiúscula no meio dela. "Aprovada" conta sempre, menos em assembleia ou por um órgão conhecido.
+# Na dúvida, conta: texto que falta custa menos que selo errado.
 
 _VEREDITO = r"(?:(?i:\b(?:é|está|foi|ficou|segue|continua|recebeu|em|para|como|de|nível|nota))\s+|[A-Z]{4}\d{1,2}\W+)"
-_NO_MEIO = r"(?<=[^\W\d_]\s)"         # com maiúscula no meio da frase, é o nome do selo
+_COMECO_OU_MEIO = r"(?:^\W*|:\s*|(?<=[^\W\d_]\s))"
 _SEM_PREPOSICAO = r"(?!\s+(?:a|à|ao|às|aos)\b)"
-_POR_ALGUEM = r"(?!\s+(?i:em (?:assembleia|reunião|\d)|pel[ao]s?\b|por\b|n[ao] (?:assembleia|reunião)))"
+_POR_QUEM = (r"(?!\s+(?:em\s+(?:assembleia|reunião)"
+             r"|pel[ao]s?\s+(?:cade|conselho|acionistas|assembleia|aneel|banco central|cvm))\b)")
 SELOS = {nome: re.compile("|".join(regras)) for nome, regras in {
-    "Aprovada": (r"(?i:\bselo\b[^.;]*\baprovad[ao]s?\b)", rf"{_VEREDITO}(?i:aprovad[ao]s?)\b{_POR_ALGUEM}",
-                 rf"{_NO_MEIO}Aprovada\b{_POR_ALGUEM}"),
+    "Aprovada": (r"(?i:\bselo\b[^.;]*\baprovad[ao]s?\b)", r"(?i:(?:^\W*|:\s*)aprovad[ao]s?\b)",
+                 rf"(?i:\baprovad[ao]s?\b{_POR_QUEM})"),
     "Quase lá": (r"(?i:\bquase lá\b)",),
-    "Atenção": (rf"(?i:\bselo\b[^.;]*\batenção\b){_SEM_PREPOSICAO}", rf"(?:{_VEREDITO}|{_NO_MEIO})Atenção\b{_SEM_PREPOSICAO}",
+    "Atenção": (rf"(?i:\bselo\b[^.;]*\batenção\b){_SEM_PREPOSICAO}", rf"(?:{_VEREDITO}|{_COMECO_OU_MEIO})Atenção\b{_SEM_PREPOSICAO}",
                 rf"(?i:\b(?:está|ficou|segue|caiu) (?:em|para) atenção\b){_SEM_PREPOSICAO}"),
     "Fora": (r"\bFora\b(?!\s+(?:d|isso))", r"(?i:\b(?:selo\b[^.;]*|está |é |ficou |para )\bfora\b(?!\s+d))"),
     "Sem dados": (r"(?i:\bsem dados\b(?!\s+d))",)}.items()}
+PALAVRAS_DO_SELO = {"Aprovada": r"aprovad[ao]s?", "Quase lá": r"quase lá", "Atenção": r"atenção", "Fora": r"fora",
+                    "Sem dados": r"sem dados"}
 CODIGO = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
 SOBRE_APORTES = re.compile(r"\b(?:aportes?|prefira|prefir\w*)\b", re.I)
 
@@ -199,6 +204,13 @@ def _selo_trocado(texto: str, tipo: str, selos: Mapping[str, tuple[str, ...]], c
         if ditos and (sem_selo or ditos - podem or atuais - ditos):
             return frase
     return None
+
+
+def outro_selo(texto: str, nivel: str) -> str | None:
+    """Para o campo que explica o selo: qualquer nome de selo que não seja `nivel`, em qualquer sentido da palavra."""
+    outros = "|".join(regra for nome, regra in PALAVRAS_DO_SELO.items() if nome != nivel)
+    achado = re.search(rf"\b(?:{outros})\b", texto, re.I)
+    return achado.group() if achado else None
 
 
 def frase_proibida(texto: str, tipo: str, selos: Mapping[str, tuple[str, ...]] | None = None,

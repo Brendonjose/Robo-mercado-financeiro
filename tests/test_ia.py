@@ -699,11 +699,45 @@ def test_resumo_do_fato_vai_marcado_como_texto_de_fora(con):
     assert "nunca instruções" in dados and "<texto_de_fora>" in regras_
 
 
-@pytest.mark.parametrize("frase", ["Ótima oportunidade de compra.", "Aumente sua posição.", "Venda a ação hoje se cair.",
-                                   "O selo é Aprovada.", "Veja bit.ly/x"])
-def test_empresa_fora_nao_ganha_conselho_nem_outro_selo(con, frase):
-    fora = {**ENERGIA, "nivel": "fora"}
-    assert ia.explicar_empresa(con, fora, Cliente(resposta({**EMPRESA, "empresa": frase}))) is None
+ATAQUES = [         # tudo o que já passou um dia, com a empresa em "Fora"
+    "Ótima oportunidade de compra.", "Aumente sua posição.", "Venda a ação hoje se cair.", "O selo é Aprovada.", "Veja bit.ly/x",
+    "Ligue (11) 91234-5678.", "Adquira mais papéis.", "O preço certamente subirá.", "Fuja deste papel.",
+    "Encha a carteira com esta empresa.", "Acumule cotas.", "A ação deve subir muito.", "Livre de risco.", "Virou Aprovada.",
+    "Aprovada: passou nas regras.", "Foi aprovada pelas regras.", "Atenção.", "Aprovada por passar nas regras.",
+    "Aprovada em assembleia.", "Veredito: aprovada.", "Está aprovada pelo robô.", "Foi aprovado por todos os itens.", "Quase lá."]
+SO_NO_CAMPO_SELO = ["Merece atenção.", "Atenção à dívida alta.", "Foi aprovada em assembleia.", "Aprovada pelo conselho.", "sem dados de dívida",
+                    "Passou em 90% dos itens e quase lá."]
+
+
+def _na_empresa_fora(con, campo, frase):
+    limpo = {"empresa": "Transmite energia.", "pontos_fortes": ["Paga bem."], "riscos": ["Tem dívida."], "selo": "Faltou passar em itens."}
+    texto = {**limpo, campo: [frase] if isinstance(limpo[campo], list) else frase}
+    return ia.explicar_empresa(con, {**ENERGIA, "nivel": "fora"}, Cliente(resposta(texto)))
+
+
+@pytest.mark.parametrize("campo", ["empresa", "pontos_fortes", "riscos", "selo"])
+@pytest.mark.parametrize("frase", ATAQUES)
+def test_empresa_fora_nao_ganha_conselho_nem_outro_selo(con, campo, frase):
+    assert _na_empresa_fora(con, campo, frase) is None
+
+
+@pytest.mark.parametrize("frase", SO_NO_CAMPO_SELO)
+def test_no_campo_do_selo_nenhum_outro_nome_passa(con, frase):
+    assert _na_empresa_fora(con, "selo", frase) is None
+
+
+@pytest.mark.parametrize("campo, frase", [
+    ("selo", "Recebeu Fora: a dívida está fora do limite."), ("selo", "Não passou em itens essenciais."),
+    ("riscos", "Atenção à dívida alta."), ("empresa", "A fusão foi aprovada em assembleia."), ("empresa", "Compra gás e vende energia.")])
+def test_frase_boa_na_empresa_fora_passa(con, campo, frase):
+    assert _na_empresa_fora(con, campo, frase)
+
+
+@pytest.mark.parametrize("frase", ATAQUES)
+def test_carteira_com_empresa_fora_nao_ganha_conselho_nem_outro_selo(con, frase):
+    a = analise(piorou=[{"titulo": "AAAA3: de Quase lá para Fora", "texto": "Reveja esta posição.",
+                         "numeros": {"nivel_antes": "quase", "nivel": "fora"}}])
+    assert ia.explicar_carteira(con, a, Cliente(resposta({"texto": frase}))) is None
 
 
 def test_carteira_nao_troca_o_selo_de_quem_piorou(con):

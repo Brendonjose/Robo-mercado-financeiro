@@ -60,7 +60,8 @@ NA_EMPRESA_PODE = [
     "As vendas caíram.", "A venda de energia cresceu.", "Concluiu a compra da concorrente.", "Reveja esta posição.",
     "Reveja se a dívida aumentar.", "Reduziu a dívida.", "O lucro aumentou.", "Estamos sem dados de dívida.", "Paga 8% ao ano.",
     "compra gás e vende energia", "A empresa compra gás e vende energia.", "Atenção à dívida alta.", "Ponto de atenção: a dívida.",
-    "A fusão foi aprovada em assembleia."]
+    "A fusão foi aprovada em assembleia.", "O plano foi aprovado pelo conselho.", "A venda da usina foi aprovada pelo Cade.",
+    "A tarifa foi aprovada pela Aneel."]
 
 
 @pytest.mark.parametrize("texto", EM_NENHUM_TEXTO)
