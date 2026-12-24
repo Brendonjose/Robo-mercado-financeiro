@@ -12,6 +12,9 @@ Regras da simulação (iguais às do robô real):
   3. máxima tocou o alvo          -> vende no alvo
   4. sinal de saída da estratégia -> vende na abertura seguinte
   5. passou do prazo máximo       -> vende no fechamento
+- Papel sem nenhum preço por max_dias pregões seguidos (saiu da bolsa ou está suspenso): a posição é
+  encerrada pelo último preço, conta como operação e libera a vaga. Se ele voltar a
+  negociar antes disso, a operação segue normalmente.
 - Preços ajustados por proventos (dividendo entra como retorno); a quantidade
   de ações é calculada com o preço bruto (o que se paga de verdade).
 - Custos: corretagem, emolumentos e slippage em toda ordem; IR mensal de 15%
@@ -77,6 +80,9 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
     """mercado: data, ativo, abertura, maxima, minima, fechamento (ajustados),
     fator (ajustado = bruto x fator), atr (ajustado, conhecido no fechamento).
 
+    especial (opcional): True no pregão em que o papel está na lista separada da B3
+    (recuperação judicial etc.): o preço vale para quem já tem, mas não se compra.
+
     sinais: data, ativo, entrar (bool), sair (bool), pontuacao (maior = melhor).
     Um sinal na data t vira ordem na abertura de t+1.
     """
@@ -87,6 +93,9 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
     tab = {k: _tabela(mercado, k).reindex(index=datas, columns=ativos).to_numpy(float)
            for k in ["abertura", "maxima", "minima", "fechamento", "fator", "atr"]}
     ab, mx, mn, fe, fat, atr = (tab[k] for k in ["abertura", "maxima", "minima", "fechamento", "fator", "atr"])
+
+    lista = (_tabela(mercado, "especial").reindex(index=datas, columns=ativos).eq(True).to_numpy()
+             if "especial" in mercado else np.zeros(ab.shape, dtype=bool))
 
     pos_data = {d: i for i, d in enumerate(datas)}
     entradas_por_dia: dict[int, list] = {}
@@ -151,6 +160,8 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                 if len(posicoes) >= p.max_posicoes or (p.max_entradas_dia and compras_hoje >= p.max_entradas_dia):
                     break
                 j = col[a]
+                if lista[i, j]:
+                    continue
                 if a in posicoes or np.isnan(ab[i, j]) or np.isnan(atr[i - 1, j]) or atr[i - 1, j] <= 0:
                     continue
                 entrada_adj = ab[i, j] * (1 + slip)
@@ -169,14 +180,18 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                 caixa -= custo_total
                 compras_hoje += 1
                 posicoes[a] = {"i": i, "qtd": qtd, "entrada_adj": entrada_adj, "preco_bruto": preco_bruto,
-                               "stop": stop_adj, "custo_total": custo_total, "ultimo_adj": entrada_adj,
+                               "stop": stop_adj, "custo_total": custo_total, "ultimo_adj": entrada_adj, "sem_preco": 0,
                                "alvo": entrada_adj + p.alvo_atr * atr[i - 1, j] if p.alvo_atr else None}
 
         # 2) stops, alvos e prazo durante o dia
         for a in list(posicoes):
             pos, j = posicoes[a], col[a]
             if np.isnan(ab[i, j]):
+                pos["sem_preco"] += 1
+                if pos["sem_preco"] >= p.max_dias:
+                    vender(a, pos, pos["ultimo_adj"], i, "sem preço na bolsa")
                 continue
+            pos["sem_preco"] = 0
             if pos["i"] < i and ab[i, j] <= pos["stop"]:
                 vender(a, pos, ab[i, j] * (1 - slip), i, "gap no stop")
             elif mn[i, j] <= pos["stop"]:

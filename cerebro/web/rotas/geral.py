@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 
 from cerebro.financas import apagar, banco as fin
 from cerebro.financas import resumo as res_fin
-from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.investimentos import carteira, desdobramentos, dividendos, evolucao
 from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.web import filtros
 from cerebro.web.base import templates
@@ -48,7 +48,7 @@ def pagina(request: Request, mes: str = "", p: str = "", de: str = "", ate: str 
             "dividendos_mes": do_mes, "dividendos_12m": carteira.proventos_12m(con, hoje),
             "dividendos_proximo": dividendos.ano(con, hoje.year + 1, hoje),
             "provento_antigo": provento_antigo(con, hoje), "precos_parados": dados.precos_parados(posicoes, hoje),
-            "precos": dados.textos_precos(con, posicoes, hoje),
+            "precos": dados.textos_precos(con, posicoes, hoje), "em_aberto": desdobramentos.em_aberto(con),
         }
     return templates.TemplateResponse(request, "inicio.html", {
         **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "mes_atual": atual, "mes": escolhido,

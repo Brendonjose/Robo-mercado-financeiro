@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
 from cerebro.financas import banco as fin
+from cerebro.investimentos import desdobramentos
 from cerebro.investimentos.banco import ErroCampo
 from cerebro.longo_prazo import ciclo, objetivo, vigia
 from cerebro.web import filtros, formularios, longo_prazo as tela
@@ -66,6 +67,7 @@ def _inicio(request: Request, form: dict | None = None):
     hoje = fin.hoje()
     with dados.abrir() as con, tela.abrir_mercado() as con_m:
         ctx = tela.inicio(con, con_m, hoje)
+        ctx["em_aberto"] = desdobramentos.em_aberto(con)
         ctx["precos"] = dados.textos_precos(con, dados.carteira.calcular(con), hoje)
     if form:
         ctx["campos"] = {k: form["valores"].get(k, "") for k in ctx["campos"]}

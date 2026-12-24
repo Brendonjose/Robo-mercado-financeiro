@@ -29,7 +29,16 @@ const { chromium } = require('playwright');
     mexer(d, a);
     await r.fulfill({ response: resposta, json: d });
   });
-  const passar = async (segundos) => { await p.clock.runFor(segundos * 1000); await p.waitForTimeout(150); };
+  // com a máquina ocupada a resposta pode demorar: espera ela chegar e a página usar
+  const emCurso = new Set();
+  p.on('request', (r) => { if (r.url().endsWith('/dados/precos')) emCurso.add(r); });
+  for (const fim of ['requestfinished', 'requestfailed']) p.on(fim, (r) => emCurso.delete(r));
+  const passar = async (segundos) => {
+    await p.clock.runFor(segundos * 1000);
+    await p.waitForTimeout(150);
+    for (let i = 0; emCurso.size && i < 100; i += 1) await p.waitForTimeout(50);
+    await p.waitForTimeout(50);
+  };
   const esconder = (sim) => p.evaluate((h) => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
     document.dispatchEvent(new Event('visibilitychange'));

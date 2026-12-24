@@ -1,4 +1,4 @@
-"""Rotina diária do sistema pessoal: cotações, histórico de preços e a foto do patrimônio.
+"""Rotina diária do sistema pessoal: cotações, histórico de preços, desdobramentos e a foto do patrimônio.
 
 A foto (tabela pat_diario, uma linha por dia, em centavos) é o que permite ver depois a evolução
 do saldo e das dívidas. Sem internet, ela é gravada com os últimos preços guardados.
@@ -12,7 +12,7 @@ import logging
 from typing import Callable
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira, cotacoes, historico
+from cerebro.investimentos import banco, carteira, cotacoes, desdobramentos, historico
 from comum import avisos, pessoal_db
 from comum.config import carregar_env
 from comum.logs import configurar_logs
@@ -99,7 +99,8 @@ def main(divida: Divida | None = None) -> int:
     try:
         banco.criar_tabelas(con)
         for nome, etapa in (("Cotações", cotacoes.atualizar_cotacoes),
-                            ("Histórico de preços", historico.atualizar)):
+                            ("Histórico de preços", historico.atualizar),
+                            ("Desdobramentos", desdobramentos.lancar), ("Aviso dos desdobramentos", desdobramentos.avisar)):
             try:
                 log.info("%s: %s", nome, etapa(con))
             except Exception:

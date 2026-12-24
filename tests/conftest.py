@@ -57,7 +57,7 @@ def _barrar(evento: str, dados: tuple) -> None:
 sys.addaudithook(_barrar)
 
 from cerebro.coleta import cotahist
-from cerebro.investimentos import cotacoes
+from cerebro.investimentos import cotacoes, desdobramentos
 from cerebro.longo_prazo import ia, selo
 
 
@@ -89,6 +89,9 @@ class AtualizadorDeTeste(cotacoes.Atualizador):
         super().__init__()
         self.acabou = threading.Event()
 
+    def _eventos(self, con) -> None:
+        """Buscar o histórico e a lista da B3 sairia para a internet. Quem testa isto troca este método."""
+
     def _dormir(self, segundos: float) -> None:
         if self.acabou.wait(segundos):
             raise SystemExit                # encerra só esta linha, em silêncio
@@ -111,6 +114,7 @@ def linhas_encerradas(acabou: threading.Event, segundos: float = 10):
 def sem_yahoo(monkeypatch, sem_dados_de_verdade):
     """As linhas acabam antes de o monkeypatch desfazer as trocas e antes da conferência das pastas de verdade."""
     monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda tickers: {})
+    monkeypatch.setattr(desdobramentos, "conferir_agora", lambda con, so=None: None)     # histórico e lista da B3
     atualizador = AtualizadorDeTeste()
     monkeypatch.setattr(cotacoes, "atualizador", atualizador)
     with linhas_encerradas(atualizador.acabou):
@@ -120,7 +124,7 @@ def sem_yahoo(monkeypatch, sem_dados_de_verdade):
 @pytest.fixture(autouse=True)
 def sem_arquivo_da_b3_na_memoria():
     """O arquivo de um dia, inventado num teste, não serve para o seguinte."""
-    cotahist._zip_do_dia.cache_clear()
+    cotahist._ZIPS.clear()
 
 
 @pytest.fixture(autouse=True)

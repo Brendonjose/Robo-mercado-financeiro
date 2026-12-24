@@ -22,11 +22,20 @@
       <td data-rotulo="Data">{{ o.data|data }}</td>
       <th scope="row" class="cartao-nome"><a href="/investimentos?p=tudo&amp;ativo={{ o.ticker|urlencode }}"><b class="ativo-codigo">{{ o.ticker }}</b></a></th>
       <td class="cartao-resultado">{{ inv.nome_operacao(o) }}</td>
+      {% if o.operacao == 'ajuste' %}{% set desfeito = o.situacao == 'desfeito' %}{% set dispensado = o.situacao == 'dispensado' %}
+      <td data-rotulo="Lançado">{{ 'Desfeito' if desfeito else 'Aviso dispensado' if dispensado else 'Confirmado por você' if o.prova == 'pessoa' else 'Automático' }}</td>
+      <td class="num" data-rotulo="{{ 'Se refizer' if desfeito and not o.na_lista and not o.suspenso else 'Quantidade' }}">{% if dispensado %}—{% elif desfeito %}{% if o.na_lista %}Já na sua lista{% elif o.suspenso %}Em dúvida{% else %}{{ o.hoje|cotas }} para {{ o.ficaria|cotas }}{% endif %}{% else %}{{ o.antes|cotas }} para {{ o.depois|cotas }}{% endif %}</td>
+      <td class="num" data-rotulo="Preço">—</td>
+      <td class="num cartao-valor">Sem custo</td>
+      <td class="num cartao-acao">{% if dispensado %}<form method="post" action="/investimentos/desdobramento/mostrar"><input type="hidden" name="ticker" value="{{ o.ticker }}"><input type="hidden" name="data" value="{{ o.data }}"><button class="botao-link" aria-label="Mostrar o aviso de {{ o.ticker }} em {{ o.data|data }}">Mostrar o aviso</button></form>
+      {%- elif not o.na_lista %}<form method="post" action="/investimentos/desdobramento/{{ 'refazer' if desfeito else 'desfazer' }}"><input type="hidden" name="tela" value="lancamentos"><input type="hidden" name="id" value="{{ o.ajuste }}">{% if desfeito %}<input type="hidden" name="hoje" value="{{ o.hoje }}"><input type="hidden" name="ficaria" value="{{ o.ficaria }}">{% endif %}<button class="botao-link" aria-label="{{ 'Refazer' if desfeito else 'Desfazer' }} {{ NOMES_ESPECIE[o.especie]|lower }} de {{ o.ticker }} em {{ o.data|data }}">{{ 'Refazer' if desfeito else 'Desfazer' }}</button></form>{% endif %}</td>
+      {% else %}
       <td data-rotulo="Corretora">{{ o.corretora or '—' }}</td>
       <td class="num" data-rotulo="Quantidade">{{ o.quantidade|cotas }}</td>
       <td class="num" data-rotulo="Preço">{{ o.preco|dinheiro }}</td>
       <td class="num cartao-valor">{{ o.total|dinheiro }}</td>
       <td class="num cartao-acao"><form method="post" action="/investimentos/operacao/{{ o.id }}/apagar" onsubmit="return confirm('Apagar esta operação? Se ela mexeu no saldo de uma conta, o dinheiro volta.')"><button class="botao-link" aria-label="Apagar operação de {{ o.ticker }} em {{ o.data|data }}">Apagar</button></form></td>
+      {% endif %}
     </tr>{% endfor %}</tbody>
   </table>
   {% if operacoes|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ operacoes|length - 12 }}</span><span class="se-aberto">Mostrar só os 12 mais novos</span></summary></details>{% endif %}

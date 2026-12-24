@@ -5,6 +5,8 @@ Passos:
 2. universo mensal (100 mais negociadas do mês anterior)
 3. eventos de proventos do Yahoo para cada ativo que já esteve no universo
 4. preços ajustados + diagnóstico de qualidade por ativo
+5. à parte, os papéis que passaram pela lista separada da B3 (recuperação judicial etc.):
+   só para acompanhar posições já abertas, nunca para treinar ou comprar
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ log = logging.getLogger("dados.precos")
 
 PASTA = RAIZ / "data" / "precos"
 ARQ_AJUSTADOS = PASTA / "acoes_ajustadas.parquet"
+ARQ_LISTA = PASTA / "acoes_lista_separada.parquet"
 ARQ_DIAGNOSTICO = PASTA / "ajuste_diagnostico.parquet"
 ARQ_TROCAS = PASTA / "trocas_ticker.parquet"
 LIMITE_DIA_MERCADO = 0.10   # mediana do mercado variando mais de 10% no dia
@@ -103,6 +106,16 @@ def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
                "fechamento_bruto", "fator", "negocios", "quantidade", "volume"]
     tabela[colunas].sort_values(["data", "ativo"]).to_parquet(ARQ_AJUSTADOS, index=False)
 
+    erro_lista = None
+    try:      # a lista separada é só um complemento: um erro aqui nunca pode impedir a decisão do dia
+        especial = limpar(cotahist.carregar(pasta=cotahist.PASTA_ESPECIAL))[0]
+        temporario = ARQ_LISTA.with_suffix(".parcial")
+        montar_lista_separada(bruto, especial, trocas, ativos).to_parquet(temporario, index=False)
+        temporario.replace(ARQ_LISTA)
+    except Exception as e:
+        erro_lista = f"{type(e).__name__}: {e}"
+        log.exception("lista separada falhou; fica valendo a última que deu certo")
+
     diag_df = pd.DataFrame(diagnosticos)
     diag_df["saltos_individuais"] = diag_df["saltos_individuais"].map(", ".join)
     diag_df.to_parquet(ARQ_DIAGNOSTICO, index=False)
@@ -111,7 +124,29 @@ def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
             "limpeza": limpeza,
             "status": diag_df["status"].value_counts().to_dict(),
             "fonte_eventos": diag_df["fonte_eventos"].value_counts().to_dict(),
-            "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo}
+            "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo, "erro_lista": erro_lista}
+
+
+COLUNAS_LISTA = ["data", "ativo", "abertura", "maxima", "minima", "fechamento", "fator", "volume", "especial"]
+
+
+def montar_lista_separada(bruto: pd.DataFrame, especial: pd.DataFrame, trocas: pd.DataFrame,
+                          ativos: list[str]) -> pd.DataFrame:
+    """Série completa e ajustada (lote padrão + lista separada) dos ativos que passaram pela
+    lista. A coluna 'especial' marca os pregões em que o papel estava lá."""
+    especial = encadeamento.adicionar_ativo(especial, trocas)
+    partes = []
+    for ativo in sorted(set(especial["ativo"]) & set(ativos)):
+        junto = pd.concat([bruto[bruto["ativo"] == ativo].assign(especial=False),
+                           especial[especial["ativo"] == ativo].assign(especial=True)])
+        junto = junto.drop_duplicates("data").sort_values("data").reset_index(drop=True)
+        fatores, _ = ajuste.calcular_fatores(junto, yahoo.carregar_acao(ativo))
+        partes.append(ajuste.aplicar(junto, fatores)[COLUNAS_LISTA])
+    return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame(columns=COLUNAS_LISTA)
+
+
+def carregar_lista_separada() -> pd.DataFrame:
+    return pd.read_parquet(ARQ_LISTA) if ARQ_LISTA.exists() else pd.DataFrame(columns=COLUNAS_LISTA)
 
 
 ARQ_SEM_YAHOO = PASTA / "sem_yahoo.txt"

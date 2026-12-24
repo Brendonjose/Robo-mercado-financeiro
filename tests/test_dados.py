@@ -129,3 +129,41 @@ def test_sem_yahoo_queda_real_nao_vira_desdobramento():
     b["quantidade"] = [1000] * 30                                      # ...mas quantidade igual
     f, d = ajuste.calcular_fatores(b, None)
     assert d["desdobramentos_confirmados"] == 0 and d["status"] == "suspeito"
+
+
+# ---------- lista separada (recuperação judicial etc.) ----------
+
+def test_lista_separada_junta_os_dois_pedacos_do_papel(monkeypatch):
+    from cerebro.dados import precos
+    monkeypatch.setattr(precos.yahoo, "carregar_acao", lambda a: None)
+    antes, depois = serie("AAAA3", "2020-01-01", 5, 10.0), serie("AAAA3", "2020-01-08", 5, 4.0)
+    sem_troca = pd.DataFrame({"antigo": [], "novo": []})
+    bruto = encadeamento.adicionar_ativo(pd.concat([antes, serie("BBBB3", "2020-01-01", 10, 9.0)]), sem_troca)
+    r = precos.montar_lista_separada(bruto, pd.concat([depois, serie("CCCC3", "2020-01-08", 5, 1.0)]),
+                                     sem_troca, ["AAAA3", "BBBB3"])
+    assert set(r["ativo"]) == {"AAAA3"} and r["especial"].tolist() == [False] * 5 + [True] * 5
+    assert r["fechamento"].tolist() == [10.0] * 5 + [4.0] * 5
+    from cerebro.coleta import cotahist
+    vazio = precos.montar_lista_separada(bruto, precos.limpar(pd.DataFrame(columns=cotahist.COLUNAS))[0],
+                                         sem_troca, ["AAAA3"])
+    assert vazio.empty and list(vazio.columns) == precos.COLUNAS_LISTA
+
+
+def test_erro_na_lista_separada_nao_derruba_os_precos(tmp_path, monkeypatch):
+    from cerebro.dados import precos
+    bruto = serie("AAAA3", "2020-01-01", 60, 10.0).assign(negocios=1, quantidade=100)
+    monkeypatch.setattr(precos, "PASTA", tmp_path)
+    for nome in ("ARQ_AJUSTADOS", "ARQ_DIAGNOSTICO", "ARQ_TROCAS", "ARQ_LISTA"):
+        monkeypatch.setattr(precos, nome, tmp_path / f"{nome}.parquet")
+    monkeypatch.setattr(precos.universo, "ARQUIVO", tmp_path / "universo.parquet")
+    monkeypatch.setattr(precos.yahoo, "carregar_acao", lambda a: None)
+    from cerebro.coleta import cotahist
+
+    def carregar(pasta=None):
+        if pasta is None:
+            return bruto
+        raise OSError("arquivo da lista quebrado")
+    monkeypatch.setattr(cotahist, "carregar", carregar)
+    r = precos.processar(yahoo_modo="nenhum")
+    assert r["ativos"] == 1 and "arquivo da lista quebrado" in r["erro_lista"]
+    assert len(precos.carregar_ajustados()) == 60 and (tmp_path / "ARQ_DIAGNOSTICO.parquet").exists()

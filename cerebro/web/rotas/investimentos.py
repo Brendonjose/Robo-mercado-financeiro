@@ -14,10 +14,11 @@ from typing import Annotated
 from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira, cotacoes, dividendos, evolucao
+from cerebro.investimentos import banco, carteira, cotacoes, desdobramentos, dividendos, evolucao
 from cerebro.investimentos.banco import ErroCampo
 from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.investimentos.importar_b3 import importar_b3
@@ -25,7 +26,7 @@ from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
 from cerebro.investimentos.importar_planilha import texto_relatorio as texto_planilha
 from cerebro.web import envios, filtros
-from cerebro.web.base import templates
+from cerebro.web.base import com_valores, templates
 from cerebro.web.rotas import dados
 from comum import pessoal_db
 from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
@@ -51,7 +52,8 @@ FILTROS = ("p", "de", "ate", "passo", "tipo", "ativo", "ordem", "medida")
 COTAS_NOVAS = ("registrar", "dia")      # vêm do aviso de desdobramento; depois de gravar não servem mais
 
 # opções de lista suspensa: (valor, texto)
-templates.env.filters.update(cotas=cotas, par=lambda x: (x, x), nome_tipo=lambda t, nomes: (t, nomes.get(t, t)))
+templates.env.globals["NOMES_ESPECIE"] = carteira.NOMES_ESPECIE
+templates.env.filters.update(cotas=cotas, par=lambda x: (x, x), muda_cotas=desdobramentos.muda, nome_tipo=lambda t, nomes: (t, nomes.get(t, t)))
 
 
 def _con():
@@ -144,11 +146,17 @@ def _tabela(con, posicoes, tipo: str, ordem: str, hoje: date) -> dict:
     return {"linhas": _ordenar(linhas, ordem), "tot": carteira.totais(vistas)}
 
 
+def _com_total(operacoes) -> list[dict]:
+    """Da mais nova para a mais antiga."""
+    return sorted(({**dict(o), "total": carteira.total_da_operacao(o)} for o in operacoes), key=lambda o: o["data"], reverse=True)
+
+
 def _ativo(con, p: carteira.Posicao, hoje: date) -> dict:
     """O que é só do ativo escolhido: operações e dividendos."""
     recebidos = dividendos.recebidos(con, tickers=[p.ticker])
     recebidos_12m = dividendos.recebidos(con, carteira.inicio_12m(hoje), hoje.isoformat(), tickers=[p.ticker])
-    return {"p": p, "operacoes": [{**dict(o), "total": carteira.total_da_operacao(o)} for o in banco.operacoes(con, p.ticker)],
+    operacoes = _com_total([*carteira.automaticos(con, p.ticker), *banco.operacoes(con, p.ticker)])
+    return {"p": p, "operacoes": operacoes,
             "recebidos": recebidos[::-1], "previstos": dividendos.previstos(con, hoje, tickers=[p.ticker]),
             "total": dividendos.somar(dividendos.por_ativo(recebidos))["recebido"],
             "em_12m": dividendos.somar(dividendos.por_ativo(recebidos_12m))["recebido"]}
@@ -169,17 +177,21 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         todas = carteira.calcular(con, incluir_zeradas=True)
         posicoes = [x for x in todas if x.quantidade > 0]
         escolhido = next((x for x in todas if x.ticker == ativo.strip().upper()), None)
-        desdobramentos = carteira.desdobramentos_pendentes(con)
+        pendentes = carteira.desdobramentos_pendentes(con)
+        todos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con)]
+        perguntas = [a for a in todos if a["parecidas"]]        # só somem com a resposta
+        automaticos = [a for a in todos if not a["parecidas"] and (not a["visto_em"] or a["novidade_em"] > a["visto_em"])]
         ctx = {
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
             "detalhe": _ativo(con, escolhido, hoje) if escolhido else None, "contas_opcoes": [("", "Não mexer no saldo"), *((c["id"], c["nome"]) for c in contas_do_dinheiro(con))],
+            "saltos": [com_valores(desdobramentos.texto_salto(s)) for s in desdobramentos.saltos(con)],
             "provento_antigo": provento_antigo(con, hoje), "precos": dados.textos_precos(con, posicoes, hoje),
         }
     return templates.TemplateResponse(request, "investimentos/index.html", {
         **_base(request), **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "posicoes": posicoes,
-        "tem_operacao": bool(todas), "desdobramentos": desdobramentos,
-        "registrar": next((d for d in desdobramentos if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
+        "tem_operacao": bool(todas), "desdobramentos": pendentes, "automaticos": automaticos, "perguntas": perguntas,
+        "registrar": next((d for d in pendentes if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
         "forms": forms or {}, "volta": urlencode({k: v for k, v in q.items() if v and k in FILTROS + COTAS_NOVAS}),
         "ativos": sorted((x.ticker, x.ticker if x.quantidade > 0 else f"{x.ticker} (vendido)") for x in todas),
         "tipos": [t for t in banco.TIPOS_ATIVO if any(x.tipo == t for x in todas)], "nomes_tipo": dados.NOMES_TIPO,
@@ -220,6 +232,7 @@ def nova_operacao(request: Request, campos: Campos):
                                            corretora=campos.get("corretora"), origem="site",
                                            tipo=filtros.escolha(campos.get("tipo"), banco.TIPOS_ATIVO, ""),
                                            conta_id=conta["id"] if conta else None)
+            desdobramentos.rever(con, banco.codigo_do_ativo(con, ticker))
     except ErroCampo as e:
         return _recusado(request, "operacao", campos, e)
     return _gravado(campos, f"{operacao.capitalize()} de {ticker.strip().upper()} gravada (nº {id_}).{_sobre_o_saldo(conta)}")
@@ -280,10 +293,86 @@ def cotacao_manual(request: Request, campos: Campos):
 def dispensar_desdobramento(campos: Campos):
     ticker, dia = campos.get("ticker", ""), campos.get("data", "")
     with _con() as con:
-        if not any((d["ticker"], d["data"]) == (ticker, dia) for d in carteira.desdobramentos_pendentes(con)):
+        d = next((d for d in carteira.desdobramentos_pendentes(con) if d["ticker"] == ticker and dia in d["datas"]), None)
+        if d is None:
             return _gravado(campos, "Esse aviso já não estava mais aberto.")
-        banco.dispensar_desdobramento(con, ticker, dia)
-    return _gravado(campos, f"Aviso de {ticker} dispensado. A carteira não mudou.")
+        banco.dispensar_desdobramento(con, ticker, d["data"])
+    return _gravado(campos, f"Aviso dispensado. O evento fica fora da conta, e {ticker} continua com {cotas(d['hoje'])}. Para voltar atrás, "
+                    f"toque em {'Refazer' if d['suspenso'] else 'Mostrar o aviso'} em Compras e vendas.")
+
+
+@router.post("/investimentos/desdobramento/mostrar")
+def mostrar_desdobramento(campos: Campos):
+    """Desfaz o "Dispensar"."""
+    ticker, dia = campos.get("ticker", ""), campos.get("data", "")
+    with _con() as con:
+        d = next((d for d in carteira.dispensados(con) if d["ticker"] == ticker and dia in d["datas"]), None)
+        if d is None or not banco.mostrar_desdobramento(con, ticker, d["datas"]):
+            return _volta("/investimentos/lancamentos", "Esse aviso já não estava dispensado.", erro=True)
+    return _volta("/investimentos", f"O aviso de {ticker} voltou.")
+
+
+def _numeros(texto: str) -> list[int]:
+    return [int(x) for x in texto.split(",") if x.isascii() and x.isdigit() and len(x) < 10]
+
+
+def _visto(campos: Campos) -> tuple[str, str]:
+    """As quantidades que a tela mostrava ao lado do botão."""
+    return campos.get("hoje", ""), campos.get("ficaria", "")
+
+
+@router.post("/investimentos/desdobramento/lancar")
+def lancar_desdobramento(campos: Campos):
+    """O "Lançar" do aviso: a pessoa conferiu e confirma."""
+    try:
+        with _con() as con:
+            d = desdobramentos.confirmar(con, campos.get("ticker", ""), campos.get("data", ""), _visto(campos))
+    except ValueError as e:
+        return _gravado(campos, str(e), erro=True)
+    if d is None:
+        return _gravado(campos, "Esse aviso já não estava mais aberto.")
+    return _gravado(campos, f"Lançado. {d['ticker']} foi de {cotas(d['hoje'])} para {cotas(d['ficaria'])}. O total investido não mudou. "
+                    "Se estiver errado, use Desfazer em Compras e vendas.")
+
+
+@router.post("/investimentos/desdobramento/outras")
+def outras_cotas(campos: Campos):
+    """O "São outras cotas"."""
+    numeros = _numeros(f"{campos.get('id', '')},{campos.get('ate', '')}")
+    with _con() as con:
+        a = desdobramentos.sao_outras_cotas(con, *numeros) if len(numeros) == 2 else None
+    if a is None:
+        return _gravado(campos, "Isso já tinha mudado. Confira os avisos.", erro=True)
+    return _gravado(campos, f"Certo, são outras cotas. A quantidade de {a['ticker']} não mudou.")
+
+
+@router.post("/investimentos/desdobramento/visto")
+def desdobramento_visto(campos: Campos):
+    with _con() as con:
+        desdobramentos.marcar_vistos(con, _numeros(campos.get("ids", "")))
+    return _gravado(campos, "Certo. O que foi lançado continua em Compras e vendas.")
+
+
+@router.post("/investimentos/desdobramento/{acao}")
+def mudar_desdobramento(acao: str, campos: Campos):
+    """Desfazer ou refazer um lançamento automático. Volta para a tela de onde veio."""
+    volta = (lambda aviso, erro=False: _volta("/investimentos/lancamentos", aviso, erro)) if campos.get("tela") == "lancamentos" \
+        else (lambda aviso, erro=False: _gravado(campos, aviso, erro))
+    funcao = {"desfazer": desdobramentos.desfazer, "refazer": lambda con, n: desdobramentos.refazer(con, n, _visto(campos))}.get(acao)
+    numeros = _numeros(campos.get("id", ""))
+    try:
+        with _con() as con:
+            r = funcao(con, numeros[0]) if funcao and numeros else None
+    except ValueError as e:
+        return volta(str(e), True)
+    if r is None:
+        return volta("Esse lançamento automático já tinha mudado. Confira a lista.", True)
+    if acao == "refazer" and r["suspenso"]:
+        return volta(f"Há uma dúvida sobre este evento, e {r['ticker']} continua com {cotas(r['hoje'])}. Veja o aviso em Investimentos.")
+    if acao == "refazer":
+        return volta(f"Lançado de novo. {r['ticker']} foi de {cotas(r['hoje'])} para {cotas(r['ficaria'])}.")
+    return volta(f"Desfeito. A quantidade de {r['ticker']} voltou a ser a de antes, e o site não lança esse evento de novo. "
+                 "Se mudar de ideia, use Refazer em Compras e vendas.")
 
 
 # ---------------------------------------------------------------- lançamentos (histórico)
@@ -294,7 +383,7 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
     if p != "datas" or not ate:
         fim = "9999-12-31"              # lançamento com data futura também tem de aparecer
     with _con() as con:
-        ops, provs = banco.operacoes(con), banco.proventos(con)
+        ops, provs = [*carteira.automaticos(con), *desdobramentos.desfeitos(con), *banco.operacoes(con)], banco.proventos(con)
         realizados = [x for x in carteira.calcular(con, incluir_zeradas=True) if x.lucro_realizado]
     corretoras = sorted({x["corretora"] for x in [*ops, *provs] if x["corretora"]})
     corretora = filtros.escolha(corretora, corretoras, "")
@@ -302,7 +391,7 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
     def filtrar(linhas):
         return [dict(x) for x in linhas if (inicio or "") <= x["data"] <= fim and corretora in ("", x["corretora"])]
     return templates.TemplateResponse(request, "investimentos/lancamentos.html", {
-        **_base(request), "operacoes": [{**o, "total": carteira.total_da_operacao(o)} for o in filtrar(ops)],
+        **_base(request), "operacoes": _com_total(filtrar(ops)),
         "proventos": filtrar(provs), "ha_operacoes": bool(ops), "ha_proventos": bool(provs),
         "periodos": filtros.PERIODOS, "p_atual": filtros.escolha(p, dict(filtros.PERIODOS), "1a"), "de": de, "ate": ate,
         "corretoras": corretoras, "corretora": corretora, "realizados": sorted(realizados, key=lambda x: -x.lucro_realizado),
@@ -313,7 +402,10 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
 def apagar_operacao(id_: int):
     try:
         with _con() as con:
+            r = con.execute("SELECT ticker FROM inv_operacoes WHERE id = ?", (id_,)).fetchone()
             ok = banco.apagar_operacao(con, id_)
+            if ok:
+                desdobramentos.rever(con, r["ticker"])
     except ValueError as e:
         return _volta("/investimentos/lancamentos", str(e), erro=True)
     return _volta("/investimentos/lancamentos", f"Operação nº {id_} apagada." if ok
@@ -347,6 +439,24 @@ async def _salvar_temporario(arquivo: UploadFile) -> Path:
     return Path(tmp.name)
 
 
+def _importar(fonte: str, caminho: Path) -> tuple[str, int]:
+    """O que dizer e quantas linhas foram lidas."""
+    with _con() as con:
+        if fonte == "planilha":
+            rel = importar_planilha(con, caminho)
+            texto = texto_planilha(rel)
+            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+        else:
+            rel = importar_b3(con, caminho)
+            texto = texto_b3(rel)
+            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+        desdobramentos.rever(con)
+        texto += "".join(f" {frase}" for a in carteira.automaticos(con) if (frase := desdobramentos.compras_parecidas(a)))
+        if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
+            texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
+    return texto, houve
+
+
 @router.post("/investimentos/importar/{fonte}")
 async def importar(fonte: str, arquivo: UploadFile = File(...)):
     if fonte not in ("planilha", "b3"):
@@ -355,16 +465,8 @@ async def importar(fonte: str, arquivo: UploadFile = File(...)):
         caminho = await _salvar_temporario(arquivo)
     except ValueError as e:
         return _volta("/investimentos/importar", str(e), erro=True)
-    try:
-        with _con() as con:
-            if fonte == "planilha":
-                rel = importar_planilha(con, caminho)
-                texto = texto_planilha(rel)
-                houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
-            else:
-                rel = importar_b3(con, caminho)
-                texto = texto_b3(rel)
-                houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+    try:                        # fora da linha que atende o site: ler o arquivo e conferir demora
+        texto, houve = await run_in_threadpool(_importar, fonte, caminho)
     finally:
         caminho.unlink(missing_ok=True)
     if houve:

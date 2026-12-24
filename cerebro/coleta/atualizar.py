@@ -9,6 +9,8 @@ Uso (na pasta do projeto, com o ambiente virtual ativado):
 Cada etapa roda separada: se uma falhar, as outras continuam, e no fim
 vai um resumo para o Telegram (✅ tudo certo ou ⚠️ com o que falhou).
 Aos sábados (ou com --completo) também vai o relatório de qualidade.
+A lista separada da B3 (recuperação judicial etc.) tem só um minuto antes da decisão:
+o que faltar é baixado depois dela.
 Se os preços foram atualizados, roda em seguida a decisão diária do swing
 (carteira simulada) e manda o resumo dela.
 Por último guarda os preços dos FIIs, que só o robô de longo prazo usa.
@@ -31,12 +33,14 @@ from comum.logs import configurar_logs
 
 log = logging.getLogger("coleta.atualizar")
 FIIS_ATRASO_MAX = 5     # pregões
+LISTA_LIMITE_S = 60     # tempo da lista separada antes da decisão do dia
 
 
 def executar(completo: bool = False) -> tuple[dict, dict]:
     """Roda as etapas. Devolve (resultados, erros)."""
     etapas = [
         ("B3 (preços)", cotahist.atualizar),
+        ("B3 (lista separada)", lambda: cotahist.atualizar_especial(limite_s=LISTA_LIMITE_S)),
         ("Banco Central", bcb.atualizar),
         ("Composição do Ibovespa", ibovespa.atualizar),
         ("Índice Ibovespa", yahoo.atualizar_ibovespa),
@@ -56,18 +60,25 @@ def executar(completo: bool = False) -> tuple[dict, dict]:
 
 
 def montar_resumo(resultados: dict, erros: dict) -> str:
-    linhas = ["✅ Dados atualizados" if not erros else "⚠️ Atualização de dados com problemas"]
+    aj = resultados.get("Preços ajustados")
+    erro_lista = (aj or {}).get("erro_lista")
+    linhas = ["✅ Dados atualizados" if not (erros or erro_lista) else "⚠️ Atualização de dados com problemas"]
     b3 = resultados.get("B3 (preços)")
     if b3:
         novos = len(b3["dias_baixados"]) + sum(1 for _ in b3["anos_baixados"])
         linhas.append(f"• Último pregão: {b3['ultima_data']} ({novos} arquivo(s) novo(s))")
-    aj = resultados.get("Preços ajustados")
     if aj:
         st = aj["status"]
         linhas.append(f"• Ações no histórico: {aj['ativos']} ({st.get('ok', 0)} ok, {st.get('verificar', 0)} a verificar)")
     ibov = resultados.get("Composição do Ibovespa")
     if ibov:
         linhas.append(f"• Ibovespa: {ibov['acoes']} ações na carteira de {ibov['data']}")
+    faltam = (resultados.get("B3 (lista separada)") or {}).get("faltam")
+    if faltam:
+        linhas.append(f"• Lista separada da B3 (recuperação judicial): faltam {faltam} pregão(ões), "
+                      "que serão baixados depois da decisão")
+    if erro_lista:
+        linhas.append(f"⚠️ Erro na lista separada da B3 (não impede a decisão): {erro_lista[:200]}")
     for nome, erro in erros.items():
         linhas.append(f"❌ {nome}: {erro[:200]}")
     return "\n".join(linhas)
@@ -98,8 +109,18 @@ def main() -> int:
                 log.error("Falha ao gerar/enviar o relatório de qualidade: %s", e)
     if not args.sem_decisao and "Preços ajustados" in resultados and date.today().weekday() < 5:
         rodar_decisao(avisar=not args.sem_aviso)
+    if (resultados.get("B3 (lista separada)") or {}).get("faltam") or "B3 (lista separada)" in erros:
+        completar_lista()
     coletar_fiis()
     return 1 if erros else 0
+
+
+def completar_lista() -> None:
+    """O que faltou da lista separada, sem pressa. Se falhar, a próxima noite tenta de novo (e o resumo mostra)."""
+    try:
+        cotahist.atualizar_especial()
+    except Exception as e:
+        log.error("Lista separada não foi completada: %s", e)
 
 
 def rodar_decisao(avisar: bool) -> None:

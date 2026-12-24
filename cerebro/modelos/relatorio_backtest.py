@@ -25,6 +25,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from cerebro.dados import precos  # noqa: E402
 from cerebro.dados import variaveis as V  # noqa: E402
 from cerebro.dados.relatorio_qualidade import CSS, _cartao, _estilo, _png, _tabela  # noqa: E402
 from cerebro.modelos import estrategias as E  # noqa: E402
@@ -85,7 +86,8 @@ def rodar() -> dict:
     anos = range(INICIO_TESTE, date.today().year + 1)
     teste = v["data"] >= f"{INICIO_TESTE}-01-01"
     cofre = v["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"
-    mercado = E.mercado(v[teste])
+    lista = precos.carregar_lista_separada()
+    mercado = E.com_lista_separada(E.mercado(v[teste]), lista)
 
     estrategias = {}
     s, p = E.cruzamento_medias(v)
@@ -106,8 +108,8 @@ def rodar() -> dict:
         caro = simular(mercado, s, replace(p, custos=replace(p.custos, slippage_pct=2 * p.custos.slippage_pct)))
         sem_isencao = simular(mercado, s, replace(p, aplicar_isencao=False))
         sem_cdi = simular(mercado, s, replace(p, rendimento_caixa=None))
-        desenv = simular(E.mercado(v[teste & ~cofre]), s, p)
-        no_cofre = simular(E.mercado(v[cofre]), s[s["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], p)
+        desenv = simular(mercado[mercado["data"] <= f"{FIM_DESENVOLVIMENTO}-12-31"], s, p)
+        no_cofre = simular(mercado[mercado["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], s[s["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], p)
         op = base.operacoes
         cruza = op.apply(lambda o: ((saltos["ativo"] == o["ativo"]) & (saltos["data"] > o["entrada"])
                                     & (saltos["data"] <= o["saida"])).any(), axis=1) if len(op) else pd.Series(dtype=bool)
@@ -301,10 +303,9 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
                 txt += " <b>Porém:</b> " + "; ".join(alertas) + "."
             itens.append(txt + "</li>")
         conclusao = "<ul>" + "".join(itens) + "</ul>"
-        conclusao += ("<p><b>Leitura honesta:</b> a vantagem existe nos dados. O modelo compra principalmente ações que já "
+        conclusao += ("<p><b>Leitura honesta:</b> há sinal de vantagem nos dados, mas ela é pequena e incerta. O modelo compra principalmente ações que já "
                       "estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado "
-                      "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). As operações feitas com o Ibovespa "
-                      "em queda foram poucas e, no total, perderam. Em vários anos o resultado fica perto do CDI, e ele é "
+                      "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). Em vários anos o resultado fica perto do CDI ou abaixo dele, e ele é "
                       "sensível a detalhes da regra. A conta demo e o teste real pequeno servem justamente para confirmar "
                       "antes de aumentar o capital.</p>")
     else:
@@ -339,7 +340,8 @@ usados para escolher nenhuma regra.</p>
 <h2>Desenvolvimento × cofre</h2>{_tabela(periodos)}
 <p class="nota">As regras foram ajustadas olhando só {INICIO_TESTE}–{FIM_DESENVOLVIMENTO}. O cofre foi aberto uma única vez, no fim.
 No cofre o capital recomeça em R$ {CAPITAL:.0f}. Duas réguas candidatas, empatadas no desenvolvimento, foram levadas ao cofre:
-os 1% mais confiantes (usada) e 1,5× a taxa média; as duas passaram lá (PF 2,39 e 1,66).</p>
+os 1% mais confiantes (usada) e 1,5× a taxa média; as duas passaram lá. Depois disso o motor foi corrigido (24/12/2026:
+ação que sai da bolsa é encerrada pelo último preço, em vez de ficar presa na carteira) e o cofre foi recalculado, sem mudar nenhuma regra.</p>
 <h2>Curva de capital</h2>
 <img src="data:image/png;base64,{grafico_curvas(r)}" alt="Evolução do capital em cada estratégia, Ibovespa e CDI">
 <h2>Resumo de cada estratégia</h2>{_tabela(tabela_geral)}

@@ -15,9 +15,11 @@ from datetime import date, timedelta
 from cerebro.financas import apagar, banco as fin, gastos
 from cerebro.financas import resumo as res_fin
 from cerebro.investimentos import banco as inv
-from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.investimentos import carteira, desdobramentos, dividendos, evolucao
 from comum.datas import data_br, mes_e_ano
 from comum.dinheiro import brl
+
+NOMES_ESPECIE = carteira.NOMES_ESPECIE
 
 SEM_REGISTRO = "Sem registro nessa data"
 DIAS_LISTA_COMPLETA = 62        # dois meses: acima disso o PDF resume e a lista completa fica no Excel
@@ -102,6 +104,8 @@ def _notas(con, p: dict, r: dict, posicoes, previstos) -> list[str]:
         primeira = next(iter(evolucao.total(con, None, None)), None)
         desde = f": o site guarda esses números desde {data_br(primeira['data'])}" if primeira and primeira["data"] > p["ate"] else ""
         notas.append(f"{' e '.join(faltam).capitalize()} não {'têm' if len(faltam) > 1 else 'tem'} registro em {dia}{desde}.")
+    if em_aberto := desdobramentos.em_aberto(con, ate=p["data_carteira"]):
+        notas.append(em_aberto)
     sem_preco = _sem_preco(posicoes)
     if sem_preco:
         notas.append(f"Sem preço de mercado em {dia}, vale o preço pago: {', '.join(sem_preco)}.")
@@ -163,6 +167,8 @@ def montar(con, de: str, ate: str) -> dict:
     previa, contas, posicoes, recebidos, previstos, a_pagar = _resumir(con, p)
     lancamentos = gastos.lancamentos(con, de, ate, limite=-1, mais_novos=False)["lancamentos"]
     operacoes = [{**dict(o), "total": carteira.total_da_operacao(o)} for o in reversed(inv.operacoes(con, de=de, ate=ate))]
+    operacoes += [{**a, "operacao": a["especie"], "total": 0} for a in reversed(carteira.automaticos(con, de=de, ate=ate))]
+    operacoes.sort(key=lambda o: o["data"])
     por_ativo = dividendos.por_ativo(recebidos, previstos)
     return {
         **previa,
@@ -195,6 +201,10 @@ def situacao(item: dict) -> str:
 
 def nome_do_lancamento(x: dict) -> str:
     return x["descricao"].strip() or ("Transferência" if x["tipo"] == "transferencia" else "Sem descrição")
+
+
+def nome_da_operacao(x: dict) -> str:
+    return NOMES_ESPECIE.get(x["operacao"], x["operacao"].capitalize())
 
 
 def fora_das_somas(x: dict) -> bool:

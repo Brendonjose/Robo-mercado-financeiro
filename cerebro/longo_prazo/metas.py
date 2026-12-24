@@ -58,13 +58,12 @@ def _avisos_de_cotacao(posicoes: list[carteira.Posicao], hoje: str) -> list[str]
 
 
 def _na_cota_de_hoje(con) -> dict[str, list[tuple[str, float]]]:
-    """{ticker: [(data, fator)]} das cotas grátis lançadas (desdobramento): o Yahoo fala na cota de hoje."""
+    """{ticker: [(data, fator)]} dos desdobramentos lançados (automáticos ou cotas a preço zero): o Yahoo fala na cota de hoje."""
     pos: dict[str, carteira.Posicao] = {}
     fatores: dict[str, list[tuple[str, float]]] = {}
     for op, p in carteira.percorrer(con, pos):
-        antes = p.historico[-2][1] if len(p.historico) > 1 else 0.0
-        if op["operacao"] == "compra" and op["valor"] == 0 and antes > 0:
-            fatores.setdefault(p.ticker, []).append((op["data"], p.quantidade / antes))
+        if fator := carteira.fator_da_cota(op, p):
+            fatores.setdefault(p.ticker, []).append((op["data"], fator))
     return fatores
 
 

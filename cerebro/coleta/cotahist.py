@@ -5,6 +5,9 @@
 - Guarda só ações do mercado à vista, lote padrão (código BDI 02, mercado 010),
   dos tipos ON, PN, PNA, PNB... e UNT. BDRs (DRN) e ETFs (CI) ficam de fora.
 - Os FIIs (código BDI 12, tipo CI) vão para outra pasta, que o robô trader não lê.
+- Papéis da LISTA SEPARADA (recuperação judicial/extrajudicial, intervenção...; BDI 05 a 09
+  e 11) também vão para outra pasta: servem só para acompanhar o preço de quem o robô já
+  tem. Não entram no treino, no universo nem nas compras.
 - Preços em reais, SEM ajuste de proventos (preço "cru", o que vale na ordem).
 
 Layout oficial: "SeriesHistoricas_Layout.pdf" da B3.
@@ -15,25 +18,30 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 import zipfile
 from datetime import date, timedelta
-from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
 
 from comum.config import RAIZ
-from comum.rede import baixar, baixar_para_arquivo
+from comum.rede import ErroDownload, baixar, baixar_para_arquivo
 
 log = logging.getLogger("coleta.cotahist")
 
 URL_BASE = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/"
 PASTA_PRECOS = RAIZ / "data" / "precos" / "b3_bruto"
 PASTA_FIIS = RAIZ / "data" / "precos" / "fii_bruto"
+PASTA_ESPECIAL = RAIZ / "data" / "precos" / "b3_especial"
 PASTA_TEMP = RAIZ / "data" / "temp"
 ANO_INICIAL = 2010
 DIAS_FIIS = 130         # dias corridos na primeira carga: cerca de 90 pregões
+
+DIAS_ESPECIAL = 45      # dias corridos: cobre com folga o prazo de uma operação
+ESPERA_COM_PRESSA = 20  # segundos sem resposta da B3 até desistir de um arquivo
+BDI_ESPECIAL = (b"05", b"06", b"07", b"08", b"09", b"11")
 
 # posições (início, fim) no padrão do Python: a coluna 1 do layout é o índice 0
 CAMPOS = {
@@ -68,12 +76,13 @@ def _campo(linha: bytes, nome: str) -> str:
     return linha[i:f].decode("latin-1").strip()
 
 
-def ler_linhas(linhas: Iterable[bytes], fiis: bool = False) -> pd.DataFrame:
-    """Converte linhas do COTAHIST em tabela, só ações (ou só FIIs) à vista em lote padrão."""
-    codbdi, serve = (b"12", eh_cota_fii) if fiis else (b"02", eh_acao)
+def ler_linhas(linhas: Iterable[bytes], fiis: bool = False, especial: bool = False) -> pd.DataFrame:
+    """Converte linhas do COTAHIST em tabela: ações à vista em lote padrão, ou só FIIs,
+    ou só ações da lista separada (recuperação judicial etc.)."""
+    codigos, serve = ((b"12",), eh_cota_fii) if fiis else (BDI_ESPECIAL if especial else (b"02",), eh_acao)
     registros = []
     for linha in linhas:
-        if linha[:2] != b"01" or linha[10:12] != codbdi or linha[24:27] != b"010":
+        if linha[:2] != b"01" or linha[10:12] not in codigos or linha[24:27] != b"010":
             continue
         if not serve(_campo(linha, "especi")):
             continue
@@ -97,11 +106,11 @@ def ler_linhas(linhas: Iterable[bytes], fiis: bool = False) -> pd.DataFrame:
     return df.sort_values(["data", "ticker"]).reset_index(drop=True)
 
 
-def ler_zip(origem: Path | bytes, fiis: bool = False) -> pd.DataFrame:
+def ler_zip(origem: Path | bytes, fiis: bool = False, especial: bool = False) -> pd.DataFrame:
     """Lê um ZIP do COTAHIST linha a linha (sem descompactar tudo na memória)."""
     arquivo = zipfile.ZipFile(io.BytesIO(origem) if isinstance(origem, bytes) else origem)
     with arquivo, arquivo.open(arquivo.namelist()[0]) as txt:
-        return ler_linhas(txt, fiis)
+        return ler_linhas(txt, fiis, especial)
 
 
 # ---------- armazenamento ----------
@@ -137,6 +146,21 @@ def carregar(anos: Iterable[int] | None = None, pasta: Path = PASTA_PRECOS) -> p
     return pd.concat([pd.read_parquet(a) for a in arquivos], ignore_index=True)
 
 
+def fechamentos(ticker: str, anos: Iterable[int]) -> dict[str, float]:
+    """{dia: preço como foi negociado} de um papel só, para caber no servidor pequeno.
+    O papel está na pasta das ações ou na dos FIIs, nunca nas duas."""
+    anos = list(anos)
+    for pasta in (PASTA_PRECOS, PASTA_FIIS):
+        linhas: dict[str, float] = {}
+        for arquivo in (caminho_ano(ano, pasta) for ano in anos):
+            if arquivo.exists():
+                df = pd.read_parquet(arquivo, columns=["data", "fechamento"], filters=[("ticker", "==", ticker)])
+                linhas |= {d.date().isoformat(): float(v) for d, v in zip(df["data"], df["fechamento"])}
+        if linhas:
+            return linhas
+    return {}
+
+
 def ultima_data(pasta: Path = PASTA_PRECOS) -> date | None:
     arquivos = sorted(pasta.glob("*.parquet"), key=lambda a: int(a.stem))
     if not arquivos:
@@ -157,10 +181,17 @@ def baixar_ano(ano: int, pasta: Path = PASTA_PRECOS) -> int:
     return len(df)
 
 
-@lru_cache(maxsize=10)
-def _zip_do_dia(dia: date) -> bytes | None:
-    """Fica na memória para ações e FIIs usarem o mesmo arquivo sem baixar duas vezes."""
-    return baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
+_ZIPS: dict[date, bytes | None] = {}      # últimos arquivos baixados
+
+
+def _zip_do_dia(dia: date, **opcoes) -> bytes | None:
+    """Fica na memória para ações, lista separada e FIIs usarem o mesmo arquivo sem baixar de novo."""
+    if dia not in _ZIPS:
+        conteudo = baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True, **opcoes)
+        while len(_ZIPS) >= 10:
+            del _ZIPS[next(iter(_ZIPS))]
+        _ZIPS[dia] = conteudo
+    return _ZIPS[dia]
 
 
 def baixar_dia(dia: date, fiis: bool = False) -> pd.DataFrame | None:
@@ -224,3 +255,36 @@ def atualizar_fiis(hoje: date | None = None, pasta: Path = PASTA_FIIS) -> dict:
     log.info("FIIs: %d pregão(ões) novo(s), dados até %s", len(baixados), ultima)
     return {"dias_baixados": baixados, "dias_sem_arquivo": sem_arquivo,
             "ultima_data": ultima and ultima.isoformat()}
+
+
+def atualizar_especial(hoje: date | None = None, pasta: Path = PASTA_ESPECIAL, pasta_precos: Path = PASTA_PRECOS,
+                       limite_s: float | None = None) -> dict:
+    """Lista separada dos últimos 45 dias, nos pregões que o robô já tem, do mais recente para o mais antigo.
+    Com limite_s (segundos), tem pressa: cada arquivo tem uma tentativa só, para na primeira falha ou quando o
+    tempo acaba, e devolve quantos pregões ainda faltam, em vez de dar erro."""
+    hoje = hoje or date.today()
+    inicio = hoje - timedelta(days=DIAS_ESPECIAL)
+
+    def dias(p: Path) -> set[date]:
+        df = carregar(range(inicio.year, hoje.year + 1), p)
+        return {d.date() for d in df["data"].unique()} if len(df) else set()
+
+    faltam = sorted((d for d in dias(pasta_precos) - dias(pasta) if inicio <= d <= hoje), reverse=True)
+    fim = None if limite_s is None else time.monotonic() + limite_s
+    baixados = []
+    for dia in faltam:
+        if fim is not None and time.monotonic() >= fim:
+            break
+        try:
+            conteudo = _zip_do_dia(dia) if fim is None else _zip_do_dia(dia, tentativas=1, timeout=ESPERA_COM_PRESSA)
+        except ErroDownload as e:
+            if fim is None:
+                raise
+            log.warning("Lista separada: %s", e)
+            break
+        if conteudo is not None:
+            acrescentar(ler_zip(conteudo, especial=True), pasta)
+            baixados.append(dia.isoformat())
+    restam = len(faltam) - len(baixados)
+    log.info("Lista separada: %d pregão(ões) novo(s), faltam %d", len(baixados), restam)
+    return {"dias_baixados": baixados, "faltam": restam}

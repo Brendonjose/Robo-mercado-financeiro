@@ -144,6 +144,33 @@ Não precisa fazer nada. Logo depois de importar a planilha, o site busca os pre
   ✅ Essas duas linhas aparecem depois de **dois dias** de fotos. A dos investimentos já vem desde a primeira compra.
 - Se uma parte da foto der erro, chega um aviso no Telegram dizendo o que faltou.
 
+**Desdobramento, bonificação e grupamento.** São as vezes em que a empresa muda a quantidade de cotas: uma vira duas
+(desdobramento), você ganha algumas de graça (bonificação) ou dez viram uma (grupamento). O site confere e lança sozinho:
+às 20h e também na primeira vez que você o abre com a bolsa funcionando. A quantidade e o preço médio mudam; o total investido e o saldo da corretora, não.
+
+- Chega uma mensagem no Telegram dizendo o que mudou, e a mesma frase aparece em **Investimentos**. Toque em **Entendi**
+  para guardar ou em **Desfazer** se estiver errado. O que você desfaz não volta sozinho. Se mudar de ideia, abra
+  **Ver compras e vendas** e toque em **Refazer**.
+- Na primeira vez podem entrar vários eventos antigos juntos. Vem uma mensagem só, com a lista.
+  ✅ Compare as quantidades com o aplicativo da corretora.
+- O site só lança quando uma segunda fonte confirma o que o Yahoo informa: a lista oficial da B3 ou o salto do preço
+  oficial. Também olha se suas compras antigas já não estão na quantidade nova. Na dúvida, nada muda e o aviso amarelo diz o motivo. Bonificação antiga e pequena, como a de 5%, costuma cair
+  aqui, porque a B3 só mostra a mais recente. O aviso mostra
+  quantas cotas você tem e com quantas ficaria. Confira na corretora e toque em **Lançar**, ou em **Dispensar**.
+- Se depois você importar ou lançar algo que traga dúvida, o site tira da conta o que tinha lançado, mostra o aviso
+  amarelo e manda uma mensagem. Enquanto houver um aviso desses, o Início, os Dividendos, os Relatórios, o Longo prazo e o
+  Telegram também lembram que a quantidade pode estar errada. A quantidade só muda de novo quando a dúvida acaba ou quando você toca em **Lançar**.
+- Se o preço de um ativo mudar demais de um dia para o outro e ninguém confirmar o motivo, aparece uma linha dizendo que
+  pode ser um desdobramento.
+- Uma compra comum feita depois do evento não tira nada da conta. Se ela tiver a mesma quantidade das cotas novas, o site
+  pergunta: toque em **São outras cotas** ou, se for a própria bonificação, em **Desfazer o automático**. O aviso fica até você responder.
+- Tocou em **Dispensar** sem querer? Em **Ver compras e vendas**, toque em **Mostrar o aviso** ou em **Refazer**.
+- As fotos do patrimônio tiradas antes de um lançamento continuam como estavam.
+- Se você lançar as cotas à mão, ou se a sua planilha trouxer a mesma bonificação, vale o seu lançamento, sem contar duas vezes.
+- A fração de cota que sobra costuma ser paga em dinheiro semanas depois. O site avisa, mas não lança esse valor.
+- Bonificação entra com custo zero. Para o **imposto de renda** o custo pode ser outro: a empresa informa um valor por
+  cota. Guarde esse informe para o contador.
+
 ## 10. Baixar relatórios
 
 1. Abra **Relatórios** e escolha o mês, o ano ou as datas.
@@ -191,6 +218,7 @@ Mande para o seu bot, do jeito que está aqui, trocando os valores:
 | Pagamento do cartão aparece como receita (extrato importado antes de o site saber separar) | Em **Gastos**, toque em "Pagamento recebido", abra **Apagar este lançamento** e confirme. Depois importe de novo o extrato daquele cartão: o resto não repete |
 | "Para desfazer, apague antes a transferência" | A fatura seguinte foi paga por uma transferência: apague-a em **Gastos** e depois desfaça |
 | Dividendo faltando | Repita o passo 7. A B3 pode demorar alguns dias para mostrar |
+| Quantidade diferente da corretora depois de um desdobramento | Em **Investimentos**, veja se há um aviso sobre o ativo. Se o lançamento automático estiver errado, toque em **Desfazer** |
 | "Preços parados em..." | Em **Investimentos**, toque em **Atualizar preços agora**. Se continuar no dia seguinte, me avise |
 | Valores aparecem como bolinhas | Toque no **olho**, no alto da página |
 | O site não abre | No servidor, rode `sudo journalctl -u robo-painel -n 50`: mostra os últimos erros. Me mande o print |

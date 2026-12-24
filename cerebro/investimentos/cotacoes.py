@@ -6,7 +6,8 @@ anotada (a página mostra a data da cotação para você saber se está velha).
 
 Renda fixa não tem cotação na bolsa: o valor é informado à mão (definir_manual).
 
-O site busca sozinho, em segundo plano, pelo `atualizador`: uma busca por vez e no máximo uma por minuto.
+O site busca sozinho, em segundo plano, pelo `atualizador`: uma busca por vez e no máximo uma por minuto. Uma vez por dia
+de pregão ele também confere os desdobramentos (de hora em hora, se um preço deu um salto sem explicação).
 
 Rodar à mão:  python -m cerebro.investimentos.cotacoes
 """
@@ -29,6 +30,7 @@ log = logging.getLogger("investimentos.cotacoes")
 Busca = Callable[[list[str]], dict[str, tuple[str, float]]]
 
 ABRE, FECHA = hora(10, 0), hora(18, 30)     # Brasília, já com os 15 minutos de atraso do Yahoo depois do fechamento
+CONFERIR_SALTO = 3600                       # segundos entre as conferências de um salto de preço
 INTERVALO = 60                              # segundos entre o começo de uma busca e o da seguinte
 
 
@@ -102,6 +104,9 @@ class Atualizador:
         self._pronta = threading.Event()        # ligada = nenhuma busca em andamento
         self._pronta.set()
         self._marcada = False                   # pediram uma busca nova, que espera a vez
+        self._conferindo = False                # desdobramentos: uma conferência por vez
+        self._conferido: tuple[str, float] = ("", 0)    # dia e hora da última
+        self._rever = False                     # as operações mudaram: confere de novo já
         self.resultado: dict | None = None      # {"ok", "falhou"} da última busca; None = não deu para buscar
 
     @property
@@ -118,8 +123,10 @@ class Atualizador:
             return self._pronta, "andamento" if self.buscando else "recente"
 
     def garantir(self) -> None:
-        """Uma busca que comece daqui em diante, com a bolsa aberta ou não: há ativo novo na carteira. Não espera."""
+        """Uma busca que comece daqui em diante, com a bolsa aberta ou não, e os desdobramentos conferidos de novo: a
+        carteira mudou. Não espera."""
         with self._trava:
+            self._rever = True
             if self._marcada:
                 return
             self._marcada = True
@@ -164,7 +171,42 @@ class Atualizador:
             log.exception("A busca automática dos preços falhou")
         finally:
             self.resultado = resultado
-            pronta.set()
+            pronta.set()                # os preços já podem ser lidos: o resto não atrasa ninguém
+        try:
+            self._conferir_desdobramentos(caminho)
+        except Exception:
+            log.exception("A conferência dos desdobramentos falhou")
+
+    def _conferir_desdobramentos(self, caminho) -> None:
+        from cerebro.investimentos import desdobramentos
+        with self._trava:
+            if self._conferindo:
+                return
+            self._conferindo = True
+        try:
+            con = pessoal_db.conectar(caminho)
+            try:
+                while self._hora_de_conferir(lambda: desdobramentos.saltos(con)):
+                    self._eventos(con)
+            finally:
+                con.close()
+        finally:
+            with self._trava:
+                self._conferindo = False
+
+    def _hora_de_conferir(self, saltos: Callable[[], list]) -> bool:
+        agora = datetime.fromisoformat(banco.agora())
+        dia, quando = self._conferido
+        if not self._rever and not (bolsa_aberta(agora) and (
+                dia != agora.date().isoformat() or (self._segundos() - quando >= CONFERIR_SALTO and saltos()))):
+            return False
+        with self._trava:
+            self._rever, self._conferido = False, (agora.date().isoformat(), self._segundos())
+        return True
+
+    def _eventos(self, con) -> None:
+        from cerebro.investimentos import desdobramentos
+        desdobramentos.conferir_agora(con)
 
 
 atualizador = Atualizador()

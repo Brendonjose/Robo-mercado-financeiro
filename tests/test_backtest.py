@@ -163,3 +163,73 @@ def test_posicoes_abertas_no_fim():
     assert (ab["ativo"], ab["qtd"], ab["dias"]) == ("AAA", 7, 1)
     assert ab["stop"] == pytest.approx(8) and ab["alvo"] == pytest.approx(13)
     assert ab["valor_atual"] == pytest.approx(77)
+
+
+# ---------- lista separada da B3 (recuperação judicial etc.) ----------
+
+def _lista(barras_lista, compra_no=0):
+    m = mercado({"AAA": [(10, 10, 10, 10)] * 2 + barras_lista}, atr=1.0)
+    dias = sorted(m["data"])
+    m["especial"] = m["data"] >= dias[2]
+    s = pd.DataFrame([{"data": dias[compra_no], "ativo": "AAA", "entrar": True, "sair": False, "pontuacao": 1}])
+    return m, s, Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, custos=SEM_CUSTO)
+
+
+def test_queda_na_lista_separada_aciona_o_stop_de_quem_ja_tem():
+    m, s, p = _lista([(4, 5, 3, 4)])
+    op = simular(m, s, p).operacoes
+    assert len(op) == 1 and op.iloc[0]["motivo"] == "gap no stop"
+    assert op.iloc[0]["valor_saida"] == pytest.approx(op.iloc[0]["qtd"] * 4)
+
+
+def test_nunca_compra_papel_na_lista_separada():
+    m, s, p = _lista([(10, 10, 10, 10)] * 3, compra_no=1)      # sinal na véspera da mudança
+    r = simular(m, s, p)
+    assert r.operacoes.empty and r.abertas.empty
+    assert len(simular(m.drop(columns="especial"), s, p).abertas) == 1       # sem a marca, compraria
+
+
+# ---------- papel que saiu da bolsa ----------
+
+def _some(dias_antes, dias_fora, volta=0):
+    """AAA negocia, some por alguns pregões e (se volta > 0) reaparece. BBB negocia sempre."""
+    n = dias_antes + dias_fora + volta
+    m = mercado({"AAA": [(10, 10, 10, 10)] * (dias_antes - 1) + [(11, 11, 11, 11)] + [(11, 11, 11, 11)] * (n - dias_antes),
+                 "BBB": [(20, 20, 20, 20)] * n}, atr=2.0)
+    dias = sorted(m["data"].unique())
+    fora = set(dias[dias_antes:dias_antes + dias_fora])
+    return m[~((m["ativo"] == "AAA") & m["data"].isin(fora))], dias
+
+
+def _sinal(dia, ativo):
+    return {"data": dia, "ativo": ativo, "entrar": True, "sair": False, "pontuacao": 1}
+
+
+def test_papel_sem_preco_por_max_dias_e_encerrado_no_ultimo_preco_e_libera_a_vaga():
+    m, dias = _some(3, 15)
+    # comprada no pregão 1; último preço no pregão 2; 10 pregões sem preço terminam no 12
+    s = pd.DataFrame([_sinal(dias[0], "AAA"), _sinal(dias[11], "BBB"), _sinal(dias[12], "BBB")])
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_posicoes=1, max_dias=10, custos=SEM_CUSTO)
+    r = simular(m, s, p)
+    op = r.operacoes.iloc[0]
+    assert (op["ativo"], op["motivo"], op["saida"]) == ("AAA", "sem preço na bolsa", dias[12])
+    assert op["resultado"] == pytest.approx(op["qtd"] * 1.0)                  # 10 -> 11, o último preço
+    assert metricas(r, 1000)["operacoes"] == 1 and metricas(r, 1000)["profit_factor"] == float("inf")
+    assert list(r.abertas["ativo"]) == ["BBB"] and r.abertas.iloc[0]["entrada"] == dias[13]
+
+
+def test_papel_que_volta_antes_do_limite_segue_como_hoje():
+    m, dias = _some(3, 9, volta=3)
+    s = pd.DataFrame([_sinal(dias[0], "AAA")])
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_dias=10, custos=SEM_CUSTO)
+    op = simular(m, s, p).operacoes
+    assert list(op["motivo"]) == ["prazo"] and op.iloc[0]["saida"] == dias[12]    # 1º pregão da volta
+
+
+def test_ausencias_curtas_nao_se_somam():
+    m, dias = _some(3, 16)
+    volta = m[m["ativo"] == "AAA"].iloc[-1:].assign(data=dias[10])                # um negócio solto no meio
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_dias=10, custos=SEM_CUSTO)
+    m = pd.concat([m, volta])
+    r = simular(m, pd.DataFrame([_sinal(dias[1], "AAA")]), p)
+    assert r.operacoes.empty and list(r.abertas["ativo"]) == ["AAA"]              # 7 fora + 8 fora: nunca 10 seguidos

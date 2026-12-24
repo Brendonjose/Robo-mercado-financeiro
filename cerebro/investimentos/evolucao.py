@@ -11,8 +11,8 @@
   carteira devolveu mais dinheiro do que o CDI teria rendido: é o que mantém `valor - cdi` como a
   vantagem (ou desvantagem) da carteira.
 
-As cotas são as lançadas: um desdobramento só entra no dia em que a pessoa lança as cotas novas,
-igual na carteira. Operação com data futura conta como de hoje, porque a carteira já a inclui; a de
+As cotas são as da carteira: um desdobramento entra no dia dele (automático) ou no dia em que a pessoa lançou as cotas
+novas. Operação com data futura conta como de hoje, porque a carteira já a inclui; a de
 antes de 1990 (ano digitado errado) conta como de 1º de janeiro de 1990, para não montar séculos de dias.
 
 Valores em centavos inteiros. Filtro vazio ou None = sem filtro.
@@ -65,7 +65,7 @@ def _movimentos(con, hoje: str, tipos, tickers) -> tuple[pd.DataFrame, dict[str,
         if (tipos and p.tipo not in tipos) or (codigos and p.ticker not in codigos):
             continue
         taxas, compra = int(op["taxas"] or 0), op["operacao"] == "compra"
-        linhas.append((max(banco.DATA_MINIMA, min(op["data"], hoje)), p.ticker, p.quantidade, p.custo, op["preco"] or None,
+        linhas.append((max(banco.DATA_MINIMA, min(op["data"], hoje)), p.ticker, p.quantidade, p.custo, p.pago,
                        op["valor"] + taxas if compra else 0, 0 if compra else op["valor"] - taxas))
     return pd.DataFrame(linhas, columns=["data", "ticker", "cotas", "custo", "preco", "compra", "venda"]), pos
 
@@ -78,8 +78,10 @@ def _tabela(df: pd.DataFrame, campo: str, dias: pd.Index, ativos: pd.Index) -> p
     return t.reindex(dias, method="ffill").reindex(columns=ativos)
 
 
-def _precos(con, hoje: str, ativos: pd.Index) -> pd.DataFrame:
-    """Preço de mercado em centavos: histórico + a cotação guardada, quando ela é mais nova."""
+def _precos(con, hoje: str, ativos: pd.Index, pos: dict[str, carteira.Posicao]) -> pd.DataFrame:
+    """Preço de mercado em centavos: histórico + a cotação guardada, quando ela é mais nova.
+
+    Sem negócio no dia de um desdobramento automático, esse dia ganha o preço anterior já na cota nova."""
     df = pd.DataFrame(con.execute("SELECT data, ticker, fechamento * 100 FROM inv_precos_dia "
                                   "WHERE data <= ? ORDER BY data", (hoje,)).fetchall(),
                       columns=["data", "ticker", "preco"])
@@ -90,7 +92,14 @@ def _precos(con, hoje: str, ativos: pd.Index) -> pd.DataFrame:
     if cotacoes:
         novas = pd.DataFrame(cotacoes, columns=df.columns)
         df = pd.concat([df, novas]) if len(df) else novas
-    return df[df["ticker"].isin(ativos)]
+    df = df[df["ticker"].isin(ativos)]
+    for t in ativos:
+        for dia, fator in pos[t].ajustes:
+            dele = df[df["ticker"] == t]
+            antes = dele.loc[dele["data"] < dia]
+            if len(antes) and not (dele["data"] == dia).any():
+                df = pd.concat([df, pd.DataFrame([(dia, t, antes.sort_values("data")["preco"].iloc[-1] / fator)], columns=df.columns)])
+    return df
 
 
 def _diario(con, hoje: str, tipos, tickers) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -102,7 +111,7 @@ def _diario(con, hoje: str, tipos, tickers) -> tuple[pd.DataFrame, pd.DataFrame]
     ativos = pd.Index(sorted(mov["ticker"].unique()))
     cotas = _tabela(mov, "cotas", dias, ativos).fillna(0)
     custo = _tabela(mov, "custo", dias, ativos).fillna(0)
-    df_precos = _precos(con, hoje, ativos)
+    df_precos = _precos(con, hoje, ativos, pos)
     precos = _tabela(df_precos, "preco", dias, ativos)
     # antes do primeiro preço de mercado vale o preço pago; quem não tem preço de mercado (e a
     # renda fixa antes do valor manual) fica no custo

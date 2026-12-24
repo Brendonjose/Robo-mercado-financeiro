@@ -60,17 +60,25 @@ def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]
     Sem a quantidade no provento, divide pela maior posição dos 60 dias até o pagamento: quem
     vendeu depois da data-com recebe por mais cotas do que tem no dia em que o dinheiro cai."""
     pos: dict[str, carteira.Posicao] = {}
-    bonus = defaultdict(list)       # compra a preço zero = desdobramento/bonificação: (data, fator)
+    bonus = defaultdict(list)       # desdobramento/bonificação/grupamento: (data, fator)
     for op, p in carteira.percorrer(con, pos):
-        antes = p.historico[-2][1] if len(p.historico) > 1 else 0.0
-        if op["operacao"] == "compra" and op["valor"] == 0 and antes > 0:
-            bonus[p.ticker].append((op["data"], p.quantidade / antes))
+        if fator := carteira.fator_da_cota(op, p):
+            bonus[p.ticker].append((op["data"], fator))
 
     def na_cota_de_hoje(ticker: str, cotas: float, dia: str) -> float:
         for quando, fator in bonus[ticker]:
             if quando > dia:
                 cotas *= fator
         return cotas
+
+    def dia_da_quantidade(ticker: str, cotas: float, dia: str) -> str:
+        """Quem anota o provento pode usar as cotas da data-com, e no meio houve um desdobramento: vale o último dia em que
+        a pessoa tinha essa quantidade. Sem nenhum, o do pagamento."""
+        inicio = (date.fromisoformat(dia) - timedelta(days=DIAS_ATE_PAGAR)).isoformat()
+        if ticker not in pos or abs(pos[ticker].quantidade_em(dia) - cotas) < .5:
+            return dia
+        pontos = [(inicio, pos[ticker].quantidade_em(inicio))] + [(d, q) for d, q in pos[ticker].historico if inicio < d <= dia]
+        return max((d for d, q in pontos if abs(q - cotas) < .5), default=dia)
 
     def maior_posicao(ticker: str, dia: str) -> float:
         if ticker not in pos:
@@ -84,7 +92,7 @@ def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]
     for r in con.execute("SELECT * FROM inv_proventos WHERE ticker IS NOT NULL "
                          "AND substr(data, 1, 7) BETWEEN ? AND ?", (desde, ate)):
         t = r["ticker"]
-        cotas = (na_cota_de_hoje(t, r["quantidade"], r["data"]) if r["quantidade"]
+        cotas = (na_cota_de_hoje(t, r["quantidade"], dia_da_quantidade(t, r["quantidade"], r["data"])) if r["quantidade"]
                  else maior_posicao(t, r["data"]))
         if cotas > 0:               # sem saber quantas cotas pagaram, não dá para prever
             saida[t][r["data"][:7]] += r["valor"] / cotas
