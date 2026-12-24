@@ -1,7 +1,27 @@
 # O selo do robô de longo prazo teria ajudado? Teste com dados antigos
 
-**Situação:** protocolo escrito em 24/12/2026, **antes de calcular qualquer rendimento**. Os resultados do período aberto estão na
-seção 10. O cofre continua fechado.
+## Resumo
+
+**Não dá para provar que o selo ajuda.** Ele foi melhor do que escolher ações ao acaso nos dois períodos, mas não o bastante para descartar a sorte. E, de 2023 a 2026, **deixar
+o dinheiro no CDI teria rendido mais**. A conta: R$ 500 por mês, seguindo as sugestões do robô, sem nunca vender.
+
+| | Período aberto: abril/2012 a 2022 | Cofre: 2023 a 2026 |
+|---|---|---|
+| Total aplicado | R$ 64.500 | R$ 24.000 |
+| **Selo**: por ano / no fim | **12,6%** / R$ 150.099 | **12,2%** / R$ 28.726 |
+| Um pouco de cada ação | 8,5% / R$ 117.294 | 5,3% / R$ 24.760 |
+| Ibovespa | 5,9% / R$ 102.261 | 10,5% / R$ 29.457 |
+| CDI (renda fixa), sem imposto | 8,5% / R$ 100.285 | 12,9% / R$ 31.008 |
+| Melhor que quantos sorteios (precisava de 95%) | 92,7% | 90,5% |
+| Pior queda do selo | 45% | 24% |
+| 🟢 que mantiveram o dividendo / outros que pagavam parecido | 58% / 38% | 69% / 54% |
+
+- **O que mostra:** o 🟢 escolhe empresas que mantêm melhor o dividendo. Nada indica que ele atrapalhe a escolha das ações.
+- **O que não mostra:** que ele ganha da renda fixa, que protege de quedas ou que garante 0,8% ao mês. Poucas ações deram boa parte do ganho.
+- **No cofre, por ano ele ganhou do Ibovespa, mas em reais perdeu:** foi bem quando havia pouco dinheiro aplicado e mal quando havia muito (seção 18).
+- **Cuidado:** as regras foram escritas em 2026, já conhecendo esse passado, e quatro anos de cofre são pouco. O selo serve como filtro, não como promessa de ganho.
+
+**Situação:** protocolo escrito em 24/12/2026, **antes de calcular qualquer rendimento**. Período aberto nas seções 10 a 16; cofre, aberto uma única vez, na seção 18.
 O que já tinha sido visto quando ele foi escrito: só quantos papéis e documentos existem em cada fonte. Nenhum retorno.
 
 ## 1. A pergunta
@@ -242,6 +262,8 @@ Não corrigido: imposto de 15% sobre juros sobre capital próprio, imposto do CD
 
 ## 12. O que dá e o que não dá para concluir
 
+*(Escrito antes de abrir o cofre. A conclusão com os dois períodos está no resumo e na seção 18.)*
+
 - **Dá para dizer:** o selo escolheu pagadores de dividendo mais firmes; não há sinal de que tenha atrapalhado; ele não protege de queda da bolsa nem entrega 0,8% ao mês.
 - **Não dá para dizer** que ele rende mais do que comprar um pouco de tudo. Com 129 meses, a incerteza é de uns 7 pontos por ano para cada lado: este teste só enxergaria uma
   vantagem desse tamanho para cima. A que apareceu foi de 3,7.
@@ -254,7 +276,7 @@ As bases de 2023 em diante já estão montadas, com os saltos de preço conferid
 parte: as mesmas tabelas das seções 10 e 11, com compras de janeiro/2023 a dezembro/2026, carteira começando do zero, e o mesmo critério da seção 1. O
 programa recusa se algo mudou depois de congelado, e recusa a segunda vez.
 
-O `medir` do cofre ainda não foi executado, de propósito.
+*(Texto de antes de abrir. O cofre foi aberto depois de tudo isso; o resultado está na seção 18.)*
 
 ## 14. Emenda de 24/12/2026, escrita antes de refazer qualquer conta
 
@@ -426,3 +448,100 @@ done; wait
 No período aberto, as três juntas levaram 21 minutos, e a memória da máquina ficou abaixo de 5 GB. O nome do arquivo de texto leva o dia e a hora, e o `noclobber` impede
 apagar um que já exista. O resultado é gravado ao lado e só então troca de nome: se um comando cair no meio, ele pode ser repetido igual. Depois de gravado, o programa recusa repetir.
 O veredito sai só da parte principal, no tratamento principal.
+
+## 18. Resultado do cofre (2023 a 2026), aberto uma vez em 24/12/2026
+
+Medido uma única vez, com o código do commit `4d90dd5` e as peças da seção 17. Nenhuma regra mudou antes nem depois. Tabelas completas em `selo-resultados/`, nesta pasta.
+
+### Em uma frase
+
+**Sem prova, de novo.** Pela regra escrita antes, era preciso ficar acima de 95% dos sorteios, e o selo ficou acima de 90,5%. A outra metade da regra foi cumprida: a
+faixa contra "partes iguais" ficou inteira acima de zero: +6,4 (+1,2 a +11,8). A regra pedia as duas coisas.
+
+**E o selo perdeu para o CDI:** 12,2% contra 12,9% ao ano, e R$ 28.726 contra R$ 31.008 no fim. Em reais, perdeu também para o Ibovespa
+(R$ 29.457; TIR de 9,3% contra 10,6%).
+
+### Carteira de R$ 500 por mês, janeiro/2023 a dezembro/2026 (R$ 24.000 aplicados)
+
+| | Rendimento ao ano | Taxa do dinheiro aplicado (TIR) | Patrimônio final | Pior queda | Selo a mais, por ano (faixa de 90%) |
+|---|---|---|---|---|---|
+| **Selo** | 12,2% | 9,3% | R$ 28.726 | -24% |  |
+| Partes iguais | 5,3% | 1,6% | R$ 24.760 | -30% | +6,4 (+1,2 a +11,8) |
+| Sorteio (meio; de 5% a 95%) | 4,4% (-5,3% a 13,7%) | | R$ 24.443 | -33% | acima de 90,5% dos sorteios |
+| Ibovespa | 10,5% | 10,6% | R$ 29.457 | -22% | +1,5 (-2,5 a +5,9) |
+| CDI, sem imposto | 12,9% | 13,4% | R$ 31.008 | 0% | -0,7 (-10,9 a +10,3) |
+
+**Por que o selo ganha do Ibovespa por ano e perde em reais?** O rendimento ao ano trata todos os anos igual. O patrimônio depende de quanto dinheiro havia em cada ano.
+O selo abriu vantagem em 2023 e 2024, com pouco dinheiro aplicado, e ficou para trás em 2026, com quase todo ele (conta feita depois, só para explicar):
+
+| Ano | Selo | Partes iguais | Ibovespa | CDI | Patrimônio do selo no fim do ano |
+|---|---|---|---|---|---|
+| 2023 | +30,2% | +24,6% | +19,1% | +12,0% | R$ 7.227 |
+| 2024 | -6,1% | -17,0% | -10,4% | +10,7% | R$ 12.615 |
+| 2025 | +32,7% | +35,5% | +33,8% | +14,2% | R$ 23.988 |
+| 2026, até 23/12 | -3,4% | -12,7% | +3,5% | +13,7% | R$ 28.726 |
+
+O critério da seção 1 usa o rendimento ao ano, e assim foi julgado. Para o bolso de quem aplica todo mês, a TIR e o patrimônio contam mais, e neles o selo ficou atrás dos dois.
+O CDI está sem imposto. Mesmo tirando 15% do ganho dele, daria perto de R$ 29.957, ainda acima do selo.
+
+### Os tratamentos do protocolo
+
+| Tratamento | Selo ao ano | Partes iguais | Diferença (faixa de 90%) | Acima de quantos sorteios |
+|---|---|---|---|---|
+| Principal | 12,2% | 5,3% | +6,4 (+1,2 a +11,8) | 90,5% |
+| Data da primeira versão do balanço (vaza futuro) | 12,2% | 5,3% | +6,4 (+1,2 a +11,8) | 90,1% |
+| Pessimista 1: quem sai da bolsa perde mais 30% | 11,6% | 4,2% | +6,9 (+1,7 a +12,5) | 92,3% |
+| Pessimista 1 e 2: papel sem dado neste estudo vira 🟢 | 11,6% | 4,2% | +6,9 (+1,7 a +12,5) | 89,4% |
+| Dinheiro parado sem render | 12,1% | 5,3% | +6,4 (+1,1 a +11,7) | não sorteado |
+| *Exploratório: valor oficial da B3 nos dividendos (não decide a H1)* | 12,2% | 5,3% | +6,4 (+1,1 a +11,9) | 89,4% |
+
+Todos dão "sem prova": as faixas ficam acima de zero, e nenhum chega a 95% dos sorteios. "Só com balanço da CVM" não se repete aqui: era só para o começo do período aberto, quando faltavam balanços.
+
+### Rendimento depois do selo (H2)
+
+Pontos a mais do que a média dos papéis de boa negociação do mesmo mês (faixa de 90%).
+
+| Nível | 12 meses | 24 meses | 36 meses |
+|---|---|---|---|
+| 🟢 Aprovada | +8,0 (+6,2 a +9,9) | +17,5 (sem faixa) | +20,5 (sem faixa) |
+| Quase | +4,8 (+3,5 a +6,3) | +3,9 (sem faixa) | +5,0 (sem faixa) |
+| Atenção | +0,4 (-2,2 a +3,0) | +3,8 (sem faixa) | +17,2 (sem faixa) |
+| Fora | -8,8 (-11,3 a -6,1) | -13,7 (sem faixa) | -26,6 (sem faixa) |
+| Sem dados | -8,8 (-33,9 a +15,3) | +7,7 (sem faixa) | -5,5 (sem faixa) |
+
+- **As faixas de 12 meses parecem mais firmes do que são.** São 36 meses de começo, e cada um conta os 12 seguintes: os prazos se sobrepõem, e só há uns 3 anos independentes.
+- As de 24 e 36 meses estão em branco, como avisado antes de abrir: não cabem dois períodos independentes.
+- Desta vez os níveis com dado ficaram em ordem em 12 meses. No período aberto, "Quase" tinha ficado abaixo da média; aqui ficou acima. A ordem não se repetiu.
+
+### Dividendos (H3) e metas (H4)
+
+- **O 🟢 manteve melhor o dividendo, nos dois períodos.** 69% mantiveram pelo menos 80% dele, contra 54% dos que pagavam parecido e não eram 🟢 (diferença de 15 pontos;
+  8 a 21). Já o valor pago foi quase igual: 9,2% contra 8,8% (diferença de 0,4 ponto; -0,3 a 1,2). Quase um terço dos 🟢 cortou mais de um quinto.
+- **Meta de 0,8% ao mês: chegou perto.** O normal foi 0,79% ao mês, e a meta foi atingida em 43% dos meses (no período aberto, 8%).
+- **Meta de 8% a 15% ao ano:** o ganho de 12 meses ficou abaixo de 8% em 33% dos meses, dentro da faixa em 19% e acima em 47%.
+- **"Espere" nunca saiu** (0 de 48 meses; 25 🟢 num mês comum). A pior queda foi de 24%, de 09/10 a 03/11/2026.
+- **O ganho é ainda mais concentrado** (conta feita depois, sobre a carteira gravada): JHSF3, CMIG4 e VBBR3 deram 64% dele. No período aberto, os três melhores deram 38%.
+
+### Exploratório: selo parcial, só as duas regras de dividendo
+
+10,8% ao ano, contra 5,3% de partes iguais: diferença de +5,1 (-4,2 a +15,7). Ficou acima de 84,8% dos sorteios. Patrimônio de R$ 30.060, TIR de 11,7%, pior queda de 20%.
+**A vantagem que parecia firme desde 2001 não se confirmou:** aqui a faixa inclui o zero. Também perdeu para o CDI.
+
+### Exploratório: FIIs
+
+Em 12 meses, os FIIs 🟢 renderam 3,6 pontos a mais do que a média (2,1 a 5,1), em 1.008 casos de 75 FIIs. No período aberto, com 127 casos, tinha sido 1,4 a menos.
+Eles mantiveram melhor o pagamento (84% contra 67%), mas pagaram menos: 10,6% contra 11,6%. É um sinal bom, com os mesmos 3 anos independentes e
+períodos que discordam: não é prova.
+
+### O que os 48 meses permitem dizer
+
+- **O cofre podia desmentir o selo e não desmentiu.** Contra a escolha ao acaso, o sinal foi positivo nos dois períodos, e nos dois faltou pouco para os 95%.
+- **Isso não vira prova.** Quatro anos são poucos, e juntar os dois períodos agora, para passar da régua, seria mudar a regra depois de ver o resultado.
+- **O cofre era novo para o estudo, não para as regras:** elas foram escritas em 2026, por quem já conhecia esses anos. Isso favorece o selo.
+- **Ganhar da bolsa ao acaso não é ganhar da renda fixa.** Nestes quatro anos, com juros altos, o CDI rendeu mais do que o selo e sem a queda de 24%.
+
+### Depois do cofre
+
+As mudanças do robô feitas em outra parte do projeto (`claude/eloquent-carson-pkk7ha`, commit `e0d1667`) foram juntados a esta cópia **depois** da medição. Isso muda a impressão
+digital do código, e o programa passa a recusar uma nova medição, como deve. Nada foi medido de novo com o código junto. Para conferir a conta original, use o commit `4d90dd5`.
+Os programas que baixaram os dados estão em `selo-coleta/`; os dados, por serem grandes, não.

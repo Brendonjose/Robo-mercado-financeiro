@@ -1,0 +1,195 @@
+{
+ "prazos": {
+  "12": [
+   {
+    "nivel": "aprovada",
+    "casos": 1008,
+    "papeis": 75,
+    "meses": 36,
+    "retorno_medio": 0.08182269912404266,
+    "retorno_mediano": 0.09053631833124298,
+    "a_mais": 0.036085748335189266,
+    "de": 0.021272001826363025,
+    "ate": 0.05110349584588902
+   },
+   {
+    "nivel": "quase",
+    "casos": 622,
+    "papeis": 80,
+    "meses": 36,
+    "retorno_medio": 0.06121723236733857,
+    "retorno_mediano": 0.05797195390217369,
+    "a_mais": 0.02471288985671706,
+    "de": 0.004332645885357448,
+    "ate": 0.04426870761880383
+   },
+   {
+    "nivel": "atencao",
+    "casos": 391,
+    "papeis": 58,
+    "meses": 36,
+    "retorno_medio": 0.0006248663488808875,
+    "retorno_mediano": 0.014304544763801719,
+    "a_mais": -0.05660286867892528,
+    "de": -0.0648565298277164,
+    "ate": -0.048864476275033736
+   },
+   {
+    "nivel": "fora",
+    "casos": 276,
+    "papeis": 45,
+    "meses": 36,
+    "retorno_medio": 0.00044175116536935254,
+    "retorno_mediano": 0.010224538471808486,
+    "a_mais": -0.04577613127316786,
+    "de": -0.08605695772891114,
+    "ate": -0.009460734965409247
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 310,
+    "papeis": 29,
+    "meses": 36,
+    "retorno_medio": 0.006289801564998967,
+    "retorno_mediano": 0.007667649223161654,
+    "a_mais": -0.0433540319189786,
+    "de": -0.05833801636807263,
+    "ate": -0.027456137845249227
+   }
+  ],
+  "24": [
+   {
+    "nivel": "aprovada",
+    "casos": 631,
+    "papeis": 68,
+    "meses": 24,
+    "retorno_medio": 0.1359191753907671,
+    "retorno_mediano": 0.14878226449758447,
+    "a_mais": 0.059370434584525504,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "quase",
+    "casos": 494,
+    "papeis": 75,
+    "meses": 24,
+    "retorno_medio": 0.10682702300255124,
+    "retorno_mediano": 0.12648199790843973,
+    "a_mais": 0.02755860986988261,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "atencao",
+    "casos": 230,
+    "papeis": 51,
+    "meses": 24,
+    "retorno_medio": -0.04018007804129601,
+    "retorno_mediano": 0.047263860137946256,
+    "a_mais": -0.12979427831351237,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "fora",
+    "casos": 182,
+    "papeis": 31,
+    "meses": 24,
+    "retorno_medio": 0.058454054613836494,
+    "retorno_mediano": 0.06408238755250306,
+    "a_mais": -0.04646037697055385,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 158,
+    "papeis": 21,
+    "meses": 24,
+    "retorno_medio": 0.01680496500684739,
+    "retorno_mediano": -0.0032823240062033743,
+    "a_mais": -0.060729477177347245,
+    "de": NaN,
+    "ate": NaN
+   }
+  ],
+  "36": [
+   {
+    "nivel": "aprovada",
+    "casos": 253,
+    "papeis": 45,
+    "meses": 12,
+    "retorno_medio": 0.2789557249906537,
+    "retorno_mediano": 0.2803208638831345,
+    "a_mais": 0.11600422213035182,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "quase",
+    "casos": 267,
+    "papeis": 50,
+    "meses": 12,
+    "retorno_medio": 0.18856551687938725,
+    "retorno_mediano": 0.21457556459359806,
+    "a_mais": 0.008957752418541907,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "atencao",
+    "casos": 97,
+    "papeis": 29,
+    "meses": 12,
+    "retorno_medio": -0.0207894525531056,
+    "retorno_mediano": 0.050883938458917255,
+    "a_mais": -0.15214556165812457,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "fora",
+    "casos": 78,
+    "papeis": 17,
+    "meses": 12,
+    "retorno_medio": 0.04265956091943196,
+    "retorno_mediano": 0.028002848021584703,
+    "a_mais": -0.14252893561364352,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 56,
+    "papeis": 10,
+    "meses": 12,
+    "retorno_medio": 0.08155965253466627,
+    "retorno_mediano": 0.12241436439747322,
+    "a_mais": -0.06416172391881865,
+    "de": NaN,
+    "ate": NaN
+   }
+  ]
+ },
+ "dividendos": {
+  "dy_seguinte": {
+   "aprovada": 0.10606566566710952,
+   "pagava_e_nao_aprovada": 0.11579611302234492,
+   "diferenca": -0.009730447355235393,
+   "faixa": [
+    -0.015161325565426424,
+    -0.004019621957791159
+   ]
+  },
+  "manteve": {
+   "aprovada": 0.8423472026078916,
+   "pagava_e_nao_aprovada": 0.6702711052556253,
+   "diferenca": 0.17207609735226634,
+   "faixa": [
+    0.07608875431928422,
+    0.269131546661688
+   ]
+  }
+ }
+}

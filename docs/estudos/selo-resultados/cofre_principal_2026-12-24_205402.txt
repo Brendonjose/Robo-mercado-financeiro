@@ -1,0 +1,672 @@
+{
+ "prazos": {
+  "12": [
+   {
+    "nivel": "aprovada",
+    "casos": 884,
+    "papeis": 89,
+    "meses": 36,
+    "retorno_medio": 0.20676510747096094,
+    "retorno_mediano": 0.15116866820588293,
+    "a_mais": 0.08024862304300363,
+    "de": 0.06229264289253795,
+    "ate": 0.09931122370999053
+   },
+   {
+    "nivel": "quase",
+    "casos": 1997,
+    "papeis": 151,
+    "meses": 36,
+    "retorno_medio": 0.16308079618943888,
+    "retorno_mediano": 0.12211174251697532,
+    "a_mais": 0.04833373122051289,
+    "de": 0.03494653468379331,
+    "ate": 0.06289854530867026
+   },
+   {
+    "nivel": "atencao",
+    "casos": 2386,
+    "papeis": 191,
+    "meses": 36,
+    "retorno_medio": 0.10948469118911364,
+    "retorno_mediano": 0.052499467067214645,
+    "a_mais": 0.004204584863175076,
+    "de": -0.02163059693495305,
+    "ate": 0.02981381794846597
+   },
+   {
+    "nivel": "fora",
+    "casos": 2271,
+    "papeis": 149,
+    "meses": 36,
+    "retorno_medio": 0.010715655369155593,
+    "retorno_mediano": -0.10245001227708705,
+    "a_mais": -0.08820016703716525,
+    "de": -0.11318771438646563,
+    "ate": -0.06077373276096839
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 358,
+    "papeis": 58,
+    "meses": 36,
+    "retorno_medio": 0.1109855847696199,
+    "retorno_mediano": -0.0007894281127531211,
+    "a_mais": -0.08842720682378066,
+    "de": -0.33918198417056455,
+    "ate": 0.15261271386266728
+   }
+  ],
+  "24": [
+   {
+    "nivel": "aprovada",
+    "casos": 571,
+    "papeis": 70,
+    "meses": 24,
+    "retorno_medio": 0.3484995049231877,
+    "retorno_mediano": 0.30517966898654825,
+    "a_mais": 0.17507840413428175,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "quase",
+    "casos": 1268,
+    "papeis": 135,
+    "meses": 24,
+    "retorno_medio": 0.22702003182867264,
+    "retorno_mediano": 0.2138295553231473,
+    "a_mais": 0.039176011876107274,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "atencao",
+    "casos": 1639,
+    "papeis": 169,
+    "meses": 24,
+    "retorno_medio": 0.22378215632274617,
+    "retorno_mediano": 0.17148936217494337,
+    "a_mais": 0.03843882767731641,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "fora",
+    "casos": 1639,
+    "papeis": 135,
+    "meses": 24,
+    "retorno_medio": 0.04714414569986672,
+    "retorno_mediano": -0.139108350121262,
+    "a_mais": -0.13728415291441032,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 330,
+    "papeis": 53,
+    "meses": 24,
+    "retorno_medio": 0.21471873002960093,
+    "retorno_mediano": 0.11780007502093881,
+    "a_mais": 0.07735679009881985,
+    "de": NaN,
+    "ate": NaN
+   }
+  ],
+  "36": [
+   {
+    "nivel": "aprovada",
+    "casos": 317,
+    "papeis": 56,
+    "meses": 12,
+    "retorno_medio": 0.5846017011537212,
+    "retorno_mediano": 0.4341229074327959,
+    "a_mais": 0.20527274576890284,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "quase",
+    "casos": 609,
+    "papeis": 104,
+    "meses": 12,
+    "retorno_medio": 0.4157951621471932,
+    "retorno_mediano": 0.33367725477526466,
+    "a_mais": 0.049922457314605116,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "atencao",
+    "casos": 819,
+    "papeis": 136,
+    "meses": 12,
+    "retorno_medio": 0.5391581039862828,
+    "retorno_mediano": 0.3775883493821395,
+    "a_mais": 0.17235206041721998,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "fora",
+    "casos": 849,
+    "papeis": 117,
+    "meses": 12,
+    "retorno_medio": 0.0839565915251318,
+    "retorno_mediano": -0.303396242574849,
+    "a_mais": -0.26558149044024654,
+    "de": NaN,
+    "ate": NaN
+   },
+   {
+    "nivel": "sem_dados",
+    "casos": 213,
+    "papeis": 38,
+    "meses": 12,
+    "retorno_medio": 0.27362439317997755,
+    "retorno_mediano": 0.10438729198184782,
+    "a_mais": -0.05527415600456071,
+    "de": NaN,
+    "ate": NaN
+   }
+  ]
+ },
+ "dividendos": {
+  "dy_seguinte": {
+   "aprovada": 0.09242817193798392,
+   "pagava_e_nao_aprovada": 0.08795583656317502,
+   "diferenca": 0.004472335374808903,
+   "faixa": [
+    -0.00275012233671672,
+    0.012285095908099265
+   ]
+  },
+  "manteve": {
+   "aprovada": 0.6891060150210477,
+   "pagava_e_nao_aprovada": 0.5408756390167874,
+   "diferenca": 0.14823037600426023,
+   "faixa": [
+    0.08338745175630943,
+    0.2062143954659676
+   ]
+  }
+ },
+ "principal": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28725.74525966882,
+   "ao_ano": 0.12178845762828217,
+   "do_bolso": 0.09304222938339667,
+   "pior_queda": -0.23559489712371284,
+   "parado_medio": 0.0047112281016470185,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 25.0,
+    "dividendo_mes_mediana": 0.007925016515836186,
+    "meses_na_meta_dividendo": 0.425531914893617,
+    "crescimento_mediana": 0.1327736390094311,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.19444444444444445,
+    "acima_de_15": 0.4722222222222222,
+    "papeis_comprados": 45
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24759.51270683128,
+   "ao_ano": 0.05285265116289639,
+   "do_bolso": 0.01592760111656244,
+   "pior_queda": -0.300247818914688,
+   "parado_medio": 0.003684181235961021
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.06404243247257382,
+    "de": 0.01165196683291185,
+    "ate": 0.1179376781507622,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.01498628756851132,
+    "de": -0.024719196926109337,
+    "ate": 0.059484210068041145,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.006583768215300128,
+    "de": -0.10943842158392098,
+    "ate": 0.10343854444103028,
+    "meses": 48
+   }
+  },
+  "sorteio": {
+   "final_faixa": [
+    20167.81014113717,
+    24443.332410121526,
+    29308.304036255882
+   ],
+   "ao_ano_faixa": [
+    -0.05297304831297779,
+    0.04417532632812615,
+    0.13745742383429296
+   ],
+   "queda_mediana": -0.32612905295271977,
+   "posicao_final": 0.923,
+   "posicao_ao_ano": 0.905
+  }
+ },
+ "pessimista_saida": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28519.515653574927,
+   "ao_ano": 0.11609162065414069,
+   "do_bolso": 0.089257327996198,
+   "pior_queda": -0.23566295706487372,
+   "parado_medio": 0.004730584174127918,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 25.0,
+    "dividendo_mes_mediana": 0.007982293145013962,
+    "meses_na_meta_dividendo": 0.48936170212765956,
+    "crescimento_mediana": 0.13326552412204962,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.2222222222222222,
+    "acima_de_15": 0.4444444444444444,
+    "papeis_comprados": 44
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24205.04026485293,
+   "ao_ano": 0.04230537996087369,
+   "do_bolso": 0.004340917564400359,
+   "pior_queda": -0.30019360787428095,
+   "parado_medio": 0.003232731244891103
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.0692384804651612,
+    "de": 0.0168838731022198,
+    "ate": 0.12468963582762516,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.009940926411974695,
+    "de": -0.027951228648980486,
+    "ate": 0.052153064971382564,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.01152190750792698,
+    "de": -0.11252032352787962,
+    "ate": 0.09577338210629906,
+    "meses": 48
+   }
+  },
+  "sorteio": {
+   "final_faixa": [
+    19813.56672068667,
+    23873.212353321258,
+    28650.64953133601
+   ],
+   "ao_ano_faixa": [
+    -0.06417444687202926,
+    0.03417003358528947,
+    0.12865290256480705
+   ],
+   "queda_mediana": -0.3295064478910092,
+   "posicao_final": 0.944,
+   "posicao_ao_ano": 0.923
+  }
+ },
+ "caixa_zero": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28687.913032006647,
+   "ao_ano": 0.12134409909889943,
+   "do_bolso": 0.09234958424647133,
+   "pior_queda": -0.23546314962051484,
+   "parado_medio": 0.004689228095626487,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 25.0,
+    "dividendo_mes_mediana": 0.007932442074619834,
+    "meses_na_meta_dividendo": 0.425531914893617,
+    "crescimento_mediana": 0.13192916958113324,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.19444444444444445,
+    "acima_de_15": 0.4722222222222222,
+    "papeis_comprados": 45
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24759.51270683128,
+   "ao_ano": 0.05285265116289639,
+   "do_bolso": 0.01592760111656244,
+   "pior_queda": -0.300247818914688,
+   "parado_medio": 0.003684181235961021
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.06362988954339431,
+    "de": 0.011191707996959845,
+    "ate": 0.11746687567456247,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.014592764337320676,
+    "de": -0.025410289699096568,
+    "ate": 0.05936664778089094,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.006968928458583478,
+    "de": -0.10962588205747052,
+    "ate": 0.10276934518332229,
+    "meses": 48
+   }
+  }
+ },
+ "pessimista_total": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28519.515653574927,
+   "ao_ano": 0.11609162065414069,
+   "do_bolso": 0.089257327996198,
+   "pior_queda": -0.23566295706487372,
+   "parado_medio": 0.004730584174127918,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 25.5,
+    "dividendo_mes_mediana": 0.007982293145013962,
+    "meses_na_meta_dividendo": 0.48936170212765956,
+    "crescimento_mediana": 0.13326552412204962,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.2222222222222222,
+    "acima_de_15": 0.4444444444444444,
+    "papeis_comprados": 44
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24205.04026485293,
+   "ao_ano": 0.04230537996087369,
+   "do_bolso": 0.004340917564400359,
+   "pior_queda": -0.30019360787428095,
+   "parado_medio": 0.003232731244891103
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.0692384804651612,
+    "de": 0.0168838731022198,
+    "ate": 0.12468963582762516,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.009940926411974695,
+    "de": -0.027951228648980486,
+    "ate": 0.052153064971382564,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.01152190750792698,
+    "de": -0.11252032352787962,
+    "ate": 0.09577338210629906,
+    "meses": 48
+   }
+  },
+  "sorteio": {
+   "final_faixa": [
+    19813.96628190604,
+    24106.554165913505,
+    28982.39608262094
+   ],
+   "ao_ano_faixa": [
+    -0.06435609417053854,
+    0.03664437325717218,
+    0.13732358250998225
+   ],
+   "queda_mediana": -0.32662583893534125,
+   "posicao_final": 0.935,
+   "posicao_ao_ano": 0.894
+  }
+ },
+ "primeira_versao": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28725.74525966882,
+   "ao_ano": 0.12178845762828217,
+   "do_bolso": 0.09304222938339667,
+   "pior_queda": -0.23559489712371284,
+   "parado_medio": 0.0047112281016470185,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 26.0,
+    "dividendo_mes_mediana": 0.007925016515836186,
+    "meses_na_meta_dividendo": 0.425531914893617,
+    "crescimento_mediana": 0.1327736390094311,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.19444444444444445,
+    "acima_de_15": 0.4722222222222222,
+    "papeis_comprados": 45
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24759.51270683128,
+   "ao_ano": 0.05285265116289639,
+   "do_bolso": 0.01592760111656244,
+   "pior_queda": -0.300247818914688,
+   "parado_medio": 0.003684181235961021
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.06404243247257382,
+    "de": 0.01165196683291185,
+    "ate": 0.1179376781507622,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.01498628756851132,
+    "de": -0.024719196926109337,
+    "ate": 0.059484210068041145,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.006583768215300128,
+    "de": -0.10943842158392098,
+    "ate": 0.10343854444103028,
+    "meses": 48
+   }
+  },
+  "sorteio": {
+   "final_faixa": [
+    20385.568006872432,
+    24413.167494094363,
+    29664.523191036198
+   ],
+   "ao_ano_faixa": [
+    -0.05749235056069461,
+    0.04360798610824079,
+    0.14051222122849977
+   ],
+   "queda_mediana": -0.326694429221528,
+   "posicao_final": 0.928,
+   "posicao_ao_ano": 0.901
+  }
+ },
+ "valor_da_b3": {
+  "selo": {
+   "aportado": 24000.0,
+   "final": 28784.278872798797,
+   "ao_ano": 0.1221959425456074,
+   "do_bolso": 0.09411240004053477,
+   "pior_queda": -0.23311767938935735,
+   "parado_medio": 0.004782839808625718,
+   "metas": {
+    "meses": 48,
+    "esperou": 0,
+    "sem_aprovada": 0,
+    "aprovadas_mediana": 25.5,
+    "dividendo_mes_mediana": 0.007989356379420373,
+    "meses_na_meta_dividendo": 0.48936170212765956,
+    "crescimento_mediana": 0.12971340192856082,
+    "abaixo_de_8": 0.3333333333333333,
+    "entre_8_e_15": 0.19444444444444445,
+    "acima_de_15": 0.4722222222222222,
+    "papeis_comprados": 43
+   }
+  },
+  "partes_iguais": {
+   "aportado": 24000.0,
+   "final": 24776.147897617295,
+   "ao_ano": 0.05315863949170252,
+   "do_bolso": 0.01627186085998999,
+   "pior_queda": -0.3002481702964914,
+   "parado_medio": 0.0036960567637003188
+  },
+  "ibovespa": {
+   "aportado": 24000.0,
+   "final": 29456.865677836497,
+   "ao_ano": 0.10486889294182311,
+   "do_bolso": 0.10628222863955848,
+   "pior_queda": -0.22277792347276926,
+   "parado_medio": 0.0
+  },
+  "cdi": {
+   "aportado": 24000.0,
+   "final": 31008.30792525532,
+   "ao_ano": 0.12938471299430598,
+   "do_bolso": 0.1335046991014471,
+   "pior_queda": 0.0,
+   "parado_medio": 0.0
+  },
+  "diferenca": {
+   "partes_iguais": {
+    "media": 0.06411803945719409,
+    "de": 0.010836452615816542,
+    "ate": 0.11902110838347624,
+    "meses": 48
+   },
+   "ibovespa": {
+    "media": 0.01534715267824652,
+    "de": -0.024610777015382196,
+    "ate": 0.06078185967199988,
+    "meses": 48
+   },
+   "cdi": {
+    "media": -0.006230572057000804,
+    "de": -0.10786371410115439,
+    "ate": 0.10206156528401784,
+    "meses": 48
+   }
+  },
+  "sorteio": {
+   "final_faixa": [
+    20212.65403295974,
+    24731.18478054185,
+    29218.6973029331
+   ],
+   "ao_ano_faixa": [
+    -0.057251891011981346,
+    0.04487403117410871,
+    0.1448845489653961
+   ],
+   "queda_mediana": -0.32442992426999606,
+   "posicao_final": 0.931,
+   "posicao_ao_ano": 0.894
+  }
+ }
+}

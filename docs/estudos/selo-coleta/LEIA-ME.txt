@@ -1,0 +1,14 @@
+Programas soltos que baixaram e conferiram os dados do estudo do selo. Estão como rodaram, com os caminhos daquela máquina
+(/tmp/.../estudo-selo e /home/user/...): para usar de novo, troque os caminhos. Os dados não estão aqui, por serem grandes; todos são públicos.
+
+Ordem:
+ 1. liquidos.py, baixar_antigos.py, liquidos_antigos.py, trocas.py     papéis com boa negociação e trocas de código
+ 2. baixar_fiis.py, liq_fii.py                                         preços dos FIIs
+ 3. baixar_recuperacao.py, varrer_listas.py, juntar_listas.py          ações fora da lista normal (para juntar, copie antes b3_especial em b3_especial_antes)
+ 4. baixar_cvm.py, baixar_fre.py                                       balanços, informes e formulários da CVM
+ 5. baixar_b3.py, baixar_b3_nomes.py, baixar_yahoo.py                  dividendos e desdobramentos (o do Yahoo recebe o nome da lista de papéis)
+ 6. baixar_indices.py, baixar_indices_2026.py                          CDI e Ibovespa
+Conferência: conferir_contagem.py (saltos contra o número de ações) e baixar_fatos.py (comunicados). Os dois leem ipe/ANO.zip, baixado de
+https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS/ipe_cia_aberta_ANO.zip, de 2023 a 2026.
+Extras: extras.py (período aberto) e extras_cofre.py (cofre, feito depois de aberto).
+Os que faziam só uma olhada rápida nos dados não foram guardados. Nem todo passo tem programa: coleta.json, com o último dia de cada fonte, foi escrito à parte.

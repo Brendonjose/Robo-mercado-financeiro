@@ -13,6 +13,17 @@ de uma a três compras que cabem no seu valor. Quando nada serve, ele diz **"Est
 - Não é recomendação de investimento e não garante resultado: são contas feitas com dados públicos, que podem ter erro ou atraso.
 - Não mexe no robô trader nem na conta demo.
 
+## O que o teste com dados antigos mostrou
+
+Testei como teria sido seguir as sugestões do robô com R$ 500 por mês, primeiro de 2012 a 2022 e depois, uma única vez, de 2023 a 2026:
+
+- **Não dá para provar que o selo ajuda.** Ele foi melhor do que escolher ações ao acaso nos dois períodos, mas a sorte ainda pode explicar.
+- **De 2023 a 2026, o CDI rendeu mais:** R$ 24.000 aplicados virariam R$ 28.726 com o selo, R$ 29.457 no Ibovespa e R$ 31.008 no CDI, sem imposto.
+- **O ponto forte:** as Aprovadas mantiveram o dividendo mais vezes (69% contra 54% das outras que pagavam parecido, de 2023 a 2026).
+- **O ponto fraco:** o selo não protege de queda (45% na pior, entre 2014 e 2016), e a meta de 0,8% ao mês não é garantida.
+
+Use o selo como filtro, não como promessa de ganho. O estudo completo começa com um resumo: [O selo teria ajudado?](../estudos/2026-12-selo-longo-prazo.md)
+
 ---
 
 ## 1. Atualizar o servidor
