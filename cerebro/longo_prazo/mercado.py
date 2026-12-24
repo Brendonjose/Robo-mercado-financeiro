@@ -84,10 +84,19 @@ CREATE TABLE IF NOT EXISTS lp_ia_uso (  -- um pedido à IA por linha; custo em d
     lidos INTEGER NOT NULL, escritos INTEGER NOT NULL,      -- tokens; o pior caso enquanto não há resposta
     custo REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lp_ia_textos (
-    chave TEXT PRIMARY KEY,             -- como o assunto; ou trava:AAAA-MM, o aviso de limite que já saiu
+    chave TEXT PRIMARY KEY,             -- como o assunto
     texto TEXT NOT NULL,                -- JSON; '' = foi pedido e não serviu
     dados_hash TEXT NOT NULL,           -- dos dados enviados: o texto só é refeito se eles mudarem
-    criado_em TEXT NOT NULL);
+    criado_em TEXT NOT NULL,
+    selo TEXT);                         -- nível que o texto da empresa explica
+CREATE TABLE IF NOT EXISTS lp_ia_tentativas (       -- fatos que falharam; saem daqui quando dão certo
+    protocolo TEXT PRIMARY KEY,
+    noites INTEGER NOT NULL, ultima TEXT NOT NULL,
+    documento TEXT);                    -- JSON do texto já lido do PDF, para não baixar de novo
+CREATE TABLE IF NOT EXISTS lp_ia_estado (
+    chave TEXT PRIMARY KEY,             -- problema | limite | aviso_limite | aviso_acesso
+    valor TEXT NOT NULL,                -- chave_invalida ou sem_credito; nos outros, o mês (AAAA-MM)
+    quando TEXT NOT NULL);
 """
 
 
