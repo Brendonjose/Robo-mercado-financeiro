@@ -9,12 +9,12 @@ from html import unescape
 import pytest
 
 from cerebro.coleta import cotahist
-from cerebro.longo_prazo import ciclo, mercado, metas, objetivo
+from cerebro.longo_prazo import ciclo, ia, mercado, metas, objetivo
 from cerebro.web import longo_prazo as tela
 from comum import estado
 from tests.formulario import enviar, formulario
-from tests.longo_prazo_inventado import (CVM, HOJE, PAPEIS, gravar_fontes, gravar_selo, parar_relogio, semear_carteira,
-                                         semear_mercado)
+from tests.longo_prazo_inventado import (CARTEIRA_IA, CVM, HOJE, PAPEIS, TEXTO_IA, gravar_fontes, gravar_selo,
+                                         gravar_texto_ia, parar_relogio, semear_carteira, semear_ia, semear_mercado)
 from tests.test_web import con, site  # noqa: F401  (fixtures)
 
 
@@ -249,14 +249,15 @@ def test_decisao_guardada_e_marcada(site, relatorio, cheio):  # noqa: F811
     assert cheio.execute("SELECT COUNT(*) FROM inv_operacoes").fetchone()[0] == 3
 
 
-@pytest.mark.parametrize("decisao", ["nao_quero", "acompanhar"])
-def test_as_outras_decisoes_chegam_no_ciclo(site, relatorio, monkeypatch, decisao):  # noqa: F811
-    pedidos = []
-    monkeypatch.setattr(ciclo, "decidir", lambda con, *args: pedidos.append(args) or "Anotado.")
+@pytest.mark.parametrize("decisao, nome", [("nao_quero", "Não quero"), ("acompanhar", "Acompanhar")])
+def test_as_outras_decisoes_ficam_guardadas(site, relatorio, cheio, decisao, nome):  # noqa: F811
     fora_da_compra = next(t for t in relatorio["papeis"] if t not in {c["ticker"] for c in relatorio["compras"]})
     r = _decidir(site, fora_da_compra, decisao, "relatorio")
-    assert pedidos == [("2026-12", fora_da_compra, decisao)]
-    assert r.headers["location"].startswith("/longo-prazo/relatorio/2026-12?")
+    assert r.headers["location"].startswith("/longo-prazo/relatorio/2026-12?") and "erro=1" not in r.headers["location"]
+    assert ciclo.decisoes(cheio, "2026-12") == {fora_da_compra: decisao}
+    assert f"“{nome}” anotado para {fora_da_compra}." in _texto(site.get(r.headers["location"]).text)
+    p = site.get(f"/longo-prazo/empresa/{fora_da_compra}").text
+    assert re.search(rf'value="{decisao}"[^>]*aria-pressed="true"', p)
 
 
 def test_decisao_errada_nao_quebra_nem_redireciona_para_fora(site, relatorio, cheio):  # noqa: F811
@@ -524,7 +525,9 @@ def test_frases_da_tela(site, relatorio):  # noqa: F811
     topo = _texto(html[html.index('class="topo"'):html.index('id="projecao"')])
     assert "pesa cada aporte pelo tempo" in topo and "Investimentos" in topo
     assert "pesa cada aporte" not in _texto(_bloco(html, "projecao"))
-    assert "alterna ações e fundos imobiliários, cada grupo por selo e nota" in _texto(_bloco(html, "compras"))
+    frase = tela.textos.por_que_difere(relatorio["objetivo"])           # a mesma do Telegram e do PDF
+    for h in (html, site.get("/longo-prazo/relatorio/2026-12").text):
+        assert frase in _texto(_bloco(h, "compras"))
     for t in ("ALFA3", "BETA11"):
         texto = _texto(site.get(f"/longo-prazo/empresa/{t}").text)
         assert "sobre o último preço" in texto and "sobre o preço de hoje" not in texto
@@ -556,6 +559,18 @@ def test_preco_justo_zero_nao_vira_reais(site, cheio, con_m):  # noqa: F811
     assert "Não dá para calcular" in media and "R$ 0,00" not in media
 
 
+def test_quantidade_de_acoes_atrasada_diz_o_motivo_na_pagina(site, cheio, con_m):  # noqa: F811
+    ind = replace(PAPEIS["ALFA3"][3], pl=None, pvp=None, payout=None, graham=None, preco_justo=None, acoes_atrasadas=True)
+    gravar_selo(con_m, "ALFA3", "2026-12-22", ind)
+    con_m.commit()
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    motivo = "a CVM ainda mostra a quantidade de ações de antes do desdobramento ou grupamento"
+    regra = _texto(_regras(html)["Preço"])
+    assert "Sem dado" in regra and motivo in regra
+    assert "Aprovada" not in _texto(html)
+    assert motivo in _texto(_bloco(html, "justo"))
+
+
 def test_lista_alterna_acoes_e_fiis_e_conta_as_aprovadas(site, cheio, con_m):  # noqa: F811
     for n in range(12):         # FIIs que pagam mais que as ações tomariam a lista toda
         gravar_selo(con_m, f"FII{n:02d}11", "2026-12-22", replace(PAPEIS["BETA11"][3], ticker=f"FII{n:02d}11", dy_12m=0.13))
@@ -584,3 +599,109 @@ def test_dividendo_saindo_da_conta_explica_a_falta_de_sugestao(site, cheio, con_
     assert "cai de 8% para 2% em 30 dias" in lista and "não entra na sugestão" in lista and "veio de um pagamento só" in lista
     t = _texto(_bloco(site.get("/longo-prazo/empresa/GAMA4").text, "regras"))
     assert "veio de um pagamento só" in t and "não entra na sugestão" not in t
+
+
+# ---------------------------------------------------------------- textos da IA
+FEITO_POR_IA = "Texto escrito por IA"
+
+
+def test_empresa_em_linguagem_simples_logo_depois_do_selo(site, cheio, con_m):  # noqa: F811
+    semear_ia(con_m)
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    ids = re.findall(r'<section[^>]*id="([\w-]+)"', html)
+    assert ids[ids.index("regras") + 1] == "explicada"
+    t = _texto(_bloco(html, "explicada"))
+    assert "A empresa em linguagem simples" in t and f"{FEITO_POR_IA} em 20/12/2026" in t
+    for frase in (TEXTO_IA["empresa"], TEXTO_IA["selo"], *TEXTO_IA["pontos_fortes"], *TEXTO_IA["riscos"]):
+        assert frase in t
+    gravar_texto_ia(con_m, "empresa:BETA11", TEXTO_IA, selo="aprovada")
+    con_m.execute("UPDATE lp_ia_textos SET selo = (SELECT nivel FROM lp_selos WHERE ticker = 'BETA11' ORDER BY data DESC)")
+    con_m.commit()
+    assert "O fundo em linguagem simples" in _texto(_bloco(site.get("/longo-prazo/empresa/BETA11").text, "explicada"))
+
+
+def test_analise_da_carteira_com_a_data(site, cheio, con_m):  # noqa: F811
+    semear_ia(con_m)
+    t = _texto(_bloco(site.get("/longo-prazo").text, "carteira"))
+    assert CARTEIRA_IA in t and f"{FEITO_POR_IA} em 20/12/2026" in t and "mais de 7 dias" not in t
+    gravar_texto_ia(con_m, "carteira", {"texto": CARTEIRA_IA}, dia="2026-12-01")
+    assert f"{FEITO_POR_IA} em 01/12/2026. É de mais de 7 dias" in _texto(_bloco(site.get("/longo-prazo").text, "carteira"))
+
+
+@pytest.mark.parametrize("peso, palavra, classe", [
+    ("favor", "Pesa a favor", "sit-passou"), ("contra", "Pesa contra", "sit-reprovou"), ("neutro", "Neutro", "sit-sem_dado")])
+def test_fato_com_resumo_e_peso(site, cheio, con_m, peso, palavra, classe):  # noqa: F811
+    semear_ia(con_m)
+    con_m.execute("UPDATE lp_fatos SET peso = ? WHERE protocolo = 'p1'", (peso,))
+    con_m.commit()
+    com, sem = re.findall(r"<li>.*?</li>", _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "fatos"), re.S)
+    assert all(x in _texto(com) for x in ("A empresa comprou uma usina. A dívida deve subir.", palavra, FEITO_POR_IA))
+    assert re.search(rf'<span class="situacao {classe}"><svg', com)
+    assert "Aumento de capital" in sem and FEITO_POR_IA not in sem and "situacao" not in sem
+
+
+def test_sem_texto_guardado_o_bloco_nao_existe(site, cheio, con_m):  # noqa: F811
+    def conferir():
+        for url in ("/longo-prazo", "/longo-prazo/empresa/ALFA3"):
+            html = site.get(url).text
+            assert FEITO_POR_IA not in _texto(html) and "linguagem simples" not in html and 'id="explicada"' not in html, url
+    conferir()
+    # pedido que não serviu ('') e texto que explica um selo que já mudou
+    gravar_texto_ia(con_m, "empresa:ALFA3", TEXTO_IA, selo="quase")
+    con_m.execute("INSERT INTO lp_ia_textos VALUES ('carteira', '', 'x', '2026-12-20T09:00:00-03:00', NULL)")
+    con_m.commit()
+    conferir()
+
+
+@pytest.mark.parametrize("preparar, diz", [
+    ("", ("desligados", "guia 15")), ("chave", ("ligados",)), ("chave_invalida", ("parados", "chave", "não foi aceita", "guia 15")),
+    ("sem_credito", ("parados", "sem crédito")), ("limite", ("parados", "limite do mês"))])
+def test_gasto_e_situacao_da_ia(site, cheio, con_m, monkeypatch, preparar, diz):  # noqa: F811
+    semear_ia(con_m)
+    if preparar:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "inventada")
+    if preparar in ("chave_invalida", "sem_credito"):
+        ia._anotar_estado(con_m, "problema", preparar)
+    if preparar == "limite":
+        ia._anotar_estado(con_m, "limite", ia._mes_atual())
+    t = _texto(re.search(r'<div class="rodape-lp">.*?</div>', site.get("/longo-prazo").text, re.S)[0])
+    assert "De onde vêm os dados" in t and "US$ 1,11" in t and "US$ 8 por mês" in t and "5,00" not in t
+    assert all(x in t for x in diz), t
+
+
+def test_situacao_da_ia_aparece_antes_da_primeira_carga(site):  # noqa: F811
+    t = _texto(site.get("/longo-prazo").text)
+    assert "guia 15" in t and "US$ 0,00" in t
+
+
+def test_abrir_pagina_nao_chama_a_ia_nem_escreve_nas_tabelas_dela(site, relatorio, con_m, monkeypatch):  # noqa: F811
+    semear_ia(con_m)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "inventada")        # ligada: seria capaz de chamar
+    chamadas = []
+    for nome in ("_criar_cliente", "_enviar", "_reservar", "_baixar_pdf"):
+        monkeypatch.setattr(ia, nome, lambda *a, nome=nome, **k: chamadas.append(nome))
+    tabelas = ("lp_ia_textos", "lp_ia_uso", "lp_ia_estado", "lp_ia_tentativas", "lp_fatos")
+    con_m.execute("CREATE TABLE escritas (tabela TEXT)")        # os gatilhos pegam até a escrita que deixa tudo igual
+    for t in tabelas:
+        for acao in ("INSERT", "UPDATE", "DELETE"):
+            con_m.execute(f"CREATE TRIGGER vigia_{t}_{acao} AFTER {acao} ON {t} BEGIN INSERT INTO escritas VALUES ('{t}'); END")
+    con_m.commit()
+    for url in ("/longo-prazo", "/longo-prazo/relatorio/2026-12", "/longo-prazo/buscar?q=energia",
+                *(f"/longo-prazo/empresa/{t}" for t in PAPEIS)):
+        assert site.get(url).status_code == 200, url
+    assert chamadas == [] and con_m.execute("SELECT tabela FROM escritas").fetchall() == []
+    con_m.execute("UPDATE lp_fatos SET peso = peso")            # o vigia funciona
+    assert con_m.execute("SELECT COUNT(*) FROM escritas").fetchone()[0]
+
+
+def test_texto_da_ia_sai_escapado_e_sem_link(site, cheio, con_m):  # noqa: F811
+    sujo = '<script>alert(1)</script> <a href="https://mau.com">veja</a> https://mau.com [x](https://mau.com)'
+    gravar_texto_ia(con_m, "empresa:ALFA3", {"empresa": sujo, "pontos_fortes": [sujo], "riscos": [sujo], "selo": sujo}, selo="aprovada")
+    gravar_texto_ia(con_m, "carteira", {"texto": sujo})
+    con_m.execute("UPDATE lp_fatos SET resumo = ?, peso = 'neutro' WHERE protocolo = 'p1'", (sujo,))
+    con_m.commit()
+    for url, vezes in (("/longo-prazo", 1), ("/longo-prazo/empresa/ALFA3", 5)):
+        html = site.get(url).text
+        assert html.count("&lt;script&gt;alert(1)") == vezes and "<script>alert" not in html, url
+        assert not re.search(r'<[^>]*mau\.com', html), url
+        assert '<meta name="format-detection" content="telephone=no">' in html, url      # o iPhone faria link de número

@@ -66,7 +66,7 @@
 
 {% macro compras(rel, decisao, volta) %}
 {% if rel.compras %}
-<p class="sub">A lista de quem atende ao pedido {% if rel.aprovadas is defined and rel.objetivo.tipo == 'ambos' %}alterna ações e fundos imobiliários, cada grupo por selo e nota{% else %}vai por selo e nota{% endif %}; a sugestão escolhe, entre os de selo Aprovada, o que ajuda a sua carteira e cabe no valor do mês, e por isso os papéis podem ser outros.</p>
+<p class="sub">{{ rel.por_que_difere }}</p>
 <ul class="compras">{% for c in rel.compras %}
   <li>
     <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}?cotas={{ c.cotas }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b class="compra-valor">{{ c.total|dinheiro }}</b></div>
@@ -97,8 +97,9 @@
 
 {% macro pedido(rel) %}<dl class="dados dados-pedido">{% for campo, valor in rel.pedido %}<div><dt>{{ campo }}</dt><dd>{{ valor|com_valores }}</dd></div>{% endfor %}</dl>{% endmacro %}
 
-{% macro fontes(rel) %}
-{% if rel.linhas_fontes %}<details class="dobra"><summary>De onde vêm os dados</summary><ul class="pontos">{% for f in rel.linhas_fontes %}<li>{{ f }}</li>{% endfor %}</ul></details>{% endif %}
+{# `uso_ia`: gasto do mês e situação da IA, só na página principal. #}
+{% macro fontes(rel, uso_ia='') %}
+{% if rel.linhas_fontes or uso_ia %}<details class="dobra"><summary>De onde vêm os dados</summary><ul class="pontos">{% for f in rel.linhas_fontes %}<li>{{ f }}</li>{% endfor %}{% if uso_ia %}<li>{{ uso_ia }}</li>{% endif %}</ul></details>{% endif %}
 {% endmacro %}
 
 {# As duas metas, no alto azul. #}

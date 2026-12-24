@@ -141,6 +141,8 @@ def _reais(v: float) -> str:
 
 
 # ---------- itens ----------
+ACOES_ATRASADAS = "a CVM ainda mostra a quantidade de ações de antes do desdobramento ou grupamento"
+
 # Cada função devolve (passou, valor, limite); passou = None quando não há dado.
 
 def _dividendos(ind: Indicadores, lim: dict):
@@ -168,6 +170,10 @@ def _prejuizo(ind: Indicadores) -> bool:
     return ind.lucro_12m is not None and ind.lucro_12m < 0
 
 
+def _sem_dado_por_acao(ind: Indicadores) -> str:
+    return "sem dado" + (f": {ACOES_ATRASADAS}" if ind.acoes_atrasadas else "")
+
+
 def _sustentacao(ind: Indicadores, lim: dict):
     if ind.tipo == "fii":
         return _rendimento(ind, lim)
@@ -176,7 +182,7 @@ def _sustentacao(ind: Indicadores, lim: dict):
     if _prejuizo(ind):
         return False, "prejuízo em 12 meses", limite
     if ind.payout is None:
-        return None, "sem dado", limite
+        return None, _sem_dado_por_acao(ind), limite
     return 0 <= ind.payout <= maximo + FOLGA, f"paga {_pct(ind.payout)} do lucro", limite
 
 
@@ -256,7 +262,7 @@ def _preco(ind: Indicadores, lim: dict):
         return passou, f"{_numero(ind.pvp)} vezes o valor patrimonial", limite
     justo = ind.preco_justo
     if justo is None:
-        limite = "abaixo do preço justo"
+        limite = _sem_dado_por_acao(ind) if ind.acoes_atrasadas else "abaixo do preço justo"
     elif justo > 0:
         limite = f"abaixo de {_reais(justo)}"
     else:       # Graham não se aplica e o Bazin deu zero: nenhum preço seria justo, e a regra reprova

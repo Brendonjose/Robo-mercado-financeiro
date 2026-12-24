@@ -233,6 +233,79 @@ def test_desdobramento_ate_o_dia_do_balanco_ou_no_futuro_nao_muda_nada(con, data
     assert calcular(con, papel(), HOJE).pl == 5
 
 
+# ---------- a quantidade da CVM não acompanhou o desdobramento ----------
+
+def _contagens(con, *linhas):
+    for fim, quantidade in linhas:
+        acoes(con, quantidade, f"{fim}-12-31" if len(fim) == 4 else fim)
+
+
+ANTES, DEPOIS = ("2024-12-31", "2025-03-31", "2025-06-30"), ("2025-09-30", "2025-12-31")
+
+
+@pytest.mark.parametrize("fator, depois", [
+    (0.1, 100), (0.1, 101),         # grupamento não acompanhado
+    (0.02, 200),                    # nem com emissão grande no meio: grupar só faz a quantidade cair
+    (2, 100), (3, 98), (1.1, 100),  # desdobramento e bonificação não acompanhados
+])
+def test_quantidade_que_nao_acompanhou_deixa_tudo_por_acao_sem_dado(con, fator, depois):
+    empresa_boa(con)
+    _contagens(con, *((f, 100) for f in ANTES), *((f, depois) for f in DEPOIS))
+    desdobrou(con, "2025-08-10", fator)
+    i = calcular(con, papel(), HOJE)
+    _sem_nada_por_papel(i)
+    assert i.acoes_atrasadas
+    # o que não usa a quantidade de ações continua
+    assert i.dy_12m == pytest.approx(0.12) and i.roe == pytest.approx(0.2) and i.bazin == pytest.approx(20)
+
+
+@pytest.mark.parametrize("fator, depois", [
+    (0.1, 10), (2, 200), (1.1, 110),    # acompanhou
+    (2, 212), (0.1, 9.7), (1.1, 107),   # com emissão ou recompra comum junto
+    (0.01, 20),                         # grupou e emitiu muito: caiu, não dá para dizer que ficou parada
+    (1.03, 100),                        # diferença pequena, que uma recompra comum esconde
+])
+def test_quantidade_que_acompanhou_mantem_as_contas(con, fator, depois):
+    empresa_boa(con)
+    _contagens(con, *((f, 100) for f in ANTES), *((f, depois) for f in DEPOIS))
+    desdobrou(con, "2025-08-10", fator)
+    i = calcular(con, papel(preco=200 / depois), HOJE)
+    assert i.pl == pytest.approx(1) and i.preco_justo is not None and not i.acoes_atrasadas
+
+
+def test_desdobramento_depois_do_ultimo_balanco_continua_ajustado_pelo_programa(con):
+    _com_quantidades(con, 100, 100)
+    desdobrou(con, "2026-02-10", 0.1)
+    i = calcular(con, papel(preco=100.0), HOJE)
+    assert i.pl == pytest.approx(5) and not i.acoes_atrasadas
+
+
+@pytest.mark.parametrize("eventos, contagens, sem_dado", [
+    # 4 viraram 1 em 04/2023 e a CVM só mudou em 2025
+    ([("2023-04-28", 0.25)], [("2021", 173.5), ("2022", 173.5), ("2023", 173.5), ("2024", 173.5), ("2025", 43.4)], [2023, 2024]),
+    # nunca mudou, com e sem trimestre logo antes
+    ([("2023-04-28", 0.25)], [("2022", 173.5), ("2023", 173.5), ("2024", 173.6)], [2023, 2024]),
+    ([("2023-04-28", 0.25)], [("2022", 173.5), ("2023-03-31", 173.5), ("2023", 173.5)], [2023]),
+    # o balanço de antes foi entregue depois do desdobramento e já trazia a quantidade nova
+    ([("2023-03-12", 10)], [("2022", 2736), ("2023", 2736), ("2024", 2980)], []),
+    ([("2023-01-03", 2)], [("2021", 100), ("2022", 200), ("2023", 198)], []),
+    # uma emissão antiga do mesmo tamanho não é o desdobramento
+    ([("2024-05-01", 2)], [("2021", 100), ("2022", 200), ("2023", 200), ("2024", 200)], [2024]),
+    # sem quantidade de antes não há o que comparar
+    ([("2021-04-28", 2)], [("2021", 200), ("2022", 200)], []),
+    # um em cada ano, só o segundo acompanhado na hora
+    ([("2022-06-01", 2), ("2024-05-01", 1.1)], [("2021", 100), ("2022", 100), ("2023", 200), ("2024", 220)], [2022]),
+    # dois no mesmo intervalo: nenhum, só o primeiro, os dois
+    ([("2022-06-01", 0.5), ("2022-08-01", 8)], [("2021", 100), ("2022", 100)], [2022]),
+    ([("2022-06-01", 2), ("2022-08-01", 3)], [("2021", 100), ("2022", 200), ("2023", 600)], [2022]),
+    ([("2022-06-01", 0.01), ("2022-06-02", 100)], [("2021", 100), ("2022", 100)], []),
+])
+def test_anos_em_que_a_quantidade_nao_acompanhou(con, eventos, contagens, sem_dado):
+    _contagens(con, *contagens)
+    assert [int(a) for a, _ in contagens if len(a) == 4
+            and indicadores.quantidade_atrasada(con, CNPJ, eventos, f"{a}-12-31")] == sem_dado
+
+
 def test_unit_desdobra_como_as_acoes(con):
     _com_quantidades(con, 100, 100)
     desdobrou(con, "2026-02-10", 2)

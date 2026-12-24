@@ -3,7 +3,7 @@
 {% import "_campos.html" as f with context %}
 {% import "longo_prazo/_pecas.html" as lp with context %}
 {% block titulo %}Longo prazo{% endblock %}
-{% block cabeca %}<script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
+{% block cabeca %}<meta name="format-detection" content="telephone=no"><script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
 {% block topo %}{{ lp.metas(rel, precos) }}{% endblock %}
 
 {% block conteudo %}
@@ -60,7 +60,12 @@
   {% endcall %}
   {% endif %}
 
-  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{{ lp.datado(datas.carteira) }}{% endcall %}
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}
+  {{ lp.carteira(rel) }}{{ lp.datado(datas.carteira) }}
+  {% if carteira_ia %}<h3>A carteira em linguagem simples</h3>
+  <p class="texto-ia">{{ carteira_ia.texto }}</p>
+  {{ lp.datado(carteira_ia.data) }}{% endif %}
+  {% endcall %}
 
   {% if relatorios %}
   {% call p.bloco('Relatórios do mês', '', 'larga-12', 'relatorios') %}
@@ -68,5 +73,5 @@
   {% endcall %}
   {% endif %}
 </div>
-<div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel) }}</div>
+<div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel, uso_ia) }}</div>
 {% endblock %}

@@ -253,3 +253,12 @@ def test_preco_justo_zero_explica_por_que_nao_da_para_calcular():
     prejuizo = item(selo(lucro_12m=-10.0, preco_justo=0.0), "preco")
     assert prejuizo.limite == "não dá para calcular: prejuízo e nenhum dividendo" and prejuizo.situacao == "reprovou"
     assert item(selo(patrimonio=-10.0, preco_justo=12.0), "preco").limite == "abaixo de R$ 12,00"
+
+
+def test_quantidade_de_acoes_atrasada_nao_deixa_aprovar_e_diz_por_que():
+    s = avaliar(replace(COMUM, preco_justo=None, payout=None, pl=None, pvp=None, graham=None, acoes_atrasadas=True), LIMITES)
+    itens = {i.chave: i for i in s.itens}
+    assert s.nivel != "aprovada"
+    assert itens["preco"].situacao == itens["sustentacao"].situacao == "sem_dado"
+    motivo = "a CVM ainda mostra a quantidade de ações de antes do desdobramento"
+    assert motivo in itens["preco"].limite and motivo in itens["sustentacao"].valor

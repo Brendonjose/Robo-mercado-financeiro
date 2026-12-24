@@ -246,9 +246,6 @@ def cai_do_minimo(s: dict, limites: dict) -> bool:
     return depois < minimo <= dy
 
 
-_cai_do_minimo = cai_do_minimo      # nome antigo, até o site trocar
-
-
 def ressalva_dividendo(s: dict, limites: dict) -> str | None:
     """Uma frase para mostrar ao lado da ação cujo dividendo do ano engana. None = nada a dizer."""
     ind, lim = s["indicadores"], limites["indicadores"]

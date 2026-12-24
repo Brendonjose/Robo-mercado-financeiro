@@ -95,6 +95,28 @@ def semear_mercado(con, pasta_precos: Path | None = None) -> None:
                    for t, (_, _, _, ind) in PAPEIS.items()]).to_parquet(pasta_precos / "2026.parquet", index=False)
 
 
+TEXTO_IA = {"empresa": "A Alfa gera e vende energia elétrica. O lucro cresceu nos últimos 5 anos.",
+            "pontos_fortes": ["Paga dividendos há 5 anos", "Lucro em alta"], "riscos": ["Depende de chuva", "Setor com regras do governo"],
+            "selo": "Passou em todas as regras: paga 8% ao ano e a dívida é baixa."}
+CARTEIRA_IA = "A carteira está concentrada em energia, com 50,5% numa ação só. Os próximos aportes vão para outros setores."
+
+
+def gravar_texto_ia(con, chave: str, texto: dict, dia: str = "2026-12-20", selo: str | None = None) -> None:
+    con.execute("INSERT OR REPLACE INTO lp_ia_textos (chave, texto, dados_hash, criado_em, selo) VALUES (?, ?, 'x', ?, ?)",
+                (chave, json.dumps(texto), f"{dia}T09:00:00-03:00", selo))
+    con.commit()
+
+
+def semear_ia(con) -> None:
+    """Os textos que a IA teria escrito, e o gasto deles."""
+    gravar_texto_ia(con, "empresa:ALFA3", TEXTO_IA, selo="aprovada")
+    gravar_texto_ia(con, "carteira", {"texto": CARTEIRA_IA})
+    con.execute("UPDATE lp_fatos SET resumo = 'A empresa comprou uma usina. A dívida deve subir.', peso = 'contra' WHERE protocolo = 'p1'")
+    con.executemany("INSERT INTO lp_ia_uso (quando, mes, assunto, lidos, escritos, custo) VALUES (?, ?, 'carteira', 1, 1, ?)",
+                    [("2026-12-20", "2026-12", 1.0), ("2026-12-21", "2026-12", 0.114), ("2026-11-20", "2026-11", 5.0)])
+    con.commit()
+
+
 def semear_carteira(con) -> None:
     """Dois anos de carteira inventada: ALFA3 pesa demais, BETA11 e uma renda fixa."""
     for ticker, tipo, qtd, preco, cotacao in (("ALFA3", "Ações", 200, 2000, 2500), ("BETA11", "FII", 20, 9000, 9500),

@@ -408,8 +408,3 @@ def test_contar():
     selos = [selo("AAAA3"), selo("BBBB3", "quase"), selo("FUNA11", tipo="fii")]
     assert busca.contar(selos) == {"total": 3, "aprovadas": 2}
     assert busca.contar([]) == {"total": 0, "aprovadas": 0}
-
-
-def test_cai_do_minimo_tem_nome_publico():
-    assert busca.cai_do_minimo(selo("PLAN3", dy=0.1128, dy_12m_em_30_dias=0.0), LIMITES)
-    assert busca._cai_do_minimo is busca.cai_do_minimo          # o site ainda usa o nome antigo

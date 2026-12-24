@@ -143,6 +143,7 @@ def test_longo_prazo_no_navegador(con, endereco, monkeypatch):  # noqa: F811
     ciclo.criar_tabelas(con)
     con_m = mercado.conectar()
     lp.semear_mercado(con_m, cotahist.PASTA_PRECOS)
+    lp.semear_ia(con_m)
     lp.semear_carteira(con)
     rel = ciclo.montar_relatorio(con, con_m, HOJE)
     con_m.close()
