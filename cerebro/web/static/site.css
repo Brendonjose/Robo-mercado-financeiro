@@ -783,6 +783,10 @@ fieldset.par { display: block; }
 .lembrete.datado { color: var(--texto); }
 .bloco h3 + .nota, .bloco h3 + .lista-simples, .bloco h3 + .pontos { margin-top: 6px; }
 .pontos-texto { color: var(--texto); font-size: 15px; }
+.texto-ia { margin-top: 6px; max-width: 75ch; overflow-wrap: anywhere; }
+.acontecimentos .texto-ia { font-size: 15px; }
+.fato-peso { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; }
+.fato-peso small { color: var(--apoio); font-size: 14px; }
 .rodape-lp { margin-top: 20px; color: var(--apoio); font-size: 14px; }
 .topo-nota a, .topo-voltar a, .topo .indicador-nota a { color: #fff; }
 

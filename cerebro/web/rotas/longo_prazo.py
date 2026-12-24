@@ -27,8 +27,9 @@ PAGINA = "/longo-prazo"
 
 def _mostrar(request: Request, nome: str, ctx: dict, status: int = 200):
     return templates.TemplateResponse(request, f"longo_prazo/{nome}.html", {
-        **formularios.aviso(request), "aviso_fixo": tela.textos.AVISO_FIXO, "decisoes": tela.DECISOES,
-        "situacoes": tela.SITUACOES, "icone_nivel": tela.ICONE_NIVEL, "nomes_nivel": tela.analise.NOME_NIVEL, **ctx},
+        **formularios.aviso(request), "aviso_fixo": tela.textos.AVISO_FIXO, "decisoes": tela.textos.DECISOES,
+        "situacoes": tela.SITUACOES, "pesos": tela.PESOS, "feito_por_ia": tela.textos.FEITO_POR_IA,
+        "icone_nivel": tela.ICONE_NIVEL, "nomes_nivel": tela.analise.NOME_NIVEL, **ctx},
         status_code=status)
 
 
@@ -94,7 +95,7 @@ def decidir(campos: Campos):
     elif existe and volta == "relatorio":
         destino = f"{PAGINA}/relatorio/{quote(mes, safe='')}"
     if gravou:                  # a resposta do Telegram ensina o comando de lá; aqui basta dizer o que foi anotado
-        resposta = f"“{tela.DECISOES.get(decisao, decisao)}” anotado para {ticker}."
+        resposta = f"“{tela.textos.DECISOES.get(decisao, decisao)}” anotado para {ticker}."
         if decisao == "comprar":
             resposta += " O robô não compra nada: compre na corretora e depois lance em Investimentos."
     return formularios.voltar(destino, resposta, erro=not gravou)

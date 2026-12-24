@@ -15,7 +15,6 @@ from comum.dinheiro import brl
 
 CORES_SELO = {"aprovada": GANHO, "quase": _rgb("#9A6A00"), "atencao": _rgb("#B85300"), "fora": PERDA, "sem_dados": APOIO}
 CAPA = 104                      # altura da parte azul, em mm
-FEITO_POR_IA = "Texto escrito por IA"
 
 
 def _secao(pdf: _Pdf, titulo: str, explica: str = "", junto: float = 24) -> None:
@@ -32,7 +31,7 @@ def _secao(pdf: _Pdf, titulo: str, explica: str = "", junto: float = 24) -> None
 
 def _texto_da_ia(pdf: _Pdf, texto: str) -> None:
     pdf.garantir(18)
-    pdf.escrever(MARGEM, pdf.get_y() + 1, FEITO_POR_IA, 9, "B", AZUL)
+    pdf.escrever(MARGEM, pdf.get_y() + 1, textos.FEITO_POR_IA, 9, "B", AZUL)
     pdf.set_y(pdf.get_y() + 6)
     pdf.paragrafo(texto)
 

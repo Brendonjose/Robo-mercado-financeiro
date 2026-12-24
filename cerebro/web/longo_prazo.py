@@ -16,17 +16,12 @@ from urllib.parse import urlsplit
 from cerebro.financas import banco as fin
 from cerebro.investimentos import carteira
 from cerebro.investimentos.banco import ErroCampo, sem_acento
-from cerebro.longo_prazo import analise, busca, ciclo, indicadores, mercado, metas, objetivo, pagina, precos, rotina, universo
+from cerebro.longo_prazo import (analise, busca, ciclo, ia, indicadores, mercado, metas, objetivo, pagina, precos, rotina, textos,
+                                 universo)
 from cerebro.longo_prazo.selo import _curto, _numero, _pct, _reais, carregar_limites
-from comum.datas import data_br
+from comum.datas import data_br, mes_e_ano
 from comum.dinheiro import brl, centavos, quantidade
 from comum.estado import FUSO
-
-try:                            # os textos saem de ciclo.py para textos.py: depois disso, fica só a linha do try
-    from cerebro.longo_prazo import textos
-except ImportError:
-    textos = ciclo
-DECISOES = {"comprar": "Vou comprar", "nao_quero": "Não quero", "acompanhar": "Acompanhar"}
 
 HORA_DA_CARGA = time(22, 15)    # deploy/robo-longo-prazo.timer, de segunda a sexta
 DIAS_VELHO = 7
@@ -40,6 +35,14 @@ SETOR_LIVRE, SETOR_FALTA = "", "falta"
 SITUACOES = {"passou": ("ok", "Passou"), "reprovou": ("fechar", "Não passou"), "sem_dado": ("traco", "Sem dado")}
 ICONE_NIVEL = {"aprovada": "ok", "quase": "quase", "atencao": "alerta", "fora": "fechar", "sem_dados": "traco"}
 LUGARES = {"abaixo": "abaixo da meta", "dentro": "na meta", "acima": "acima da meta"}
+PESOS = {"favor": ("passou", "ok", "Pesa a favor"), "contra": ("reprovou", "fechar", "Pesa contra"),
+         "neutro": ("sem_dado", "traco", "Neutro")}     # cor, ícone e palavra
+SITUACOES_IA = {
+    "desligada": "estão desligados. Para ligar, siga o guia 15, do robô de longo prazo",
+    "ligada": "estão ligados",
+    "chave_invalida": "estão parados, porque a chave da Anthropic não foi aceita. Confira a chave no servidor, como no guia 15",
+    "sem_credito": "estão parados, porque a conta da Anthropic está sem crédito. Eles voltam quando houver crédito",
+    "limite": "estão parados, porque mais um pedido poderia passar do limite do mês"}
 NOMES_CAMPO = {"dy_min": "dividendo"}       # campo do Objetivo -> campo do formulário
 
 
@@ -90,6 +93,22 @@ def primeira_carga(con_m) -> str:
     if mercado.fontes(con_m):
         return f"Ainda sem dados do mercado: a primeira carga começou e ainda não terminou. Ela continua {quando}."
     return f"Ainda sem dados do mercado. A primeira carga dos dados roda {quando}."
+
+
+# ---------------------------------------------------------------- textos da IA: só o que já está guardado
+def _texto_da_ia(con_m, chave: str, hoje: date) -> dict | None:
+    """{"texto", "data"}; None se não há, e aí a tela não mostra nada no lugar."""
+    guardado = ia.texto_guardado(con_m, chave)
+    if not guardado:
+        return None
+    dia = guardado["criado_em"][:10]
+    return {"texto": guardado["texto"], "data": _datado(f"{textos.FEITO_POR_IA} em {data_br(dia)}", dia, hoje)}
+
+
+def _uso_da_ia(con_m, hoje: date) -> str:
+    gasto, limite = ia.gasto_do_mes(con_m, hoje.isoformat()[:7]), carregar_limites()["ia"]["gasto_mes_max"]
+    return (f"Os textos escritos por IA {SITUACOES_IA[ia.estado(con_m)]}. Gasto em {mes_e_ano(hoje.isoformat()[:7])}: "
+            f"US$ {_numero(gasto)}, com limite de US$ {_curto(limite)} por mês.")
 
 
 # ---------------------------------------------------------------- selo
@@ -252,7 +271,7 @@ def _arrumar(rel: dict, nada_piorou: str = "Nenhum selo piorou em 30 dias.") -> 
     texto_dividendo, texto_meta = _dividendo_e_meta(dividendo, alvo["dividendo_mes"])
     return rel | {
         "lista": [_selo(s, limites, dia) for s in rel["lista"]], "proximos": [_selo(s, limites, dia) for s in rel["proximos"]],
-        "pedido": textos.linhas_do_pedido(o), "origem": textos.origem_do_pedido(o),
+        "por_que_difere": textos.por_que_difere(o), "pedido": textos.linhas_do_pedido(o), "origem": textos.origem_do_pedido(o),
         "total_compras": sum(c["total"] for c in rel["compras"]),
         "faltam": list(dict.fromkeys([*m["faltam"], *a["faltam"]])),
         "grupos": [("O que falta", a["falta"], "Nada a apontar."), ("O que passou do limite", a["passou"], "Nada passou do limite."),
@@ -300,7 +319,8 @@ def inicio(con, con_m, hoje: date) -> dict:
     elif selos:
         datas["compras"] = datas["selos"]
     datas["carteira"] = _precos_da_carteira(con, hoje)
-    return {"rel": rel, "tem_selos": bool(selos), "datas": datas, "sem_carga": None if selos else primeira_carga(con_m),
+    return {"rel": rel, "carteira_ia": _texto_da_ia(con_m, "carteira", hoje), "uso_ia": _uso_da_ia(con_m, hoje),
+            "tem_selos": bool(selos), "datas": datas, "sem_carga": None if selos else primeira_carga(con_m),
             "campos": campos_do_pedido(o), "setores": opcoes_de_setor(selos, o), "respondeu": o.origem == "brendon",
             "projecoes": metas.projecoes(rel["medidas"]["valor"], o.valor, hoje), "aporte": o.valor,
             "decisao": decisao_aberta(con), "relatorios": meses_com_relatorio(con)}
@@ -403,8 +423,9 @@ def _precos_por_ano(con_m, papel, hoje: date) -> list[dict]:
 def _fatos(con_m, cnpj: str | None) -> list[dict]:
     if not cnpj:
         return []
-    return [{"data": f["data"], "assunto": f["assunto"] or "Sem assunto informado", "link": link_da_cvm(f["link"])}
-            for f in con_m.execute("SELECT data, assunto, link FROM lp_fatos WHERE cnpj = ? ORDER BY data DESC, protocolo DESC "
+    return [{"data": f["data"], "assunto": f["assunto"] or "Sem assunto informado", "link": link_da_cvm(f["link"]),
+             "ia": ia.resumo_do_fato(con_m, f["protocolo"])}
+            for f in con_m.execute("SELECT protocolo, data, assunto, link FROM lp_fatos WHERE cnpj = ? ORDER BY data DESC, protocolo DESC "
                                    "LIMIT ?", (cnpj, MAX_FATOS))]
 
 
@@ -458,7 +479,7 @@ def empresa(con, con_m, ticker: str, selo: dict | None, hoje: date, cotas: str =
     limites = carregar_limites()
     volume_min = limites["negociacao"]["volume_min_dia"]
     return base | {
-        "selo": _selo(selo, limites), "nome": selo["nome"] or ticker, "setor": selo["setor"], "fii": fii, "frase": frase_do_selo(selo),
+        "selo": _selo(selo, limites), "explicada": _texto_da_ia(con_m, f"empresa:{ticker}", hoje), "nome": selo["nome"] or ticker, "setor": selo["setor"], "fii": fii, "frase": frase_do_selo(selo),
         "preco": _ou_nada(ind["preco"], _reais), "dia_preco": dia_preco, "dy": _ou_nada(ind["dy_12m"], textos.dividendo_nos_dois),
         "dy_curto": _ou_nada(ind["dy_12m"], _pct), "dy_mes": _ou_nada(ind["dy_12m"], lambda v: _pct(v / 12)),
         "dificil": ind["volume_medio"] is not None and ind["volume_medio"] < volume_min, "volume_min": grande(volume_min),

@@ -55,7 +55,7 @@ def distancia_do_justo(preco: float | None, justo: float | None) -> float | None
 
 def dividendo_segura_a_sugestao(s: dict, limites: dict) -> bool:
     """Tem selo Aprovada, mas a sugestão de compra a deixa de fora porque o dividendo está saindo dos 12 meses."""
-    return s["nivel"] == "aprovada" and busca._cai_do_minimo(s, limites)
+    return s["nivel"] == "aprovada" and busca.cai_do_minimo(s, limites)
 
 
 def ha_como_comparar(con: sqlite3.Connection, tickers: Collection[str], hoje: date, dias: int) -> bool:

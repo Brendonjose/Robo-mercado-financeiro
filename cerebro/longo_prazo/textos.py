@@ -16,6 +16,7 @@ from comum.dinheiro import brl
 
 LIMITE_MENSAGEM = 4000
 AVISO_FIXO = "Isto é uma sugestão feita com dados públicos, não é recomendação de investimento. A decisão é sua."
+FEITO_POR_IA = "Texto escrito por IA"
 ICONES = {"aprovada": "🟢", "quase": "🟡", "atencao": "🟠", "fora": "🔴", "sem_dados": "⚪"}
 DECISOES = {"comprar": "Vou comprar", "nao_quero": "Não quero", "acompanhar": "Acompanhar"}
 
@@ -139,7 +140,7 @@ def _cabeca(rel: dict, n: int) -> list[str]:
         linhas.append(f"• {c['cotas']} {c['ticker']} a {brl(round(c['preco'] * 100))} (preço de {data_br(c['data_preco'])}) "
                       f"= {brl(c['total'])}. {_cortar(motivo, 2 * n)}{ressalva_curta(ressalva)}")
         if ia.get(c["ticker"]):
-            linhas.append(f"  🤖 Texto escrito por IA: {_cortar(ia[c['ticker']], n)}")
+            linhas.append(f"  🤖 {FEITO_POR_IA}: {_cortar(ia[c['ticker']], n)}")
     total = sum(c["total"] for c in rel["compras"])
     return [*linhas, f"Total: {brl(total)} de {brl(o['valor'])}.", por_que_difere(o),
             f"Depois de comprar na corretora, lance com {como_lancar(rel['compras'][0])}"]
@@ -172,7 +173,7 @@ def _carteira_e_metas(rel: dict, n: int) -> list[str]:
     if len(a["faltam"]) > 3:
         linhas.append(f"e mais {len(a['faltam']) - 3} no PDF")
     if (rel.get("textos_ia") or {}).get("carteira"):
-        linhas.append(f"🤖 Texto escrito por IA: {_cortar(rel['textos_ia']['carteira'], 2 * n)}")
+        linhas.append(f"🤖 {FEITO_POR_IA}: {_cortar(rel['textos_ia']['carteira'], 2 * n)}")
     return [*linhas, "", "🏁 Metas",
             *(f"{nome}: {atual} (meta {meta})" for nome, atual, meta in linhas_das_metas(rel["medidas"], rel["metas"]))]
 

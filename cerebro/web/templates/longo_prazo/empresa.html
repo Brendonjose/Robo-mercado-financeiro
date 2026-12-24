@@ -2,7 +2,7 @@
 {% import "_pecas.html" as p with context %}
 {% import "longo_prazo/_pecas.html" as lp with context %}
 {% block titulo %}{{ ticker }}{% endblock %}
-{% block cabeca %}<script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
+{% block cabeca %}<meta name="format-detection" content="telephone=no"><script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
 
 {% block topo %}
 <section class="topo topo-empresa" aria-label="{{ ticker }}">
@@ -43,6 +43,19 @@
   <ol class="periodos-selo">{% for x in periodos|reverse %}<li>{{ lp.selo(x.nivel) }}<span>{% if loop.first %}Desde {{ x.de|data }}{% else %}De {{ x.de|data }} a {{ x.ate|data }}{% endif %}</span></li>{% endfor %}</ol>
   {{ lp.datado(datas.regras) }}
   {% endcall %}
+
+  {% if explicada %}{% set t = explicada.texto %}
+  {% call p.bloco(('O fundo' if fii else 'A empresa') ~ ' em linguagem simples', '', 'larga-12', 'explicada') %}
+  <p class="texto-ia">{{ t.empresa }}</p>
+  <div class="dois-lados">
+    {% for titulo, frases in (('Pontos fortes', t.pontos_fortes), ('Riscos', t.riscos)) %}<div><h3>{{ titulo }}</h3>
+    <ul class="pontos pontos-texto">{% for f in frases %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endfor %}
+  </div>
+  <h3>Sobre o selo</h3>
+  <p class="texto-ia">{{ t.selo }}</p>
+  {{ lp.datado(explicada.data) }}
+  {% endcall %}
+  {% endif %}
 
   {% call p.bloco('Indicadores', '', 'larga-12', 'indicadores') %}
   <div class="quadros">{% for q in quadros %}
@@ -88,7 +101,9 @@
   {% endcall %}
 
   {% call p.bloco('Fatos relevantes', '', 'larga-7 ao-alto', 'fatos') %}
-  {% if fatos %}<ul class="acontecimentos">{% for x in fatos %}<li><time datetime="{{ x.data }}">{{ x.data|data }}</time>{% if x.link %}<a href="{{ x.link }}" rel="noopener noreferrer" target="_blank">{{ x.assunto }}<span class="so-leitor"> (abre o documento da CVM)</span></a>{% else %}<b>{{ x.assunto }}</b>{% endif %}</li>{% endfor %}</ul>
+  {% if fatos %}<ul class="acontecimentos">{% for x in fatos %}<li><time datetime="{{ x.data }}">{{ x.data|data }}</time>{% if x.link %}<a href="{{ x.link }}" rel="noopener noreferrer" target="_blank">{{ x.assunto }}<span class="so-leitor"> (abre o documento da CVM)</span></a>{% else %}<b>{{ x.assunto }}</b>{% endif %}{% if x.ia %}{% set cor, icone_, palavra = pesos[x.ia.peso] %}
+    <p class="texto-ia">{{ x.ia.resumo }}</p>
+    <p class="fato-peso"><span class="situacao sit-{{ cor }}">{{ icone(icone_) }}{{ palavra }}</span><small>{{ feito_por_ia }}</small></p>{% endif %}</li>{% endfor %}</ul>
   {% else %}<p class="frase">Nenhum fato relevante guardado{% if fii %}. Os avisos de fundos imobiliários ainda não são lidos{% endif %}.</p>{% endif %}
   {{ lp.datado(datas.fatos) }}
   {% endcall %}
