@@ -22,7 +22,7 @@
   {% endcall %}
   {% call p.bloco('Quem atendia ao pedido', '', 'larga-7 ao-alto', 'lista') %}{{ lp.lista(rel, decisao, 'relatorio') }}{{ lp.datado(datas.selos) }}{% endcall %}
   {% call p.bloco('Sugestão de compra', '', 'larga-5 ao-alto', 'compras') %}{{ lp.compras(rel, decisao, 'relatorio') }}{% endcall %}
-  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{% endcall %}
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{{ lp.datado(datas.carteira) }}{% endcall %}
 </div>
 <div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel) }}</div>
 {% endblock %}

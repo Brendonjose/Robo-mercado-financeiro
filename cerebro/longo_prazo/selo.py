@@ -33,7 +33,7 @@ SECOES_OUTROS = {"carteira": ("patrimonio_min_limites",),
                  "objetivo": ("valor_padrao", "compra_min", "compras_max")}
 
 NOMES = {
-    "dividendos": ("Dividendos em 12 meses", "Quanto o papel pagou em relação ao preço de hoje."),
+    "dividendos": ("Dividendos em 12 meses", "Quanto o papel pagou em relação ao último preço."),
     "constancia": ("Constância", "Quem paga sempre tende a continuar pagando."),
     "sustentacao": ("Dividendo se sustenta", "Pagamento maior que a capacidade costuma cair."),
     "rentabilidade": ("Rentabilidade (ROE)", "Lucro que a empresa tira do próprio patrimônio."),
@@ -255,7 +255,13 @@ def _preco(ind: Indicadores, lim: dict):
         passou = minimo - FOLGA <= ind.pvp <= maximo + FOLGA
         return passou, f"{_numero(ind.pvp)} vezes o valor patrimonial", limite
     justo = ind.preco_justo
-    limite = "abaixo do preço justo" if justo is None else f"abaixo de {_reais(justo)}"
+    if justo is None:
+        limite = "abaixo do preço justo"
+    elif justo > 0:
+        limite = f"abaixo de {_reais(justo)}"
+    else:       # Graham não se aplica e o Bazin deu zero: nenhum preço seria justo, e a regra reprova
+        negativo = ind.patrimonio is not None and ind.patrimonio < 0
+        limite = f"não dá para calcular: {'patrimônio negativo' if negativo else 'prejuízo e nenhum dividendo'}"
     valor = "sem dado" if ind.preco is None else _reais(ind.preco)
     if ind.preco is None or justo is None:
         return None, valor, limite

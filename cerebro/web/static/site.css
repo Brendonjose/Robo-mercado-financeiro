@@ -814,7 +814,11 @@ fieldset.par { display: block; }
 .papel-decidir.dobra { justify-self: end; align-self: end; margin: 0; border: 0; padding: 0; }
 .papel-decidir[open] { justify-self: stretch !important; }
 .papel:has(.papel-decidir[open]) .papel-motivo { grid-column: 1 / -1; }
-.papel-decidir.dobra > summary { padding: 4px 3px 4px 0; min-height: 30px; }
+.papel-decidir.dobra > summary { padding: 0 3px 0 12px; min-height: 44px; }
+.papel-decidir.dobra:not([open]) { margin: -11px 0; }
+.papel-ressalva { grid-column: 1 / -1; order: 1; display: flex; gap: 8px; font-size: 14px; line-height: 1.45; }
+.papel-ressalva .icone { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--atencao); }
+.precos-ano :is(th, td):first-child { padding-left: 0; } .precos-ano :is(th, td):last-child { padding-right: 0; } .tabela.precos-ano tbody td.num:last-child { font-weight: inherit; }
 .decidir { display: flex; flex-wrap: wrap; gap: 8px; }
 .decidir button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border: 1px solid var(--campo); border-radius: 99px; background: none; font-size: 14px; font-weight: 600; cursor: pointer; }
 .decidir button:hover { border-color: var(--acao); }

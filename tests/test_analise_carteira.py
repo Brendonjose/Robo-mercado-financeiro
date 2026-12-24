@@ -268,3 +268,10 @@ def test_o_que_passou_do_limite_e_reconhecido_pelo_ativo_e_pelo_setor(con):
     _tem(con, "DDDD3", 300)
     r = _analisar(con, [_selo("AAAA3", "Papel"), _selo("DDDD3", "Papel")])
     assert analise.passou_do_limite(r, "NOVA3", "PAPEL") and not analise.passou_do_limite(r, "NOVA3", "Papelaria")
+
+
+def test_diferenca_entre_porcentagens_sai_em_pontos():
+    def texto(atual, meta):
+        return analise._abaixo_da_meta("X", atual, meta, "em 12 meses")[0]["texto"]
+    assert texto(-0.1091, 0.08).endswith("A meta é 8%: faltam 18,91 pontos.")
+    assert texto(0.07, 0.08).endswith("falta 1 ponto.")

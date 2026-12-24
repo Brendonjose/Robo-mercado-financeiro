@@ -46,7 +46,8 @@
   <div class="papel-nome"><a href="/longo-prazo/empresa/{{ s.ticker|urlencode }}"><b>{{ s.ticker }}</b><small>{{ s.nome }}</small></a></div>
   <div class="papel-selo">{{ selo(s.nivel) }}</div>
   <div class="papel-marcas">{{ marcas(s['itens']) }}</div>
-  <p class="papel-motivo">{{ texto or s.resumo }}</p>
+  <p class="papel-motivo">{{ texto or s.resumo }}{% if s.data_propria %} Selo de {{ s.data_propria|data }}.{% endif %}</p>
+  {% if s.ressalva %}<p class="papel-ressalva">{{ icone('alerta') }}<span>{{ s.ressalva }}{% if s.fora_da_sugestao %} Por isso não entra na sugestão de compra.{% endif %}</span></p>{% endif %}
   {% if decisao.mes and s.ticker in decisao.papeis %}{% set atual = decisao.anotadas.get(s.ticker) %}
   <details class="papel-decidir dobra"><summary>{{ decisoes.get(atual, 'Decidir') if atual else 'Decidir' }}<span class="so-leitor">, {{ s.ticker }}</span></summary>{{ decidir(s.ticker, decisao, volta) }}</details>
   {% elif decisao.anotadas.get(s.ticker) %}<div class="papel-decidir">{{ decidir(s.ticker, decisao, volta) }}</div>{% endif %}
@@ -55,7 +56,7 @@
 
 {% macro lista(rel, decisao, volta) %}
 {% if rel.lista %}
-<p class="sub">{% if rel.total == 1 %}1 ativo atende{% else %}{{ rel.total }} ativos atendem{% endif %} ao pedido{% if rel.total > rel.lista|length %}. Aqui estão os {{ rel.lista|length }} primeiros{% endif %}.</p>
+<p class="sub">{% if rel.aprovadas is defined %}{{ rel.aprovadas }} com selo Aprovada, de {{ rel.total }} que {{ 'cabe' if rel.total == 1 else 'cabem' }} no pedido{% elif rel.total == 1 %}1 ativo atende ao pedido{% else %}{{ rel.total }} ativos atendem ao pedido{% endif %}{% if rel.total > rel.lista|length %}. Aqui estão os {{ rel.lista|length }} primeiros{% endif %}.</p>
 <ul class="papeis">{% for s in rel.lista %}{{ papel(s, decisao, volta) }}{% endfor %}</ul>
 {% elif rel.proximos %}
 <p class="sub">Ninguém atende a tudo o que você pediu. Estes chegam mais perto:</p>
@@ -65,9 +66,10 @@
 
 {% macro compras(rel, decisao, volta) %}
 {% if rel.compras %}
+<p class="sub">A lista de quem atende ao pedido vai por selo e nota; a sugestão escolhe, entre os de selo Aprovada, o que ajuda a sua carteira e cabe no valor do mês, e por isso os papéis podem ser outros.</p>
 <ul class="compras">{% for c in rel.compras %}
   <li>
-    <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b class="compra-valor">{{ c.total|dinheiro }}</b></div>
+    <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}?cotas={{ c.cotas }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b class="compra-valor">{{ c.total|dinheiro }}</b></div>
     <p>{{ c.motivo }}</p>
     <p class="nota">A {{ (c.preco * 100)|round|int|brl }} cada, preço de {{ c.data_preco|data }}</p>
     {{ decidir(c.ticker, decisao, volta) }}
@@ -112,7 +114,7 @@
     </div>
     <div class="topo-outros">
       <div class="indicador"><p class="indicador-rotulo">Crescimento em 12 meses</p><p class="indicador-valor">{{ m.crescimento or 'Sem dado' }}</p>
-        <p class="indicador-nota">A meta é de {{ m.faixa }} ao ano, já com dividendos.{% if m.lugar %} Está {{ m.lugar }}.{% else %} <a href="#faltam">Veja o que falta</a>{% endif %}</p></div>
+        <p class="indicador-nota">A meta é de {{ m.faixa }} ao ano, já com dividendos.{% if m.lugar %} Está {{ m.lugar }}.{% else %} <a href="#faltam">Veja o que falta</a>.{% endif %}{% if m.crescimento or m.parte_preco %} Aqui a conta pesa cada aporte pelo tempo que ficou na carteira: pode ser diferente de Investimentos.{% endif %}</p></div>
       <div class="indicador"><p class="indicador-rotulo">De onde veio</p><p class="indicador-valor">{{ m.parte_preco or 'Sem dado' }}</p>
         <p class="indicador-nota">do preço. {% if m.parte_dividendo %}Dos dividendos: {{ m.parte_dividendo }}.{% else %}Dividendos: sem dado.{% endif %}</p></div>
       <div class="indicador"><p class="indicador-rotulo">Caiu na conta</p><p class="indicador-valor">{{ m.recebido or 'Sem dado' }}</p>

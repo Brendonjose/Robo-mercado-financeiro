@@ -245,3 +245,11 @@ def test_yaml_mal_escrito_explica_em_portugues(tmp_path):
     caminho.write_text("roe_min: [0.12\n", encoding="utf-8")
     with pytest.raises(ErroConfiguracao, match="mal escrito"):
         carregar_limites(caminho)
+
+
+def test_preco_justo_zero_explica_por_que_nao_da_para_calcular():
+    sem_patrimonio = item(selo(patrimonio=-10.0, preco_justo=0.0), "preco")
+    assert sem_patrimonio.limite == "não dá para calcular: patrimônio negativo" and sem_patrimonio.situacao == "reprovou"
+    prejuizo = item(selo(lucro_12m=-10.0, preco_justo=0.0), "preco")
+    assert prejuizo.limite == "não dá para calcular: prejuízo e nenhum dividendo" and prejuizo.situacao == "reprovou"
+    assert item(selo(patrimonio=-10.0, preco_justo=12.0), "preco").limite == "abaixo de R$ 12,00"

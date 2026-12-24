@@ -28,6 +28,9 @@ const { chromium } = require('playwright');
             && x.getClientRects().length && x.getBoundingClientRect().right > direita);
         }).map((b) => b.id));
         confere('sai do bloco: ' + onde, !vazam.length, vazam);
+        const baixos = await p.evaluate(() => [...document.querySelectorAll('.papel-decidir > summary, .decidir button')]
+          .map((x) => x.getBoundingClientRect().height).filter((h) => h < 44));
+        confere('alvo de toque: ' + onde, !baixos.length, baixos);
         if (caminho.startsWith('/buscar')) confere('cor do selo: ' + onde, await p.evaluate(() => {
           const cor = (q) => getComputedStyle(document.querySelector(q)).color;
           return cor('main .selo') !== cor('.lista-nome small');
