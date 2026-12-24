@@ -9,9 +9,10 @@ from cerebro.longo_prazo import analise
 from cerebro.longo_prazo.selo import avaliar, carregar_limites
 from comum import pessoal_db
 from tests.test_selo import BANCO, COMUM, FII
+from tests.conftest import DADOS
 
 HOJE = "2026-06-10"
-LIMITES = carregar_limites()
+LIMITES = carregar_limites(DADOS / "longo_prazo.yaml")
 
 
 @pytest.fixture

@@ -16,7 +16,9 @@ from starlette.exceptions import HTTPException
 from cerebro.web.base import PASTA, Estaticos, templates
 from cerebro.web.rotas import apagar, dados, dividendos, gastos, geral, investimentos, longo_prazo, relatorios, robo
 from cerebro.web.seguranca import SoDoProprioSite
+from comum.config import carregar_env
 
+carregar_env()                      # a chave da IA, só para dizer se ela está ligada
 app = FastAPI(title="Meu patrimônio", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SoDoProprioSite)
 app.mount("/static", Estaticos(directory=str(PASTA / "static")), name="static")

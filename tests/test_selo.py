@@ -5,9 +5,10 @@ import yaml
 
 from cerebro.longo_prazo.indicadores import Indicadores
 from cerebro.longo_prazo.selo import NIVEIS, avaliar, carregar_limites
-from comum.config import PASTA_CONFIG, ErroConfiguracao
+from comum.config import ErroConfiguracao
+from tests.conftest import DADOS
 
-LIMITES = carregar_limites()
+LIMITES = carregar_limites(DADOS / "longo_prazo.yaml")
 
 COMUM = Indicadores(
     "AAAA3", "comum", preco=10.0, dy_12m=0.064, anos_com_dividendo=5, payout=0.5, roe=0.2,
@@ -215,7 +216,7 @@ def test_textos_prontos_para_a_tela():
 
 
 def test_limites_com_erro_explicam_em_portugues(tmp_path):
-    bom = yaml.safe_load((PASTA_CONFIG / "longo_prazo.yaml").read_text(encoding="utf-8"))
+    bom = yaml.safe_load((DADOS / "longo_prazo.yaml").read_text(encoding="utf-8"))
     caminho = tmp_path / "longo_prazo.yaml"
     with pytest.raises(ErroConfiguracao, match="não encontrado"):
         carregar_limites(caminho)

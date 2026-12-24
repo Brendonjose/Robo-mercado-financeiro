@@ -1,0 +1,135 @@
+# Cópia fixa para os testes (conftest.py): eles não mudam quando o Brendon muda um limite em config/longo_prazo.yaml.
+# Campo novo entra nos dois arquivos; test_config.py avisa se faltar.
+# Robô de longo prazo: limites do selo (desenho, seções 4.1 e 4.2).
+# Percentuais em fração: 0.06 = 6%.
+
+# Dividendos pagos em 12 meses (mínimo)
+dy_min_comum: 0.06
+dy_min_financeira: 0.06
+dy_min_fii: 0.09
+
+# Constância
+anos_com_dividendo_min: 4        # ações: pagou em pelo menos 4 dos últimos 5 anos
+meses_pagos_min: 11              # FII: pagou em pelo menos 11 dos últimos 12 meses
+
+# Dividendo se sustenta
+payout_max_comum: 0.90           # parte do lucro paga como dividendo
+payout_max_financeira: 0.80
+queda_rendimento_max: 0.15       # FII: últimos 6 meses frente aos 6 anteriores
+
+roe_min: 0.12                    # retorno sobre o patrimônio
+divida_ebitda_max: 3             # dívida líquida em vezes o EBITDA
+
+# FII: preço dividido pelo valor patrimonial
+pvp_min: 0.70
+pvp_max: 1.05
+
+# Níveis do selo (parte dos itens que passou)
+nota_aprovada: 0.80
+nota_quase: 0.60
+nota_atencao: 0.40
+sem_dado_max: 0.30               # faltando mais que isso, o selo é "sem dados"
+
+# Alertas graves (acima destes valores)
+alerta_dy_max: 0.15
+alerta_divida_ebitda: 5
+
+# Metas da carteira (desenho, seção 2)
+metas:
+  dividendo_mes: 0.008           # 0,8% ao mês, só ações e FIIs
+  crescimento_min: 0.08          # total em 12 meses, já com dividendos
+  crescimento_max: 0.15
+  inflacao: 0.04                 # ao ano, para mostrar a projeção em dinheiro de hoje
+
+# Limites da carteira (desenho, seção 3.3): exatamente no limite ainda pode
+carteira:
+  ativo_max: 0.15                # parte da carteira num ativo só (renda fixa não tem limite)
+  setor_max: 0.30                # parte da carteira num setor só; FIIs contam como um setor
+  # Os limites contam sobre a carteira já com a compra, ou sobre este valor em reais, o que for maior.
+  # Sem isso, carteira vazia ou pequena nunca poderia comprar: a primeira compra seria 100% dela.
+  patrimonio_min_limites: 5000
+  setores_classicos:             # setores que costumam pagar dividendos: trechos do nome na CVM
+                                 # (valem também para entender o setor que o Brendon digita)
+    bancos: [banco, bancari]
+    energia elétrica: [energia eletrica]
+    saneamento: [saneamento]
+    seguros: [seguro, seguradora, seguridade]
+
+# Objetivo do mês e compras sugeridas (desenho, seções 3.1 e 3.2)
+objetivo:
+  dy_min: 0.06                   # dividendo pedido abaixo disso ajuda pouco na renda
+  dy_max: 0.15                   # acima disso costuma ser armadilha
+  valor_padrao: 500              # em reais, enquanto não houver pedido
+  compras_max: 3                 # compras sugeridas por mês
+  compra_min: 100                # em reais: só divide o dinheiro se cada compra tiver pelo menos isso
+
+# O que o Brendon costuma digitar -> trechos do nome do setor na CVM (sem acento), além dos setores clássicos.
+# Só servem para entender o pedido do mês; não mudam a análise da carteira.
+sinonimos_setor:
+  tecnologia:
+    digitado: [tecnologia, informação, TI, software, informática]
+    cvm: [informatica]
+  saúde:
+    digitado: [saúde, hospital, médico, farmácia, laboratório, remédio, medicamento]
+    cvm: [servicos medicos, farmaceutico]
+  mineração:
+    digitado: [mineração, mineradora, minério]
+    cvm: [extracao mineral]
+  construção:                    # a CVM escreve este setor de dois jeitos
+    digitado: [construção, construtora, incorporadora, civil, material, mat, const, constr, decoração]
+    cvm: [construcao civil, const. civil]
+  petróleo:
+    digitado: [petróleo, petroleira, óleo, combustível]
+    cvm: [petroleo]
+  varejo:
+    digitado: [varejo, varejista, comércio, loja, supermercado]
+    cvm: [varejo]
+  telecom:
+    digitado: [telecom, telecomunicação, telefonia, telefone, internet]
+    cvm: [telecomunicac]
+  agro:
+    digitado: [agro, agronegócio, agricultura, agrícola, agropecuária]
+    cvm: [agricultura]
+  papel e celulose:
+    digitado: [papel, celulose]
+    cvm: [papel e celulose]
+  transporte:
+    digitado: [transporte, transportadora, logística, rodovia, ferrovia, aérea]
+    cvm: [transporte]
+
+# Porta de entrada: quanto o papel precisa negociar para ser avaliado (desenho, seção 4.1)
+negociacao:
+  volume_min_dia: 1000000        # em reais, média por pregão
+  pregoes_media: 60
+  pregoes_min: 20                # com menos pregões guardados que isso, a média não vale
+  dias_parado_max: 7             # dias corridos sem negócio: o código pode ter mudado ou estar suspenso
+
+# Dados velhos ou absurdos não entram nas contas: ficam "sem dado"
+indicadores:
+  balanco_meses_max: 12          # balanço mais velho que isso não fala dos últimos 12 meses
+  cota_meses_max: 5              # informe mensal do FII
+  busca_dias_max: 45             # última resposta do Yahoo (dividendos e desdobramentos)
+  pvp_fii_min: 0.1               # preço ÷ valor patrimonial fora da faixa: o dado deve estar na escala errada
+  pvp_fii_max: 5
+  pvp_acao_min: 0.02
+  pvp_acao_max: 50
+  dividendo_dias_a_frente: 30    # ação cujo dividendo de 12 meses cai do mínimo nesse prazo não é sugerida
+  pagamento_unico_min: 0.80      # um pagamento com essa parte do total do ano merece aviso
+
+# Rotina da noite e avisos (dias corridos; pregões, onde o nome diz)
+rotina:
+  dias_fora_da_lista: 10         # quem deixou de ser avaliado ainda aparece por este tempo
+  dias_sem_repetir: 30           # o mesmo alerta ou a mesma queda de selo não é avisado de novo
+  dias_guardar_selos: 120        # mais velho que isso, fica só o primeiro selo de cada mês
+  dias_fonte_fora: 3             # fonte que falha por estes dias seguidos gera aviso
+  dias_fato_novo: 15             # fato relevante mais velho não é avisado (a lista da CVM é semanal e atrasa)
+  dias_selo_novo: 10             # idem para alerta e queda de selo, se o Telegram falhou no dia
+  pregoes_sem_preco: 3           # preço das ações parado há mais pregões que isso conta como falha
+
+# Textos escritos por IA (desenho, seção 6). Só explicam: não mudam selo, nota nem compra. Sem chave, nada disso roda.
+ia:
+  gasto_mes_max: 8               # em dólares: um pedido que poderia passar disso não é enviado
+  fatos_mes_max: 40              # fatos relevantes resumidos por mês
+  dias_fatos: 60                 # fato mais velho que isso não é resumido
+  letras_max: 60000              # de cada PDF; o resto é cortado
+  empresas_max: 10               # empresas explicadas no relatório do mês

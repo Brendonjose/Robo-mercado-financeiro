@@ -7,8 +7,9 @@ import pytest
 from cerebro.longo_prazo import busca
 from cerebro.longo_prazo.objetivo import Objetivo
 from cerebro.longo_prazo.selo import carregar_limites
+from tests.conftest import DADOS
 
-LIMITES = carregar_limites()
+LIMITES = carregar_limites(DADOS / "longo_prazo.yaml")
 QUALQUER = Objetivo("2026-12", None, "ambos", None, None, None, 50000)
 CARTEIRA = 1_000_000        # centavos: R$ 10 mil
 VAZIA = {"falta": [], "passou": [], "piorou": [], "por_ativo": {}, "por_setor": {}}

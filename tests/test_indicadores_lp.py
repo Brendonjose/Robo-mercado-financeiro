@@ -7,7 +7,8 @@ import yaml
 
 from cerebro.longo_prazo import indicadores, mercado, universo
 from cerebro.longo_prazo.indicadores import bazin, calcular, graham, historico, media_dos_que_existem, pagamentos
-from comum.config import PASTA_CONFIG, ErroConfiguracao
+from comum.config import ErroConfiguracao
+from tests.conftest import DADOS
 
 HOJE = date(2026, 12, 23)
 CNPJ, FUNDO = "11.111.111/0001-11", "22.222.222/0001-22"
@@ -594,7 +595,7 @@ def test_fii_sem_busca_no_yahoo_nao_tem_pvp(con):
 # ---------- limites do yaml ----------
 
 def _yaml(tmp_path, **trocas):
-    dados = yaml.safe_load((PASTA_CONFIG / "longo_prazo.yaml").read_text(encoding="utf-8"))
+    dados = yaml.safe_load((DADOS / "longo_prazo.yaml").read_text(encoding="utf-8"))
     dados["indicadores"].update(trocas)
     (tmp_path / "longo_prazo.yaml").write_text(yaml.safe_dump(dados), encoding="utf-8")
     return tmp_path

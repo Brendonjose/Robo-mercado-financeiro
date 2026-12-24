@@ -126,6 +126,9 @@ As regras (com ⭐ são as essenciais):
 de 15% ao ano (quase sempre é preço em queda ou um pagamento que não se repete).
 
 Uma Aprovada pode ficar sem sugestão: ela não cabe no valor do mês, ou passaria de 15% da carteira num papel só ou de 30% num setor só.
+Também fica de fora a ação cujo **dividendo está para sair da conta**: a regra soma os últimos 12 meses, e um pagamento antigo deixa de contar
+quando faz um ano. Se, sem ele, o dividendo cair abaixo do mínimo nos próximos 30 dias, o robô mostra o aviso `Atenção: o dividendo de 12 meses cai de ...`
+e não sugere a compra. Se a empresa pagar de novo, ela volta a poder ser sugerida.
 
 No site, **Longo prazo**, toque no papel: **Por que este selo** mostra cada regra, o número encontrado e o limite.
 
@@ -156,20 +159,22 @@ Para voltar atrás, este comando devolve a cópia; depois repita o item 5:
 cp ~/longo_prazo-copia.yaml ~/robo-trader/config/longo_prazo.yaml
 ```
 
-**Mudou algum limite? Na hora de atualizar o servidor, faça assim.** Os testes esperam os números originais, e um limite mudado pode
-fazer a atualização desistir com `Nada mudou`.
+**Na hora de atualizar o servidor, não faça nada de diferente:** os seus números são mantidos, mesmo que a versão nova traga limites
+novos. O arquivo de antes fica copiado na sua pasta pessoal, com o nome `longo_prazo-copia-` e a data.
 
-1. Este comando guarda o seu arquivo, devolve o original e atualiza:
+Só há um caso em que a atualização para e pede a sua ajuda: quando você e a versão nova mudaram **o mesmo trecho** do arquivo. Nada muda no
+servidor, e a mensagem diz onde está a cópia. Aí:
+
+1. Este comando devolve o arquivo original e atualiza:
    ```
-   cd ~/robo-trader && cp config/longo_prazo.yaml ~/longo_prazo-meu.yaml && git checkout -- config/longo_prazo.yaml && bash deploy/atualizar.sh
+   cd ~/robo-trader && git checkout -- config/longo_prazo.yaml && bash deploy/atualizar.sh
    ```
    ✅ Termina com `Atualizado.`
-2. Este comando põe o seu arquivo de volta. Depois repita os itens 4 e 5:
+2. Mude de novo só o seu número, com os itens 1 a 5 deste passo. Este comando mostra o que era seu:
    ```
-   cp ~/longo_prazo-meu.yaml config/longo_prazo.yaml
+   diff "$(ls -t ~/longo_prazo-copia-*.yaml | head -n 1)" config/longo_prazo.yaml
    ```
-   Se o item 4 disser que faltam campos, a versão nova trouxe limites novos: rode `git checkout -- config/longo_prazo.yaml` e mude de novo só o
-   seu número.
+   As linhas com `<` são as suas; as com `>` são as da versão nova.
 
 ## 7. Ligar os textos escritos por IA (opcional)
 
@@ -217,7 +222,8 @@ cd ~/robo-trader && sed -i 's/^ANTHROPIC_API_KEY=.*/ANTHROPIC_API_KEY=/' .env &&
 ## 8. Quanto custa
 
 - **O robô:** nada a mais. Os dados são públicos e ele usa o servidor que você já tem.
-- **A IA:** a estimativa é de US$ 1 a US$ 6 por mês, conforme a quantidade de fatos relevantes. O robô para de pedir textos antes de passar de **US$ 8 no mês**
+- **A IA:** a estimativa é de US$ 1 a US$ 2 por mês, conforme a quantidade de fatos relevantes (o primeiro mês tende a ser o mais caro). O gasto de verdade aparece no
+  site, em **Longo prazo**, **De onde vêm os dados**. O robô para de pedir textos antes de passar de **US$ 8 no mês**
   (`gasto_mes_max`, no arquivo do passo 6). O limite na página da Anthropic é a segunda trava.
 
 ## 9. Se algo parecer errado
@@ -229,7 +235,7 @@ cd ~/robo-trader && sed -i 's/^ANTHROPIC_API_KEY=.*/ANTHROPIC_API_KEY=/' .env &&
 | "... sem atualizar há 3 dias" | A CVM, a B3 ou o Yahoo está fora do ar. Ele usa os últimos dados e mostra a data. Passou de uma semana? Me avise |
 | Muitos papéis **Sem dados** | Normal antes da primeira carga. Se continuar no dia seguinte, me mande o print do passo 2, item 3 |
 | "conversa antiga" ou "já foi encerrado" | Você tocou num botão velho. Nada mudou. Mande `/objetivo` |
-| `Nada mudou` ao atualizar | Se você mudou algum limite, use o jeito do fim do passo 6. Se não, me mande o print |
+| `Nada mudou` ao atualizar | Se a mensagem falar do arquivo dos limites, siga o fim do passo 6. Se não, me mande o print |
 | O relatório não chegou no dia 20 | Este comando mostra os últimos registros: `sudo journalctl -u robo-ciclo-mes -n 50`. Me mande o print |
 | "Os textos escritos por IA pararam" | A mensagem diz o motivo: chave recusada, falta de crédito ou limite do mês. O resto continua igual |
 | Colei a chave no lugar errado | Apague a chave na página da Anthropic, crie outra e repita o passo 7 |
