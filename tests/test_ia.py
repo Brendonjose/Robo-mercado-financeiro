@@ -296,7 +296,7 @@ def test_pdf_falso_html_sem_resumo(con):
     f, c = fato(con), Cliente(resposta(FATO))
     for ruim in (b"<html>fora do ar</html>", b"", None):
         assert ia.resumir_fato(con, f, c, lambda u: ruim) is None
-    assert c.pedidos == [] and tentativas(con) == {"1": 1}          # várias na mesma noite contam uma vez
+    assert c.pedidos == [] and tentativas(con) == {"1": 0}          # página no lugar do PDF: não é culpa do fato
     assert ia.resumir_fato(con, f, c, lambda u: b"%PDF-1.4 estragado") is None and c.pedidos == []
     assert ia.resumir_fato(con, f, c, lambda u: pytest.fail("baixou")) is None          # ilegível: não tenta mais
 
@@ -427,19 +427,91 @@ def test_relatorio_sai_mesmo_com_a_ia_quebrada(con, mes, monkeypatch, falha):
 
 # ---------- fila dos fatos ----------
 
-def test_fato_sem_pdf_nao_trava_a_fila_e_sai_depois_de_3_noites(con):
-    for n in range(5):
-        fato(con, f"p{n}", f"2026-12-{10 + n}", link=LINK + str(n))
+def noite(n):
+    return HOJE + timedelta(days=n)
+
+
+def fila(con, quantos, primeiro=1):
+    for n in range(quantos):
+        fato(con, f"p{n}", f"2026-12-{primeiro + n:02d}", link=f"{LINK}&f={n}&")
+
+
+def erro_do_site(codigo):
+    r = ia.requests.Response()
+    r.status_code = codigo
+    return ia.requests.HTTPError(response=r)
+
+
+def test_fato_sem_pdf_nao_trava_a_fila_e_descansa_7_dias_depois_de_3_noites(con):
+    fila(con, 5)
     pedidos = []
 
-    def baixar(url):
-        pedidos.append(url[-1])
-        return b"<html>" if url[-1] in "234" else PDF           # os 3 mais novos nunca vêm
-    c = Cliente(resposta(FATO))
+    def baixar(url):                                    # os 3 mais novos nunca vêm; os outros vêm
+        quem = url.split("f=")[1][:-1]
+        pedidos.append(quem)
+        return b"<html>" if quem in ("2", "3", "4") else PDF
+    c, ruins = Cliente(resposta(FATO)), []
     assert ia.resumir_fatos(con, HOJE, {"AAAA3"}, c, baixar) == 2 and pedidos == ["4", "3", "2", "1", "0"]
-    for n in range(1, 5):
-        assert ia.resumir_fatos(con, HOJE + timedelta(days=n), {"AAAA3"}, c, baixar) == 0
-    assert len(pedidos) == 5 + 3 + 3 and tentativas(con) == {"p2": 3, "p3": 3, "p4": 3}
+    for n in range(1, 40):
+        fato(con, f"n{n}", "2026-12-22", link=f"{LINK}&f=n{n}&")            # toda noite chega um PDF bom
+        pedidos.clear()
+        ia.resumir_fatos(con, noite(n), {"AAAA3"}, c, baixar)
+        ruins += [n] if "4" in pedidos else []
+    assert ruins == [1, 2, 9, 10, 11, 18, 19, 20]       # 3 ciclos de 3 noites, com a noite 0
+
+
+def test_pagina_no_lugar_do_pdf_so_conta_se_outro_pdf_chegou(con):
+    fila(con, 2)
+    for n in range(5):
+        ia.resumir_fatos(con, noite(n), {"AAAA3"}, Cliente(resposta(FATO)), lambda u: b"<html>manutencao")
+    assert tentativas(con) == {"p0": 0, "p1": 0}
+
+
+def sem_internet(url):
+    raise ConnectionError
+
+
+def site_responde(codigo):
+    def baixar(url):
+        raise erro_do_site(codigo)
+    return baixar
+
+
+@pytest.mark.parametrize("quantos", [3, 10])
+def test_7_noites_ruins_la_fora_e_todos_os_fatos_voltam(con, quantos):
+    fila(con, quantos)
+    c = Cliente(resposta(FATO))
+    ruins = [sem_internet, site_responde(503), site_responde(403), lambda u: b"<html>manutencao", site_responde(429),
+             sem_internet, site_responde(503)]
+    for n, baixar in enumerate(ruins):
+        assert ia.resumir_fatos(con, noite(n), {"AAAA3"}, c, baixar) == 0
+    feitos = [ia.resumir_fatos(con, noite(7 + n), {"AAAA3"}, c, lambda u: PDF) for n in range(5)]
+    assert sum(feitos) == quantos and tentativas(con) == {}
+
+
+@pytest.mark.parametrize("quantos", [3, 10])
+@pytest.mark.parametrize("falha", [sem_internet, site_responde(503), site_responde(403), lambda u: b"<html>manutencao"])
+def test_7_noites_iguais_e_todos_os_fatos_voltam(con, quantos, falha):
+    fila(con, quantos)
+    c = Cliente(resposta(FATO))
+    for n in range(7):
+        ia.resumir_fatos(con, noite(n), {"AAAA3"}, c, falha)
+    assert sum(ia.resumir_fatos(con, noite(7 + n), {"AAAA3"}, c, lambda u: PDF) for n in range(5)) == quantos
+
+
+def test_ia_sem_conexao_nao_conta_contra_o_fato(con):
+    fila(con, 3)
+    for n in range(7):
+        ia.resumir_fatos(con, noite(n), {"AAAA3"}, Cliente(sem_conexao()), lambda u: PDF)
+    assert ia.resumir_fatos(con, noite(7), {"AAAA3"}, Cliente(resposta(FATO)), lambda u: PDF) == 3
+
+
+def test_download_lento_e_falha_de_rede(monkeypatch):
+    monkeypatch.setattr(ia, "PDF_TEMPO", -1)
+    monkeypatch.setattr(ia.requests, "get", lambda url, **k: Pagina(PDF))
+    with pytest.raises(ia._SemPDF) as e:
+        ia._pegar_documento(LINK, None, 100)
+    assert e.value.da_rede
 
 
 def test_falha_de_rede_para_a_noite_mas_na_seguinte_comeca_pelos_outros(con):
@@ -458,24 +530,25 @@ def test_falha_de_rede_para_a_noite_mas_na_seguinte_comeca_pelos_outros(con):
 
 
 def test_404_e_so_daquele_fato(con):
-    for n in range(4):
-        fato(con, f"p{n}")
-    r = ia.requests.Response()
-    r.status_code, pedidos = 404, []
+    fila(con, 4)
+    pedidos = []
 
     def baixar(url):
         pedidos.append(url)
-        raise ia.requests.HTTPError(response=r)
+        raise erro_do_site(404)
     ia.resumir_fatos(con, HOJE, {"AAAA3"}, Cliente(resposta(FATO)), baixar)
-    assert len(pedidos) == 4
+    assert len(pedidos) == 4 and set(tentativas(con).values()) == {1}
 
 
-def test_fato_que_sempre_estoura_o_tempo_reserva_no_maximo_3_vezes(con):
+def test_fato_que_sempre_estoura_o_tempo_reserva_no_maximo_uma_vez_a_cada_7_dias(con):
     fato(con)
-    baixados, c = [], Cliente(anthropic.APITimeoutError(request=REQ))
-    for n in range(6):
-        ia.resumir_fatos(con, HOJE + timedelta(days=n), {"AAAA3"}, c, lambda u: baixados.append(u) or PDF)
-    assert len(c.pedidos) == len(usos(con)) == 3 and len(baixados) == 1
+    baixados, reservas, c = [], [], Cliente(anthropic.APITimeoutError(request=REQ))
+    for n in range(20):
+        ia.resumir_fatos(con, noite(n), {"AAAA3"}, c, lambda u: baixados.append(u) or PDF)
+        reservas.append(len(usos(con)))
+        ia.resumir_fato(con, {"protocolo": "1", "link": LINK}, c, lambda u: PDF) if n == 0 else None
+    assert [reservas.index(k) for k in (1, 2, 3)] == [0, 7, 14] and len(c.pedidos) == 3 and len(baixados) == 1
+    assert ia.resumir_fatos(con, noite(21), {"AAAA3"}, Cliente(resposta(FATO)), lambda u: pytest.fail("baixou")) == 1
 
 
 def test_dois_pedidos_invalidos_seguidos_param_a_noite_e_nao_baixam_de_novo(con):

@@ -44,7 +44,7 @@ PDF_MAX, PDF_TEMPO, PAGINAS_MAX = 10 * 1024 * 1024, 60, 300
 LEITURA_TEMPO, LEITURA_MEMORIA = 30, 300 * 1024 * 1024
 LEITOR = Path(__file__).with_name("ler_pdf.py")
 FALHAS_REDE_MAX = 3                                 # seguidas: a CVM está fora do ar
-NOITES_MAX = 3                                      # tentativas de cada fato
+NOITES_MAX, CICLOS_MAX, DESCANSO = 3, 3, 7          # de cada fato: 3 noites, 7 dias parado, até 3 vezes
 INVALIDOS_MAX = 2                                   # seguidos: o problema é do pedido, não do texto
 LETRAS_TEXTO_MAX = 4000
 CAMPOS_CONFIG = ("gasto_mes_max", "fatos_mes_max", "letras_max", "dias_fatos", "empresas_max")
@@ -406,8 +406,10 @@ def _baixar_pdf(url: str) -> bytes | None:
             conteudo = bytearray()
             for pedaco in r.iter_content(64 * 1024):
                 conteudo += pedaco
-                if len(conteudo) > PDF_MAX or time.monotonic() > fim:
-                    log.warning("PDF grande ou lento demais: não baixei")
+                if time.monotonic() > fim:
+                    raise requests.Timeout("PDF lento demais")
+                if len(conteudo) > PDF_MAX:
+                    log.warning("PDF grande demais: não baixei")
                     return None
             return bytes(conteudo)
     return None
@@ -435,34 +437,57 @@ def _fatos_pedidos(con: sqlite3.Connection) -> int:
 
 
 class _SemPDF(Exception):
-    """O PDF deste fato não veio agora."""
+    """O PDF deste fato não veio agora. `culpa`: rede (o site não respondeu ou recusou: não conta contra o fato), pagina (veio
+    outra coisa no lugar: só conta se outro PDF chegou na mesma noite) ou fato."""
 
-    def __init__(self, motivo: str, da_rede: bool = False):
+    def __init__(self, motivo: str, culpa: str):
         super().__init__(motivo)
-        self.da_rede = da_rede
+        self.culpa = culpa
+
+    @property
+    def da_rede(self) -> bool:
+        return self.culpa == "rede"
 
 
-def _anotar_tentativa(con: sqlite3.Connection, protocolo: str, dia: date, documento: dict | None = None) -> None:
-    """Conta uma por noite. O texto já lido fica guardado para a próxima, sem baixar de novo, até a última noite."""
+def _anotar_tentativa(con: sqlite3.Connection, protocolo: str, dia: date, conta: bool, documento: dict | None = None,
+                      descansar: bool = False) -> None:
+    """Quem foi tentado vai para o fim da fila. Se `conta`, é mais uma noite ruim deste fato (uma por dia): na 3ª ele descansa
+    7 dias e começa outro ciclo. O texto já lido do PDF fica guardado, para não baixar de novo."""
+    hoje = dia.isoformat()
     with con:
-        con.execute("INSERT INTO lp_ia_tentativas VALUES (?, 1, ?, ?) ON CONFLICT(protocolo) DO UPDATE SET "
-                    "noites = noites + (ultima < excluded.ultima), ultima = excluded.ultima, documento = excluded.documento",
-                    (protocolo, dia.isoformat(), json.dumps(documento, ensure_ascii=False) if documento else None))
-        con.execute("UPDATE lp_ia_tentativas SET documento = NULL WHERE noites >= ?", (NOITES_MAX,))
+        con.execute("INSERT INTO lp_ia_tentativas (protocolo, ultima) VALUES (?, ?) "
+                    "ON CONFLICT(protocolo) DO UPDATE SET ultima = excluded.ultima", (protocolo, hoje))
+        if documento:
+            con.execute("UPDATE lp_ia_tentativas SET documento = ? WHERE protocolo = ?",
+                        (json.dumps(documento, ensure_ascii=False), protocolo))
+        if conta:
+            con.execute("UPDATE lp_ia_tentativas SET noites = noites + 1, contada = ? WHERE protocolo = ? "
+                        "AND COALESCE(contada, '') < ?", (hoje, protocolo, hoje))
+        fechou = con.execute("UPDATE lp_ia_tentativas SET noites = 0, ciclos = ciclos + 1 WHERE protocolo = ? AND noites >= ?",
+                             (protocolo, NOITES_MAX)).rowcount
+        if fechou or descansar:
+            con.execute("UPDATE lp_ia_tentativas SET volta = ? WHERE protocolo = ?",
+                        ((dia + timedelta(days=DESCANSO)).isoformat(), protocolo))
+        con.execute("UPDATE lp_ia_tentativas SET documento = NULL WHERE ciclos >= ?", (CICLOS_MAX,))
+
+
+def _e_pdf(conteudo: bytes | None) -> bool:
+    return bool(conteudo) and b"%PDF-" in conteudo[:1024]
 
 
 def _pegar_documento(link: str, baixar: Baixar | None, letras_max: int) -> dict | None:
     """{"documento", "aviso"?}; None se o PDF não tem texto que dê para ler."""
     if not _endereco_da_cvm(link):
-        raise _SemPDF("endereço fora da CVM")
+        raise _SemPDF("endereço fora da CVM", "fato")
     try:
         conteudo = (baixar or _baixar_pdf)(link)
     except requests.HTTPError as e:
-        raise _SemPDF("erro do site", e.response is None or e.response.status_code >= 500) from None
+        codigo = e.response.status_code if e.response is not None else 503
+        raise _SemPDF(f"erro {codigo}", "rede" if codigo in (403, 429) or codigo >= 500 else "fato") from None
     except OSError as e:                            # as falhas de conexão, do requests ou do sistema
-        raise _SemPDF(type(e).__name__, da_rede=True) from None
-    if not conteudo or b"%PDF-" not in conteudo[:1024]:
-        raise _SemPDF("não veio um PDF")
+        raise _SemPDF(type(e).__name__, "rede") from None
+    if not _e_pdf(conteudo):
+        raise _SemPDF("não veio um PDF", "pagina")
     texto, cortado = _texto_do_pdf(conteudo, letras_max)
     if not texto:
         return None
@@ -474,9 +499,9 @@ def _resumir(con: sqlite3.Connection, fato: dict, cliente, baixar: Baixar | None
     chave = f"fato:{protocolo}"
     if pronto := resumo_do_fato(con, protocolo):
         return pronto
-    antes = con.execute("SELECT noites, ultima, documento FROM lp_ia_tentativas WHERE protocolo = ?", (protocolo,)).fetchone()
-    desistiu = antes and antes["noites"] >= NOITES_MAX
-    if desistiu or con.execute("SELECT 1 FROM lp_ia_textos WHERE chave = ? AND texto = ''", (chave,)).fetchone():
+    antes = con.execute("SELECT ciclos, volta, documento FROM lp_ia_tentativas WHERE protocolo = ?", (protocolo,)).fetchone()
+    parado = antes and (antes["ciclos"] >= CICLOS_MAX or (antes["volta"] or "") > dia.isoformat())
+    if parado or con.execute("SELECT 1 FROM lp_ia_textos WHERE chave = ? AND texto = ''", (chave,)).fetchone():
         return None
     limites = _limites()
     if _fatos_pedidos(con) >= limites["fatos_mes_max"]:
@@ -484,8 +509,8 @@ def _resumir(con: sqlite3.Connection, fato: dict, cliente, baixar: Baixar | None
     documento = json.loads(antes["documento"]) if antes and antes["documento"] else None
     try:
         documento = documento or _pegar_documento(fato.get("link") or "", baixar, int(limites["letras_max"]))
-    except _SemPDF:
-        _anotar_tentativa(con, protocolo, dia)
+    except _SemPDF as e:
+        _anotar_tentativa(con, protocolo, dia, conta=e.culpa == "fato")
         raise
     if not documento:
         _guardar(con, chave, "", None)
@@ -494,8 +519,9 @@ def _resumir(con: sqlite3.Connection, fato: dict, cliente, baixar: Baixar | None
                               **documento})
     try:
         resumo = _escrever(con, FATO, chave, material, cliente)
-    except (_Invalido, _SemResposta):
-        _anotar_tentativa(con, protocolo, dia, documento)
+    except (_Parar, _Invalido) as e:
+        # sem resposta não é culpa do fato, mas o dinheiro ficou reservado: só tenta de novo daqui a 7 dias
+        _anotar_tentativa(con, protocolo, dia, isinstance(e, _Invalido), documento, descansar=isinstance(e, _SemResposta))
         raise
     with con:
         con.execute("DELETE FROM lp_ia_tentativas WHERE protocolo = ?", (protocolo,))
@@ -513,15 +539,16 @@ def resumir_fato(con: sqlite3.Connection, fato: dict, cliente=None, baixar: Baix
 
 
 def _fatos_sem_resumo(con: sqlite3.Connection, hoje: date, tickers: Collection[str]) -> list[dict]:
-    """Dos papéis pedidos: primeiro os menos tentados, e entre eles o mais novo. O que já foi pedido e não serviu, ou falhou
-    por 3 noites, fica de fora."""
+    """Dos papéis pedidos: primeiro os nunca tentados, do mais novo ao mais antigo, depois os tentados há mais tempo. O que já
+    foi pedido e não serviu, está descansando ou esgotou os ciclos fica de fora."""
     desde = (hoje - timedelta(days=_limites()["dias_fatos"])).isoformat()
     linhas = con.execute(
         "SELECT protocolo, data, assunto, link, ticker FROM lp_fatos JOIN lp_codigos USING (cnpj) "
-        "LEFT JOIN lp_ia_tentativas USING (protocolo) WHERE resumo IS NULL AND COALESCE(noites, 0) < ? "
+        "LEFT JOIN lp_ia_tentativas USING (protocolo) WHERE resumo IS NULL AND COALESCE(ciclos, 0) < ? "
+        "AND COALESCE(volta, '') <= ? "
         "AND data BETWEEN ? AND ? AND NOT EXISTS "
         "(SELECT 1 FROM lp_ia_textos WHERE chave = 'fato:' || protocolo AND texto = '') "
-        "ORDER BY COALESCE(noites, 0), data DESC, protocolo", (NOITES_MAX, desde, hoje.isoformat()))
+        "ORDER BY COALESCE(ultima, ''), data DESC, protocolo", (CICLOS_MAX, hoje.isoformat(), desde, hoje.isoformat()))
     return list({r["protocolo"]: dict(r) for r in linhas if r["ticker"] in tickers}.values())
 
 
@@ -531,16 +558,24 @@ def resumir_fatos(con: sqlite3.Connection, hoje: date, tickers: Collection[str],
     if cliente is None and not ligada():
         return 0
     fim, feitos, sem_rede, invalidos = time.monotonic() + TEMPO_FATOS, 0, 0, 0
+    paginas, pdfs = [], []                          # fatos em que veio outra coisa; PDFs que chegaram hoje
+
+    def baixar_e_anotar(url: str) -> bytes | None:
+        conteudo = (baixar or _baixar_pdf)(url)
+        if _e_pdf(conteudo):
+            pdfs.append(url)
+        return conteudo
     try:
         cliente = cliente or _criar_cliente()
         for fato in _fatos_sem_resumo(con, hoje, tickers):
             if time.monotonic() > fim or sem_rede == FALHAS_REDE_MAX or invalidos == INVALIDOS_MAX:
                 break
             try:
-                feitos += _resumir(con, fato, cliente, baixar, hoje) is not None
+                feitos += _resumir(con, fato, cliente, baixar_e_anotar, hoje) is not None
                 sem_rede = invalidos = 0
             except _SemPDF as e:
                 sem_rede = sem_rede + 1 if e.da_rede else 0
+                paginas += [fato["protocolo"]] if e.culpa == "pagina" else []
                 log.warning("Fato %s: sem PDF (%s)", fato["protocolo"], e)
             except _Invalido as e:
                 sem_rede, invalidos = 0, invalidos + 1
@@ -550,6 +585,9 @@ def resumir_fatos(con: sqlite3.Connection, hoje: date, tickers: Collection[str],
     except Exception as e:
         con.rollback()
         log.error("Os resumos dos fatos pararam (%s)", type(e).__name__)
+    if pdfs:                                        # o site da CVM funcionava: o problema é destes fatos
+        for protocolo in paginas:
+            _anotar_tentativa(con, protocolo, hoje, conta=True)
     log.info("Fatos resumidos: %d", feitos)
     return feitos
 

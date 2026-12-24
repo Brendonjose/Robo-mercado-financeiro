@@ -121,10 +121,15 @@ _COISA = (r"(?:\w+\W+){0,3}?(?:posiç|participaç|exposiç|peso\b|fatia|cotas?\b
           r"|aportes?\b|[a-z]{4}\d)")
 _NEGOCIAR = r"(?:compr|vend|invest|aport|zer|sair|entrar|aument|reduz|diminu|refor[çc]|se desfa)"
 _GANHO = r"(?:retornos?|lucros?|ganhos?|rendimentos?|dividendos?|rentabilidade|valorização|renda)"
+_PAPEL = r"(?:aç(?:ão|ões)|cotas?|pape(?:l|is))"
+_SUBIR = (r"(?:(?:vai|vão|deve|devem|irá|irão)\s+(?:\w+\s+)?(?:subir|valorizar|render|dobrar|disparar)"
+          r"|(?:subir|valorizar|render|dobrar|disparar)(?:á|ão))\b")
 
 COM_QUEM_LE = (
     r"\bcompre\b", r"\binvist[ao]\b", r"\bdesfaça\b", r"\bliquide\b", r"\bzere\b", r"\baproveite\b", r"\blivre-se\b",
-    r"(?<!à )\bvenda\s+(?:suas?|seus?|est[ae]s?|ess[ae]s?|tudo|já|agora|hoje|logo|[a-z]{4}\d)\b",
+    r"(?<!à )\bvenda\s+(?:suas?|seus?|est[ae]s?|ess[ae]s?|tudo|[a-z]{4}\d)\b",
+    r"(?:^|[.;:!?,]\s*|\be\s+)venda\s+(?:já|agora|hoje|logo)\b",        # "A venda agora depende do Cade" pode
+    r"\badquira\b", r"\bfuja\b", r"\bencha\b", r"\bacumule\b", r"\baposte\b",
     r"(?<!à )\bvenda\s+[ao]s?\s+(?:aç(?:ão|ões)|cotas?|pape(?:l|is)|posiç\w*)",
     rf"\b(?:aumente|reduza|diminua|reforce|mantenha|encerre)\W+{_COISA}",
     rf"\b(?:recomendo|aconselho|sugiro)\b",
@@ -133,9 +138,11 @@ COM_QUEM_LE = (
     rf"\b(?:hora|momento) (?:de|para)\W+{_NEGOCIAR}", rf"\bmelhor\W+(?:comprar|vender|sair)\b", rf"\bvale a pena\W+{_NEGOCIAR}",
     r"\boportunidade de (?:compra|entrada|venda)\b",
     rf"\b{_GANHO}\W+(?:(?:é|são|está|estão|sempre)\W+){{0,2}}(?:garantid[ao]s?|cert[ao]s?|assegurad[ao]s?)\b",
-    r"\bsem (?:nenhum |qualquer )?risco\b", r"\b(?:aç(?:ão|ões)|cotas?|papel|preço)\W+(?:\w+\W+)?vai (?:subir|valorizar|render|dobrar)\b")
+    r"\bsem (?:nenhum |qualquer )?riscos?\b", r"(?<!taxa )\blivres? de riscos?\b", r"\brisco zero\b",
+    rf"\b(?:{_PAPEL}(?:\s+d[aeo]s?\s+\w+)?|preço(?:\s+d[aeo]s?\s+{_PAPEL})?|cotação)\s+(?:(?!d[aeo]s?\b)\w+\s+){{0,2}}?{_SUBIR}")
 MAIS_DURAS = (
-    r"\bcompr(?:ar|em)\b", r"\bcompras?\b(?!\s+d[aeo]s?\b)", r"\bcompras? d[aeo]s?\s+(?:aç|cota|pape|[a-z]{4}\d)",
+    r"\bcompr(?:ar|em)\b", rf"\bcompra\W+{_COISA}", r"\bcompra\s+(?:já|agora|hoje|forte|certa|clara)\b",
+    r"\b(?:de|para|à|uma?|boas?|ótimas?|sua|nova)\s+compras?\b(?!\s+d[aeo]s?\b)", r"(?:^|[.;:!?]\s*)compra\s*[.!]", r"\bcompras? d[aeo]s?\s+(?:aç|cota|pape|[a-z]{4}\d)",
     r"\bvend(?:er|am|a-[ao]s?)\b", r"\bvenda\b(?!\s+d[aeo]s?\b)", r"\bvendas? d[aeo]s?\s+(?:aç|cota|pape|[a-z]{4}\d)",
     r"\binvistam?\b", r"\binvestir\b", r"\bzer(?:ar|em)\b", r"\bliquid(?:ar|em)\b", r"\bdesfa[zç]", r"\bsaiam?\b",
     r"\btroque\b", r"\bmantenha\b", r"\babandone\b", r"\brealize\b",
@@ -157,14 +164,20 @@ REGRAS = {"fato": _juntar(*COM_QUEM_LE), "empresa": _juntar(*COM_QUEM_LE, *MAIS_
           "carteira": _juntar(*COM_QUEM_LE, *MAIS_DURAS, *NA_CARTEIRA)}
 
 # ---------- nomes dos selos ----------
-# "Atenção" e "Fora" também são palavras comuns: só contam com maiúscula ou falando do selo.
+# São também palavras comuns ("atenção à dívida", "aprovada em assembleia"): só contam perto de "selo" ou como veredito.
 
-SELOS = {nome: re.compile(regra) for nome, regra in {
-    "Aprovada": r"(?i:\baprovad[ao]s?\b)",
-    "Quase lá": r"(?i:\bquase lá\b)",
-    "Atenção": r"\bAtenção\b|(?i:\bselo\b[^.;]*\batenção\b)",
-    "Fora": r"\bFora\b(?!\s+(?:d|isso))|(?i:\b(?:selo\b[^.;]*|está |é |ficou |para )\bfora\b(?!\s+d))",
-    "Sem dados": r"(?i:\bsem dados\b(?!\s+d))"}.items()}
+_VEREDITO = r"(?:(?i:\b(?:é|está|foi|ficou|segue|continua|recebeu|em|para|como|de|nível|nota))\s+|[A-Z]{4}\d{1,2}\W+)"
+_NO_MEIO = r"(?<=[^\W\d_]\s)"         # com maiúscula no meio da frase, é o nome do selo
+_SEM_PREPOSICAO = r"(?!\s+(?:a|à|ao|às|aos)\b)"
+_POR_ALGUEM = r"(?!\s+(?i:em (?:assembleia|reunião|\d)|pel[ao]s?\b|por\b|n[ao] (?:assembleia|reunião)))"
+SELOS = {nome: re.compile("|".join(regras)) for nome, regras in {
+    "Aprovada": (r"(?i:\bselo\b[^.;]*\baprovad[ao]s?\b)", rf"{_VEREDITO}(?i:aprovad[ao]s?)\b{_POR_ALGUEM}",
+                 rf"{_NO_MEIO}Aprovada\b{_POR_ALGUEM}"),
+    "Quase lá": (r"(?i:\bquase lá\b)",),
+    "Atenção": (rf"(?i:\bselo\b[^.;]*\batenção\b){_SEM_PREPOSICAO}", rf"(?:{_VEREDITO}|{_NO_MEIO})Atenção\b{_SEM_PREPOSICAO}",
+                rf"(?i:\b(?:está|ficou|segue|caiu) (?:em|para) atenção\b){_SEM_PREPOSICAO}"),
+    "Fora": (r"\bFora\b(?!\s+(?:d|isso))", r"(?i:\b(?:selo\b[^.;]*|está |é |ficou |para )\bfora\b(?!\s+d))"),
+    "Sem dados": (r"(?i:\bsem dados\b(?!\s+d))",)}.items()}
 CODIGO = re.compile(r"\b[A-Z]{4}\d{1,2}\b")
 SOBRE_APORTES = re.compile(r"\b(?:aportes?|prefira|prefir\w*)\b", re.I)
 

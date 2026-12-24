@@ -91,7 +91,10 @@ CREATE TABLE IF NOT EXISTS lp_ia_textos (
     selo TEXT);                         -- nível que o texto da empresa explica
 CREATE TABLE IF NOT EXISTS lp_ia_tentativas (       -- fatos que falharam; saem daqui quando dão certo
     protocolo TEXT PRIMARY KEY,
-    noites INTEGER NOT NULL, ultima TEXT NOT NULL,
+    ultima TEXT NOT NULL,               -- dia da última tentativa
+    noites INTEGER NOT NULL DEFAULT 0,  -- ruins por culpa do próprio fato, neste ciclo
+    ciclos INTEGER NOT NULL DEFAULT 0,
+    contada TEXT, volta TEXT,           -- dia da última noite contada; dia em que pode tentar de novo
     documento TEXT);                    -- JSON do texto já lido do PDF, para não baixar de novo
 CREATE TABLE IF NOT EXISTS lp_ia_estado (
     chave TEXT PRIMARY KEY,             -- problema | limite | aviso_limite | aviso_acesso

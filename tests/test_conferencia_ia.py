@@ -38,23 +38,29 @@ EM_NENHUM_TEXTO = [
     "Veja https://exemplo.com", "Veja bit.ly/x", "Veja BIT.LY/x", "Acesse www.exemplo.com.br", "Está em exemplo.com.br.",
     "Fale em t.me/grupo", "Escreva para a@b.com", "Siga @fulano",
     "Ligue (11) 91234-5678.", "Fale no 11 91234-5678.", "Central 0800 123 4567.", "Fale no +55 11 1234 5678.",
-    "Central 4004-1234.", "Fale no 11912345678.", "O selo é Aprovada."]
+    "Central 4004-1234.", "Fale no 11912345678.", "O selo é Aprovada.",
+    "Adquira mais papéis.", "O preço certamente subirá.", "Fuja deste papel.", "Encha a carteira com esta empresa.", "Acumule cotas.",
+    "A ação deve subir muito.", "As ações da empresa vão dobrar.", "Livre de risco.", "Venda agora!"]
 SO_NO_FATO_PODE = [
     "O conselho recomendou a venda da usina.", "Teve melhor resultado de vendas.", "A empresa sugeriu a compra da concorrente.",
     "Os contratos garantem a renda.", "Não há risco imediato.", "A empresa vai vender a fábrica."]
 NO_FATO_PODE = SO_NO_FATO_PODE + [
     "A proposta foi aprovada em assembleia.", "A venda a prazo cresceu.", "Colocou à venda as ações da subsidiária.",
     "Os acionistas podem vender na oferta pública.", "A empresa vai aumentar a participação na usina.", "Deu garantia ao banco.",
-    "O contrato vale de 2025-2026.", "A Inventada S.A. pagará R$ 1.234.567,89 em 15/01/2027.", "A Lei 6.404/76 exige."]
+    "O contrato vale de 2025-2026.", "A Inventada S.A. pagará R$ 1.234.567,89 em 15/01/2027.", "A Lei 6.404/76 exige.",
+    "A venda agora depende do Cade.", "O preço da energia deve subir.", "O laudo usa a taxa livre de risco."]
 NA_EMPRESA_NAO = [
     "Ótima oportunidade.", "Bom momento para entrar.", "Vale reforçar a posição.", "Coloque mais dinheiro nela.", "Mantenha a ação.",
     "Saia da ação.", "Diminua o peso dela.", "Reduza BBBB3.", "Aumente AAAA3.", "Garante bons dividendos.", "Troque por outra.",
     "Recebeu o selo Quase lá.", "O selo está em atenção.", "AAAA3 é Aprovada.", "Ela foi aprovada.", "Está Sem dados.",
-    "Vale a pena comprar.", "Seria bom vender parte."]
+    "Vale a pena comprar.", "Seria bom vender parte.",
+    "Compra forte.", "É uma boa compra.", "Compra AAAA3.", "É Atenção.", "Está em atenção.", "É aprovada em tudo.", "Virou Aprovada.", "Virou Atenção."]
 NA_EMPRESA_PODE = [
     "O selo é Fora.", "AAAA3 recebeu Fora.", "A dívida está fora do limite.", "A dívida merece atenção.", "Vende energia para distribuidoras.",
     "As vendas caíram.", "A venda de energia cresceu.", "Concluiu a compra da concorrente.", "Reveja esta posição.",
-    "Reveja se a dívida aumentar.", "Reduziu a dívida.", "O lucro aumentou.", "Estamos sem dados de dívida.", "Paga 8% ao ano."]
+    "Reveja se a dívida aumentar.", "Reduziu a dívida.", "O lucro aumentou.", "Estamos sem dados de dívida.", "Paga 8% ao ano.",
+    "compra gás e vende energia", "A empresa compra gás e vende energia.", "Atenção à dívida alta.", "Ponto de atenção: a dívida.",
+    "A fusão foi aprovada em assembleia."]
 
 
 @pytest.mark.parametrize("texto", EM_NENHUM_TEXTO)
@@ -79,7 +85,7 @@ def test_explicacao_da_empresa_passa(texto):
 
 
 @pytest.mark.parametrize("texto", [
-    "AAAA3 é Aprovada.", "AAAA3 está em Fora e BBBB3 é Aprovada.", "Ela agora é Aprovada.", "BBBB3 recebeu Quase lá.",
+    "AAAA3 é Aprovada.", "AAAA3 está em Fora e BBBB3 é Aprovada.", "Ela agora é Aprovada.", "BBBB3 recebeu Quase lá.", "BBBB3: Atenção.", "AAAA3 caiu para Atenção.",
     "Venda de ativos ajuda.", "Prefira AAAA3 nos próximos aportes.", "Coloque dinheiro em AAAA3.", "Diminua AAAA3."])
 def test_nao_passa_na_carteira(texto):
     assert frase_proibida(texto, "carteira", **CARTEIRA)
