@@ -35,7 +35,7 @@ Começando com R$ 750 em janeiro de 2018, até 04/12/2026. O lucro inclui o rend
 | LightGBM | antes | 272 | 0,96 | 10,7% | R$ 747 | 0,70 | 7,4% |
 | | agora | 272 | 0,96 | 10,7% | R$ 747 | 0,70 | 7,4% |
 
-Para comparar: deixar os R$ 750 só no CDI daria R$ 900 de lucro no mesmo período. Do lucro da regressão logística, boa parte também é CDI: sem ele, o lucro seria de R$ 526.
+Para comparar: deixar os R$ 750 só no CDI daria R$ 900 de lucro no mesmo período. Do lucro da regressão logística, boa parte também é CDI: sem ele, o lucro seria de R$ 526. Em 2018, 2020, 2022 e 2026 o robô ficou abaixo do CDI.
 
 **A queda de 13,8% ainda não terminou.** Ela começou em 09/10/2026 e o ponto mais baixo é o último dia dos dados. Não dá para saber se já parou.
 

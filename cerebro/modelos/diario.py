@@ -284,8 +284,8 @@ def texto_resumo(d: Decisao) -> str:
         linhas.append("\nPosições abertas: nenhuma")
     hoje_fech = r.operacoes[r.operacoes["saida"] == d.dia] if len(r.operacoes) else r.operacoes
     for o in hoje_fech.itertuples():
-        if o.motivo == "saiu da bolsa":
-            linhas.append(f"✔️ {o.ativo} saiu da bolsa: encerrada na simulação pelo último preço, {_rs(o.resultado)}")
+        if o.motivo == "sem preço na bolsa":
+            linhas.append(f"✔️ {o.ativo} está sem preço há vários pregões (saiu da bolsa ou foi suspensa): encerrada na simulação pelo último preço, {_rs(o.resultado)}")
         else:
             linhas.append(f"✔️ Vendeu {o.ativo} ({o.motivo}): {_rs(o.resultado)}")
     if len(d.candidatos):

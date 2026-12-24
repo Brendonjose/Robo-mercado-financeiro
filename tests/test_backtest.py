@@ -212,7 +212,7 @@ def test_papel_sem_preco_por_max_dias_e_encerrado_no_ultimo_preco_e_libera_a_vag
     p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_posicoes=1, max_dias=10, custos=SEM_CUSTO)
     r = simular(m, s, p)
     op = r.operacoes.iloc[0]
-    assert (op["ativo"], op["motivo"], op["saida"]) == ("AAA", "saiu da bolsa", dias[12])
+    assert (op["ativo"], op["motivo"], op["saida"]) == ("AAA", "sem preço na bolsa", dias[12])
     assert op["resultado"] == pytest.approx(op["qtd"] * 1.0)                  # 10 -> 11, o último preço
     assert metricas(r, 1000)["operacoes"] == 1 and metricas(r, 1000)["profit_factor"] == float("inf")
     assert list(r.abertas["ativo"]) == ["BBB"] and r.abertas.iloc[0]["entrada"] == dias[13]

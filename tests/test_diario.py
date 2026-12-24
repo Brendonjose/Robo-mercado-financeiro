@@ -123,7 +123,7 @@ def test_papel_que_sai_da_bolsa_avisa_uma_vez_e_libera_a_vaga(ambiente):
         textos.append(D.texto_resumo(d))
     assert avisos == [[ativo]] + [[]] * 11
     assert na_carteira == [True] * 9 + [False] * 3                             # 10 pregões sem preço
-    assert "saiu da bolsa" in textos[9] and "saiu da bolsa" not in textos[10]
+    assert "está sem preço há vários pregões" in textos[9] and "está sem preço" not in textos[10]
 
 
 def test_rodar_de_novo_no_mesmo_dia_ou_pular_uma_noite_nao_perde_o_aviso(ambiente):

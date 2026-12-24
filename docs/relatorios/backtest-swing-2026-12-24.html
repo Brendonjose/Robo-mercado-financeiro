@@ -20,7 +20,7 @@ custos de 0,03% de emolumentos e 0,10% de slippage por ordem (corretagem e cust�
 e IR de 15% com a isenção de vendas até R$ 20 mil no mês. A decisão é tomada depois do fechamento
 e a ordem sai na abertura do dia seguinte. Os modelos de machine learning são treinados só com dados anteriores a cada ano
 e retreinados a cada 3 meses (<i>walk-forward</i>).</div>
-<h2>Conclusão</h2><ul><li><b>Regressão logística</b> passa nos critérios mínimos do briefing, inclusive com custo dobrado. <b>Porém:</b> o resultado muda muito se a régua de entrada mudar um pouco (sinal de fragilidade).</li></ul><p><b>Leitura honesta:</b> há sinal de vantagem nos dados, mas ela é pequena e incerta. O modelo compra principalmente ações que já estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). As operações feitas com o Ibovespa em queda foram poucas e, no total, perderam. Em vários anos o resultado fica perto do CDI, e ele é sensível a detalhes da regra. A conta demo e o teste real pequeno servem justamente para confirmar antes de aumentar o capital.</p>
+<h2>Conclusão</h2><ul><li><b>Regressão logística</b> passa nos critérios mínimos do briefing, inclusive com custo dobrado. <b>Porém:</b> o resultado muda muito se a régua de entrada mudar um pouco (sinal de fragilidade).</li></ul><p><b>Leitura honesta:</b> há sinal de vantagem nos dados, mas ela é pequena e incerta. O modelo compra principalmente ações que já estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). Em vários anos o resultado fica perto do CDI ou abaixo dele (2018, 2020, 2022 e 2026), e ele é sensível a detalhes da regra. A conta demo e o teste real pequeno servem justamente para confirmar antes de aumentar o capital.</p>
 <div class="cartoes"><div class='cartao'><div class='rot'>Cruzamento de médias</div><div class='val'>R$ 1.032</div><div class='nota'>PF 1.03 · queda máx. 53% · 312 op.</div></div><div class='cartao'><div class='rot'>IFR2</div><div class='val'>R$ 361</div><div class='nota'>PF 0.86 · queda máx. 68% · 1684 op.</div></div><div class='cartao'><div class='rot'>Regressão logística</div><div class='val'>R$ 2.228</div><div class='nota'>PF 1.37 · queda máx. 14% · 384 op.</div></div><div class='cartao'><div class='rot'>LightGBM</div><div class='val'>R$ 1.497</div><div class='nota'>PF 0.96 · queda máx. 11% · 272 op.</div></div></div>
 <h2>Veredito pelos critérios do briefing</h2><table class="dataframe tabela">
   <thead>
@@ -655,7 +655,7 @@ mostra o que aconteceria com um capital maior.</p>
       <td>94</td>
     </tr>
     <tr>
-      <td>saiu da bolsa</td>
+      <td>sem preço na bolsa</td>
       <td>0</td>
       <td>0</td>
       <td>3</td>

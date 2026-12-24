@@ -305,8 +305,7 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
         conclusao = "<ul>" + "".join(itens) + "</ul>"
         conclusao += ("<p><b>Leitura honesta:</b> há sinal de vantagem nos dados, mas ela é pequena e incerta. O modelo compra principalmente ações que já "
                       "estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado "
-                      "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). As operações feitas com o Ibovespa "
-                      "em queda foram poucas e, no total, perderam. Em vários anos o resultado fica perto do CDI, e ele é "
+                      "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). Em vários anos o resultado fica perto do CDI ou abaixo dele, e ele é "
                       "sensível a detalhes da regra. A conta demo e o teste real pequeno servem justamente para confirmar "
                       "antes de aumentar o capital.</p>")
     else:

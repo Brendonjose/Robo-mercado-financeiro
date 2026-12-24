@@ -12,7 +12,7 @@ Regras da simulação (iguais às do robô real):
   3. máxima tocou o alvo          -> vende no alvo
   4. sinal de saída da estratégia -> vende na abertura seguinte
   5. passou do prazo máximo       -> vende no fechamento
-- Papel sem nenhum preço por max_dias pregões seguidos (saiu da bolsa): a posição é
+- Papel sem nenhum preço por max_dias pregões seguidos (saiu da bolsa ou está suspenso): a posição é
   encerrada pelo último preço, conta como operação e libera a vaga. Se ele voltar a
   negociar antes disso, a operação segue normalmente.
 - Preços ajustados por proventos (dividendo entra como retorno); a quantidade
@@ -189,7 +189,7 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
             if np.isnan(ab[i, j]):
                 pos["sem_preco"] += 1
                 if pos["sem_preco"] >= p.max_dias:
-                    vender(a, pos, pos["ultimo_adj"], i, "saiu da bolsa")
+                    vender(a, pos, pos["ultimo_adj"], i, "sem preço na bolsa")
                 continue
             pos["sem_preco"] = 0
             if pos["i"] < i and ab[i, j] <= pos["stop"]:
