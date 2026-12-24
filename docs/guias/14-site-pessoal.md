@@ -177,6 +177,7 @@ Mande para o seu bot, do jeito que está aqui, trocando os valores:
   comprou continua com stop e alvo na corretora e ainda é vendido no prazo.
 - Para voltar, marque a confirmação e toque em **Retomar compras**.
 - Se aparecer que o computador não deu sinal, ligue o computador do robô e abra o MetaTrader 5 na conta demo.
+- A página **Longo prazo** é de outro robô, que só sugere compras uma vez por mês: veja o [guia 15](15-robo-longo-prazo.md).
 
 ## 13. Se algo parecer errado
 
