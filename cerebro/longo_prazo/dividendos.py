@@ -8,6 +8,8 @@ Se o Yahoo somou só parte das parcelas do dia, vale a lista da B3, que é a ofi
 menor: melhor um selo exigente do que um preço justo inflado.
 Devolução de capital não é dividendo: a linha fica marcada, fora da conta.
 A resposta de cada fonte fica guardada: se uma cai, a outra é juntada com o que já se tinha dela.
+Pagamento passado não some: se a resposta nova não o traz mais, ele fica, com aviso no log. A fonte só pode corrigir
+o valor ou a data.
 """
 
 from __future__ import annotations
@@ -31,10 +33,14 @@ ANOS_FECHADOS = 5               # de dividendos, além do ano atual
 FALHAS_SEGUIDAS_MAX = 10
 DIAS_ENTRE_BUSCAS = 7           # na B3, para quem não está na carteira nem na lista do mês
 NOITES_POR_SEMANA = 5
+NOITES_POR_NOME = 20            # o nome de pregão de todas as empresas é conferido em tantas noites (um mês)
+DIAS_ENTRE_NOMES = 14           # e o de cada uma, no máximo uma vez a cada tantos dias
+PARTE_MINIMA = 0.5              # das empresas pedidas à B3; se menos que isso responde, a fonte está com problema
 MESMO_VALOR = 0.02              # diferença até 2% é arredondamento
 PARTE_DAS_PARCELAS = 0.01       # idem, para reconhecer que o Yahoo somou só parte das parcelas
 DIAS_PERTO = 5                  # datas a até tantos dias: o mesmo pagamento, com feriado ou erro de data no meio
 DIAS_LONGE = 45                 # idem, mas só se o valor for o mesmo e não se repetir em outro pagamento
+DIAS_MESMO_MES = 20             # mesmo valor a até tantos dias não chega a ser o mês seguinte de quem paga todo mês
 CLASSES = {"3": "ON", "4": "PN", "5": "PNA", "6": "PNB", "7": "PNC", "8": "PND", "11": "UNT"}
 
 TABELAS = """
@@ -50,7 +56,8 @@ CREATE TABLE IF NOT EXISTS lp_dividendos_b3 (
     PRIMARY KEY (raiz, classe, data_com));
 CREATE TABLE IF NOT EXISTS lp_b3_empresas (
     raiz TEXT PRIMARY KEY, nome TEXT NOT NULL,      -- nome de pregão
-    ultima_ok TEXT NOT NULL);
+    ultima_ok TEXT NOT NULL,
+    nome_em TEXT);                      -- quando o nome foi conferido
 """
 COLUNAS_NOVAS = {               # de lp_dividendos, que o servidor já tem
     "fonte": "TEXT",            # yahoo | b3 | ambas; NULL = de antes da B3 (é do Yahoo)
@@ -60,12 +67,17 @@ COLUNAS_NOVAS = {               # de lp_dividendos, que o servidor já tem
 
 def criar_tabelas(con: sqlite3.Connection) -> None:
     con.executescript(TABELAS)
-    existem = {r[1] for r in con.execute("PRAGMA table_info(lp_dividendos)")}
-    for coluna, tipo in COLUNAS_NOVAS.items():
+    _criar_colunas(con, "lp_dividendos", COLUNAS_NOVAS)
+    _criar_colunas(con, "lp_b3_empresas", {"nome_em": "TEXT"})
+
+
+def _criar_colunas(con: sqlite3.Connection, tabela: str, colunas: dict[str, str]) -> None:
+    existem = {r[1] for r in con.execute(f"PRAGMA table_info({tabela})")}
+    for coluna, tipo in colunas.items():
         if coluna in existem:
             continue
         try:
-            con.execute(f"ALTER TABLE lp_dividendos ADD COLUMN {coluna} {tipo}")
+            con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
         except sqlite3.OperationalError as e:
             # o site e a rotina podem abrir o banco juntos: o outro criou primeiro
             if "duplicate column" not in str(e):
@@ -158,6 +170,24 @@ def juntar(yahoo: dict[str, float], b3: dict[str, Anuncio]) -> list[Pagamento]:
     return sorted(saida, key=lambda p: p.data)
 
 
+def _sumiram(antes: dict[str, float], agora: dict[str, float]) -> list[str]:
+    """Datas de `antes` que a resposta nova perdeu. A que só mudou de dia não entra: o pagamento ficaria duas vezes."""
+    ganhos = {d: v - antes.get(d, 0) for d, v in agora.items()}
+
+    def mudou_de_dia(dia: str) -> bool:
+        valor = antes[dia]
+        unico = sum(_iguais(v, valor) for v in antes.values()) == 1
+        for d, ganho in ganhos.items():
+            nova, mesmo, dias = d not in antes, _iguais(ganho, valor), _distancia(d, dia)
+            if dias <= DIAS_PERTO and (nova or mesmo):
+                return True
+            if nova and mesmo and dias <= (DIAS_LONGE if unico else DIAS_MESMO_MES):
+                return True
+        return False
+
+    return [d for d in sorted(antes) if d not in agora and not mudou_de_dia(d)]
+
+
 # ---------- leitura e gravação ----------
 
 def _pregao_seguinte(dia: date) -> date:
@@ -192,13 +222,44 @@ def _da_b3(con: sqlite3.Connection, ticker: str, hoje: date) -> dict[str, Anunci
     return pagos
 
 
+def _do_yahoo(guardados: Iterable[sqlite3.Row]) -> dict[str, float]:
+    return {r["data"]: r["valor_yahoo"] if r["fonte"] else r["valor"] for r in guardados if r["fonte"] != "b3"}
+
+
+def _quantidade(desdobramentos: dict[str, float], dia: str) -> float:
+    """Quantos papéis de hoje vale cada papel daquele dia."""
+    return math.prod(f for quando, f in desdobramentos.items() if quando > dia)
+
+
+def gravar_do_yahoo(con: sqlite3.Connection, ticker: str, hoje: date, pagos: dict[str, float],
+                    desdobramentos: dict[str, float]) -> None:
+    """Troca o que veio do Yahoo e junta com a B3. O que já passou e a resposta não traz mais fica guardado.
+
+    Resposta que perdeu pagamentos também não serve para apagar desdobramento. Quem chama abre a transação."""
+    desde = inicio(hoje)
+    velhos = {d: f for d, f in con.execute("SELECT data, fator FROM lp_desdobramentos WHERE ticker = ? AND data >= ?",
+                                           (ticker, desde))}
+    todos = desdobramentos | {d: f for d, f in velhos.items() if not any(
+        _distancia(d, novo) <= DIAS_PERTO for novo in desdobramentos)}
+    antes = {d: v * _quantidade(velhos, d) / _quantidade(todos, d) for d, v in _do_yahoo(con.execute(
+        "SELECT * FROM lp_dividendos WHERE ticker = ? AND data >= ?", (ticker, desde))).items()}
+    sumiram = _sumiram(antes, pagos)
+    if sumiram:
+        log.warning("%s: o Yahoo não traz mais os pagamentos de %s; ficam os guardados", ticker, ", ".join(sumiram))
+    if sumiram or not (pagos or desdobramentos):
+        desdobramentos = todos
+    con.execute("DELETE FROM lp_desdobramentos WHERE ticker = ?", (ticker,))
+    con.executemany("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)", [(ticker, d, f) for d, f in desdobramentos.items()])
+    gravar(con, ticker, hoje, pagos | {d: antes[d] for d in sumiram})
+
+
 def gravar(con: sqlite3.Connection, ticker: str, hoje: date, yahoo: dict[str, float] | None = None) -> None:
     """Refaz lp_dividendos do papel: o Yahoo (sem `yahoo`, o que já estava guardado) com a B3 guardada.
 
     Usa os desdobramentos já gravados. Quem chama abre a transação."""
     antes = {r["data"]: r for r in con.execute("SELECT * FROM lp_dividendos WHERE ticker = ?", (ticker,))}
     if yahoo is None:
-        yahoo = {d: r["valor_yahoo"] if r["fonte"] else r["valor"] for d, r in antes.items() if r["fonte"] != "b3"}
+        yahoo = _do_yahoo(antes.values())
     pagos = juntar(yahoo, _da_b3(con, ticker, hoje))
     con.execute("DELETE FROM lp_dividendos WHERE ticker = ?", (ticker,))
     con.executemany("INSERT INTO lp_dividendos (ticker, data, valor, fonte, valor_yahoo, valor_b3, capital) "
@@ -214,18 +275,35 @@ def gravar(con: sqlite3.Connection, ticker: str, hoje: date, yahoo: dict[str, fl
 
 # ---------- busca na B3 ----------
 
-def _guardar(con: sqlite3.Connection, raiz: str, nome: str, pagos: b3_dividendos.Pagamentos, desde: str,
-             hoje: date) -> None:
-    """Troca a lista da empresa e refaz os papéis dela. Lista que perdeu uma classe inteira é suspeita: não troca."""
-    antes = {r[0] for r in con.execute("SELECT DISTINCT classe FROM lp_dividendos_b3 WHERE raiz = ? AND data_com >= ?",
-                                       (raiz, desde))}
-    if sumiram := antes - {classe for classe, _ in pagos}:
-        raise b3_dividendos.ErroB3(f"sumiram os pagamentos de {', '.join(sorted(sumiram))}")
+def _com_os_que_sumiram(con: sqlite3.Connection, raiz: str, pagos: b3_dividendos.Pagamentos, desde: str,
+                        hoje: date) -> b3_dividendos.Pagamentos:
+    """A lista nova mais os pagamentos passados que ela perdeu. Anúncio futuro pode ser cancelado: esse sai."""
+    antes = {(classe, dia): Anuncio(tuple((v, bool(d)) for v, d in json.loads(parcelas)), bool(tinha_preco))
+             for classe, dia, parcelas, tinha_preco in con.execute(
+                 "SELECT classe, data_com, parcelas, tinha_preco FROM lp_dividendos_b3 "
+                 "WHERE raiz = ? AND data_com >= ? AND data_com < ?", (raiz, desde, hoje.isoformat()))}
+    if antes and not pagos:
+        raise b3_dividendos.ErroB3("a lista veio vazia")
+    ficam = {}
+    for classe in sorted({c for c, _ in antes}):
+        velhos, novos = ({d: _total(a) for (c, d), a in lista.items() if c == classe} for lista in (antes, pagos))
+        if sumiram := _sumiram(velhos, novos):
+            log.warning("%s (%s): a B3 não traz mais os pagamentos de %s; ficam os guardados", raiz, classe,
+                        ", ".join(sumiram))
+            ficam |= {(classe, d): antes[classe, d] for d in sumiram}
+    return pagos | ficam
+
+
+def _guardar(con: sqlite3.Connection, raiz: str, nome: str, nome_em: str | None, pagos: b3_dividendos.Pagamentos,
+             desde: str, hoje: date) -> None:
+    """Troca a lista da empresa e refaz os papéis dela."""
+    pagos = _com_os_que_sumiram(con, raiz, pagos, desde, hoje)
     with con:
         con.execute("DELETE FROM lp_dividendos_b3 WHERE raiz = ?", (raiz,))
         con.executemany("INSERT INTO lp_dividendos_b3 VALUES (?, ?, ?, ?, ?)",
                         [(raiz, classe, dia, json.dumps(a.parcelas), a.tinha_preco) for (classe, dia), a in pagos.items()])
-        con.execute("INSERT OR REPLACE INTO lp_b3_empresas VALUES (?, ?, ?)", (raiz, nome, hoje.isoformat()))
+        con.execute("INSERT OR REPLACE INTO lp_b3_empresas (raiz, nome, ultima_ok, nome_em) VALUES (?, ?, ?, ?)",
+                    (raiz, nome, hoje.isoformat(), nome_em))
         # sem resposta do Yahoo não se sabe se desdobrou: o papel espera, com a lista já guardada
         for (ticker,) in con.execute("SELECT ticker FROM lp_dividendos_busca WHERE substr(ticker, 1, 4) = ?",
                                      (raiz,)).fetchall():
@@ -243,28 +321,57 @@ def _da_vez(feitas: dict[str, str], raizes: Collection[str], prioritarias: Colle
     return todo_dia + novas + velhas[:math.ceil(len(outras) / NOITES_POR_SEMANA)]
 
 
+def _nomes_da_vez(conferidos: dict[str, str], da_vez: Iterable[str], quantas: int, hoje: date) -> set[str]:
+    """Das empresas de hoje, as que estão há mais tempo sem conferir o nome: um vinte avos do total por noite."""
+    limite = (hoje - timedelta(days=DIAS_ENTRE_NOMES)).isoformat()
+    velhos = sorted((r for r in da_vez if r in conferidos and conferidos[r] <= limite), key=lambda r: (conferidos[r], r))
+    return set(velhos[:math.ceil(quantas / NOITES_POR_NOME)])
+
+
+def _buscar(raiz: str, nome: str, atual: str, desde: str, baixar: b3_dividendos.Baixar,
+            pausa: float) -> tuple[str, b3_dividendos.Pagamentos]:
+    """Pelo nome atual. Se ele ainda não tem lista, pelo que já se usava."""
+    achado, pagos = b3_dividendos.buscar(raiz, atual, desde, baixar, pausa)
+    if not pagos and atual != nome:
+        return b3_dividendos.buscar(raiz, nome, desde, baixar, pausa)
+    return achado, pagos
+
+
 def atualizar_da_b3(con: sqlite3.Connection, tickers: Iterable[str], prioritarios: Collection[str], hoje: date,
                     baixar: b3_dividendos.Baixar = b3_dividendos.baixar, pausa: float = b3_dividendos.PAUSA) -> int:
     """Pede à B3 as empresas da vez e junta com o Yahoo. Devolve quantas responderam.
 
-    RuntimeError com 10 falhas seguidas ou se nenhuma respondeu; o que já estava guardado fica."""
+    RuntimeError com 10 falhas seguidas, se menos da metade respondeu ou se nenhum nome pôde ser conferido;
+    o que já estava guardado e o que chegou ficam."""
     raizes = {t[:4] for t in tickers if t[4:] in CLASSES}
     prioritarias = raizes & {t[:4] for t in prioritarios if t[4:] in CLASSES}
     empresas = {r["raiz"]: r for r in con.execute("SELECT * FROM lp_b3_empresas")}
     da_vez = _da_vez({r: e["ultima_ok"] for r, e in empresas.items()}, raizes, prioritarias, hoje)
     desde = (date.fromisoformat(inicio(hoje)) - timedelta(days=10)).isoformat()     # a data-com vem antes
-    ok, seguidas = 0, 0
+    conferir = _nomes_da_vez({r: e["nome_em"] or "" for r, e in empresas.items()}, da_vez, len(raizes), hoje)
+    ok, seguidas, sem_nome = 0, 0, 0
     for raiz in da_vez:
         try:
-            nome = empresas[raiz]["nome"] if raiz in empresas else None
-            _guardar(con, raiz, *b3_dividendos.buscar(raiz, nome, desde, baixar, pausa), desde, hoje)
+            nome, nome_em = (empresas[raiz]["nome"], empresas[raiz]["nome_em"]) if raiz in empresas else (
+                None, hoje.isoformat())
+            atual = nome
+            if raiz in conferir:
+                try:
+                    atual, nome_em = b3_dividendos.nome_de_pregao(raiz, baixar, pausa), hoje.isoformat()
+                except Exception as e:      # a lista ainda pode vir pelo nome de sempre
+                    log.warning("Nome de %s na B3 não foi conferido: %s", raiz, e)
+                    sem_nome += 1
+            achado, pagos = _buscar(raiz, nome, atual, desde, baixar, pausa)
+            _guardar(con, raiz, achado, nome_em, pagos, desde, hoje)
             ok, seguidas = ok + 1, 0
         except Exception as e:          # rede, formato e banco: uma empresa não impede as outras
             log.warning("Dividendos de %s na B3 falharam: %s", raiz, e)
             seguidas += 1
             if seguidas == FALHAS_SEGUIDAS_MAX:
                 raise RuntimeError(f"{seguidas} falhas seguidas, busca interrompida; última: {e}") from e
-    if da_vez and not ok:
-        raise RuntimeError(f"nenhuma das {len(da_vez)} empresas respondeu")
+    if ok < PARTE_MINIMA * len(da_vez):
+        raise RuntimeError(f"só {ok} de {len(da_vez)} empresas responderam")
+    if conferir and sem_nome == len(conferir):
+        raise RuntimeError("as listas vieram, mas nenhum nome de empresa pôde ser conferido")
     log.info("B3: %d de %d empresas", ok, len(da_vez))
     return ok

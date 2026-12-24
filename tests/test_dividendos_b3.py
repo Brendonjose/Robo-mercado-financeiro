@@ -32,10 +32,11 @@ def linha(data_com, valor, classe="ON", preco="10,00", tipo="DIVIDENDO"):
 
 
 class Site:
-    """{raiz: (nome, linhas)}. Guarda o que foi pedido."""
+    """{raiz: (nome, linhas)}. Guarda o que foi pedido. `antigos`: {nome que a empresa já teve: linhas}."""
 
     def __init__(self, empresas, por_pagina=b3.POR_PAGINA):
         self.empresas, self.por_pagina, self.pedidos, self.cai = empresas, por_pagina, [], set()
+        self.antigos, self.sem_nomes = {}, False
 
     def __call__(self, url):
         metodo, corpo = url.rsplit("/", 2)[1:]
@@ -43,10 +44,13 @@ class Site:
         if metodo == "GetListedSupplementCompany":
             raiz = p["issuingCompany"]
             self.pedidos.append(f"nome {raiz}")
+            if self.sem_nomes:
+                raise ConnectionError("fora do ar")
             r = [{"tradingName": f"{self.empresas[raiz][0]}   "}] if raiz in self.empresas else []
         else:
             [(raiz, linhas)] = [(r, ls) for r, (n, ls) in self.empresas.items()
-                                if n.replace("/", "").replace(".", "") == p["tradingName"]] or [("?", [])]
+                                if n.replace("/", "").replace(".", "") == p["tradingName"]] or [
+                                    ("?", self.antigos.get(p["tradingName"], []))]
             self.pedidos.append(f"lista {raiz}")
             inicio = (p["pageNumber"] - 1) * self.por_pagina
             r = {"page": {"totalRecords": len(linhas), "totalPages": -(-len(linhas) // self.por_pagina)},
@@ -296,6 +300,20 @@ def test_formato_diferente_e_erro(resposta):
         b3.buscar("AAAA", "INVENTADA", "2021-01-01", lambda url: resposta, pausa=0)
 
 
+@pytest.mark.parametrize("campo", ["valueCash", "ratio", "closingPricePriorExDate"])
+@pytest.mark.parametrize("texto", ["0.50", "2.753976596", "1.234", "1,234.56", "12.34,5", "-1,0", "1e3", "nan", "1,", " "])
+def test_numero_em_outro_formato_e_erro(campo, texto):
+    site = Site({"AAAA": ("INVENTADA", [{**linha("02/03/2026", "1,0"), campo: texto}])})
+    with pytest.raises(b3.ErroB3):
+        b3.buscar("AAAA", "INVENTADA", "2021-01-01", site, pausa=0)
+
+
+@pytest.mark.parametrize("texto, valor", [("0,50", 0.5), ("1.234,5", 1234.5), ("1234,5", 1234.5), ("12.345.678,9", 12345678.9), ("3", 3)])
+def test_numero_no_formato_brasileiro(texto, valor):
+    site = Site({"AAAA": ("INVENTADA", [linha("02/03/2026", texto)])})
+    assert b3.buscar("AAAA", "INVENTADA", "2021-01-01", site, pausa=0)[1]["ON", "2026-03-02"].parcelas == ((valor, False),)
+
+
 def test_linha_antiga_ilegivel_nao_atrapalha():
     site = Site({"AAAA": ("INVENTADA", [linha("02/03/1995", "?"), linha("02/03/2026", "1,0")])})
     assert list(b3.buscar("AAAA", None, "2021-01-01", site, pausa=0)[1]) == [("ON", "2026-03-02")]
@@ -353,7 +371,7 @@ def test_b3_fora_para_depois_de_10_falhas_e_nao_apaga_nada(con):
 def test_poucas_empresas_e_nenhuma_responde_tambem_e_falha(con):
     tickers, site = _empresas(con, 2)
     site.cai = {"todas"}
-    with pytest.raises(RuntimeError, match="nenhuma"):
+    with pytest.raises(RuntimeError, match="0 de 2"):
         baixar_b3(con, site, tickers)
 
 
@@ -361,6 +379,157 @@ def test_uma_empresa_com_erro_nao_impede_as_outras(con):
     tickers, site = _empresas(con, 3)
     site.cai = {tickers[0][:4]}
     assert baixar_b3(con, site, tickers) == 2 and guardados(con, tickers[2])
+
+
+def test_menos_da_metade_responde_e_falha_mas_guarda_o_que_veio(con):
+    tickers, site = _empresas(con, 5)
+    site.cai = {t[:4] for t in tickers[:3]}
+    with pytest.raises(RuntimeError, match="2 de 5"):
+        baixar_b3(con, site, tickers)
+    assert guardados(con, tickers[4])
+
+
+# ---------- empresa que troca de nome ----------
+
+def _noites(con, site, tickers, quantas, prioritarios=()):
+    for n in range(1, quantas + 1):
+        dia = HOJE + timedelta(days=n)
+        if dia.weekday() < 5:
+            baixar_b3(con, site, tickers, prioritarios, dia)
+            yield dia
+
+
+def test_nome_antigo_que_ainda_responde_e_trocado_em_um_mes(con):
+    """Caso real (CCR, hoje Motiva): o nome antigo continua respondendo, só que sem os pagamentos novos."""
+    velhas = [linha("26/04/2024", "1,0"), linha("05/11/2024", "2,0")]
+    yahoo(con)
+    site = Site({"AAAA": ("NOME VELHO", velhas)})
+    baixar_b3(con, site, ["AAAA3"])
+    site.antigos["NOME VELHO"] = velhas
+    site.empresas["AAAA"] = ("NOME NOVO", [linha("06/11/2024", "2,0"), linha("04/09/2026", "3,0")])
+    list(_noites(con, site, ["AAAA3"], 35))
+    # o de 04/2024 só estava na lista antiga e fica; o de 11/2024 mudou um dia e conta uma vez só
+    assert guardados(con) == [("2024-04-29", 1.0, "b3"), ("2024-11-07", 2.0, "b3"), ("2026-09-08", 3.0, "b3")]
+    assert con.execute("SELECT nome FROM lp_b3_empresas").fetchone()[0] == "NOME NOVO"
+
+
+def test_nomes_sao_conferidos_uma_vez_por_mes_espalhados(con):
+    tickers, site = _empresas(con, 60)
+    baixar_b3(con, site, tickers)
+    vezes = {t[:4]: 0 for t in tickers}
+    site.pedidos = []
+    for _ in _noites(con, site, tickers, 50, tickers[:5]):
+        nomes = [p[5:] for p in site.pedidos if p.startswith("nome")]
+        site.pedidos = []
+        assert len(nomes) <= 3                                      # 60 empresas em 20 noites
+        for r in nomes:
+            vezes[r] += 1
+    assert set(vezes.values()) <= {1, 2, 3}
+
+
+def test_conferencia_do_nome_fora_do_ar_nao_segura_a_lista_mas_aparece(con):
+    tickers, site = _empresas(con, 3)
+    baixar_b3(con, site, tickers)
+    site.sem_nomes = True
+    for t in tickers:
+        nome, linhas = site.empresas[t[:4]]
+        site.empresas[t[:4]] = (nome, [*linhas, linha("10/08/2026", "0,7")])
+    with pytest.raises(RuntimeError, match="nome"):
+        baixar_b3(con, site, tickers, tickers, HOJE + timedelta(days=14))
+    assert all(len(guardados(con, t)) == 2 for t in tickers)
+
+
+def test_nome_novo_ainda_sem_lista_continua_com_o_antigo(con):
+    tickers, site = _empresas(con, 1)
+    baixar_b3(con, site, tickers)
+    site.antigos["NOME AAAA3"] = site.empresas["AAAA"][1]
+    site.empresas["AAAA"] = ("NOME NOVO", [])
+    assert baixar_b3(con, site, tickers, tickers, HOJE + timedelta(days=14)) == 1
+    assert "nome AAAA" in site.pedidos[2:]
+    assert con.execute("SELECT nome FROM lp_b3_empresas").fetchone()[0] == "NOME AAAA3"
+
+
+# ---------- pagamento passado não some ----------
+
+def _duas_listas(con, antes, depois):
+    yahoo(con)
+    juntos(con, *antes)
+    baixar_b3(con, Site({"AAAA": ("INVENTADA", depois)}), ["AAAA3"], ["AAAA3"], HOJE + timedelta(days=1))
+    return guardados(con)
+
+
+def test_lista_mais_curta_nao_apaga_pagamento_passado(con, caplog):
+    pagos = _duas_listas(con, [linha("26/04/2024", "2,0"), linha("08/05/2026", "0,5"), linha("08/05/2026", "0,6", "PN")],
+                         [linha("08/05/2026", "0,4")])
+    assert pagos == [("2024-04-29", 2.0, "b3"), ("2026-05-11", 0.4, "b3")]          # o valor corrigido entra
+    assert "2024-04-26" in caplog.text
+    assert con.execute("SELECT COUNT(*) FROM lp_dividendos_b3 WHERE classe = 'PN'").fetchone()[0] == 1
+
+
+def test_anuncio_futuro_cancelado_pode_sair(con):
+    _duas_listas(con, [linha("08/05/2026", "0,5"), linha("15/01/2027", "0,3")], [linha("08/05/2026", "0,5")])
+    assert [r[0] for r in con.execute("SELECT data_com FROM lp_dividendos_b3")] == ["2026-05-08"]
+
+
+@pytest.mark.parametrize("nova, valor", [("12/05/2026", "0,5"), ("06/05/2026", "0,55"), ("20/05/2026", "0,5")])
+def test_b3_corrige_a_data_e_o_pagamento_nao_fica_duas_vezes(con, nova, valor):
+    """O de fevereiro tem o mesmo valor: mesmo assim é o de maio que andou."""
+    pagos = _duas_listas(con, [linha("09/02/2026", "0,5"), linha("08/05/2026", "0,5")],
+                         [linha("09/02/2026", "0,5"), linha(nova, valor)])
+    assert len(pagos) == 2 and pagos[1][1] == float(valor.replace(",", "."))
+
+
+def test_data_corrigida_para_o_dia_de_outro_pagamento(con):
+    pagos = _duas_listas(con, [linha("08/05/2026", "0,5"), linha("11/05/2026", "0,3")],
+                         [linha("11/05/2026", "0,3"), linha("11/05/2026", "0,5")])
+    assert pagos == [("2026-05-12", 0.8, "b3")]
+
+
+def test_pagador_mensal_perde_um_mes_quando_sai_o_proximo(con):
+    """Valor igual todo mês: o mês novo não é o antigo com a data corrigida."""
+    pagos = _duas_listas(con, [linha("30/09/2026", "0,1"), linha("30/10/2026", "0,1")],
+                         [linha("30/09/2026", "0,1"), linha("30/11/2026", "0,1")])
+    assert [d for d, _, _ in pagos] == ["2026-10-01", "2026-11-03", "2026-12-01"]
+
+
+def do_yahoo(con, *pagos, desdobramentos=()):
+    r = {"precos": [("2026-12-22", 10.0)], "dividendos": list(pagos), "desdobramentos": list(desdobramentos)}
+    assert universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: r, pausa=0)["ok"] == 1
+
+
+def test_yahoo_sem_dividendos_nao_apaga_os_que_so_ele_tinha(con, caplog):
+    do_yahoo(con, ("2024-05-02", 0.25), ("2026-05-11", 0.5), desdobramentos=[("2025-03-10", 2.0)])
+    juntos(con, linha("10/06/2024", "0,3"))
+    do_yahoo(con)
+    assert guardados(con) == [("2024-05-02", 0.25, "yahoo"), ("2024-06-11", 0.15, "b3"), ("2026-05-11", 0.5, "yahoo")]
+    assert "2026-05-11" in caplog.text
+
+
+def test_yahoo_vazio_nao_apaga_o_desdobramento_usado_na_b3(con):
+    do_yahoo(con, desdobramentos=[("2025-03-10", 2.0)])
+    juntos(con, linha("10/06/2024", "0,3"))
+    do_yahoo(con)
+    assert guardados(con) == [("2024-06-11", 0.15, "b3")]
+
+
+def test_pagamento_que_sobrou_do_yahoo_acompanha_desdobramento_novo(con):
+    do_yahoo(con, ("2024-05-02", 0.4), ("2026-05-11", 0.5))
+    do_yahoo(con, ("2026-05-11", 0.25), desdobramentos=[("2026-10-01", 2.0)])
+    assert guardados(con) == [("2024-05-02", 0.2, "yahoo"), ("2026-05-11", 0.25, "yahoo")]
+
+
+@pytest.mark.parametrize("nova, valor", [("2026-05-13", 0.5), ("2026-05-08", 0.55), ("2026-05-20", 0.5)])
+def test_yahoo_corrige_a_data_ou_o_valor(con, nova, valor):
+    do_yahoo(con, ("2026-02-10", 0.5), ("2026-05-11", 0.5))
+    do_yahoo(con, ("2026-02-10", 0.6), (nova, valor))
+    assert guardados(con) == [("2026-02-10", 0.6, "yahoo"), (nova, valor, "yahoo")]
+
+
+def test_yahoo_corrige_desdobramento_errado(con):
+    do_yahoo(con, ("2024-05-02", 0.25), desdobramentos=[("2025-03-10", 2.0)])
+    do_yahoo(con, ("2024-05-02", 0.5))
+    assert guardados(con) == [("2024-05-02", 0.5, "yahoo")]
+    assert con.execute("SELECT COUNT(*) FROM lp_desdobramentos").fetchone()[0] == 0
 
 
 def test_lista_que_esvaziou_nao_apaga_o_que_ja_havia(con, caplog):

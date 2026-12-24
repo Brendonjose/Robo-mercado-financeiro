@@ -1,7 +1,8 @@
 """Lista oficial de dividendos e juros sobre capital próprio da B3 (página "Empresas listadas").
 
 - Um pedido por empresa traz todas as classes de papel (ON, PN, UNT). Só os maiores bancos têm várias páginas.
-- A lista é pedida pelo nome de pregão, que se descobre pelas 4 letras do código.
+- A lista é pedida pelo nome de pregão, que se descobre pelas 4 letras do código. Quando a empresa troca de nome,
+  o antigo continua respondendo, mas sem os pagamentos novos: por isso o nome precisa ser conferido de vez em quando.
 - Valores como foram anunciados, sem ajuste por desdobramento. A data é a do último dia COM direito.
 - Devolução de capital (restituição, redução, amortização) vem na mesma lista e sai marcada: não é dividendo.
 - Fundos imobiliários não estão nessa lista.
@@ -38,6 +39,8 @@ class Anuncio:
 Pagamentos = dict[tuple[str, str], Anuncio]         # (classe, data-com)
 DEVOLUCAO = re.compile(r"\brest(ituicao)?\b.*\bcap|\breducao\b.*\bcap|\bamortiza")
 
+NUMERO = re.compile(r"([0-9]+|[0-9]{1,3}(\.[0-9]{3})+)(,[0-9]+)?")
+
 
 class ErroB3(Exception):
     """A B3 respondeu algo diferente do esperado."""
@@ -56,7 +59,7 @@ def _pedir(metodo: str, pedido: dict, baixar: Baixar, pausa: float) -> object:
         raise ErroB3(f"{metodo}: a resposta não é a esperada") from e
 
 
-def _nome_de_pregao(raiz: str, baixar: Baixar, pausa: float) -> str:
+def nome_de_pregao(raiz: str, baixar: Baixar = baixar, pausa: float = PAUSA) -> str:
     r = _pedir("GetListedSupplementCompany", {"issuingCompany": raiz, "language": "pt-br"}, baixar, pausa)
     try:
         return r[0]["tradingName"].strip()
@@ -83,6 +86,9 @@ def _linhas(nome: str, baixar: Baixar, pausa: float) -> list[dict]:
 
 
 def _numero(texto: str) -> float:
+    """Só no formato brasileiro. "1.234", sem vírgula, pode ser mil ou um: é erro."""
+    if not NUMERO.fullmatch(texto) or ("." in texto and "," not in texto):
+        raise ValueError(f"número em outro formato: {texto}")
     return float(texto.replace(".", "").replace(",", "."))
 
 
@@ -117,7 +123,7 @@ def buscar(raiz: str, nome: str | None, desde: str, baixar: Baixar = baixar,
     Quem já sabe o nome economiza um pedido. Lista vazia pode ser troca de nome: aí ele é conferido."""
     linhas = _linhas(nome, baixar, pausa) if nome else []
     if not linhas:
-        novo = _nome_de_pregao(raiz, baixar, pausa)
+        novo = nome_de_pregao(raiz, baixar, pausa)
         if novo != nome:
             nome, linhas = novo, _linhas(novo, baixar, pausa)
     return nome, _agrupar(linhas, desde)

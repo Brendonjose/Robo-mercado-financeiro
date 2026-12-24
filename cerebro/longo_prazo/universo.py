@@ -199,7 +199,7 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
 
     Devolve {"ok": n, "falhou": [tickers sem atualizar], "fonte_fora": bool}. Depois de 10 falhas
     seguidas para e marca fonte_fora; os dados antigos ficam.
-    Troca tudo o que veio do Yahoo a cada busca: correção ou desdobramento muda também os pagamentos antigos."""
+    Cada busca corrige também os pagamentos antigos (valor, data, desdobramento), mas nunca os apaga."""
     criar_tabelas(con)
     hoje = date.today()
     desde = dividendos.inicio(hoje)
@@ -213,10 +213,7 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
             if not r["precos"]:         # o Yahoo responde vazio quando falha: não é "não pagou"
                 raise ValueError("o Yahoo não devolveu preços")
             with con:
-                con.execute("DELETE FROM lp_desdobramentos WHERE ticker = ?", (ticker,))
-                con.executemany("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)",
-                                [(ticker, d, f) for d, f in r["desdobramentos"]])
-                dividendos.gravar(con, ticker, hoje, dict(r["dividendos"]))         # junta com a lista da B3
+                dividendos.gravar_do_yahoo(con, ticker, hoje, dict(r["dividendos"]), dict(r["desdobramentos"]))
                 con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, hoje.isoformat()))
             ok, seguidas = ok + 1, 0
         except Exception as e:          # rede e yfinance levantam vários tipos de erro
