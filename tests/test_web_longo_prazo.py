@@ -389,6 +389,9 @@ def test_dados_dos_graficos(site, cheio):  # noqa: F811
     assert len(site.get("/dados/longo-prazo/preco/BETA11").json()["series"]) == 1
     d = site.get("/dados/longo-prazo/dividendos/ALFA3").json()
     assert d["eixo"] == ["2021", "2022", "2023", "2024", "2025", "2026"] and d["series"][0]["valores"][0] == pytest.approx(120)
+    # antes do primeiro pagamento guardado não se sabe: não vira barra de zero
+    d = site.get("/dados/longo-prazo/dividendos/BETA11").json()
+    assert d["eixo"] == ["2023", "2024", "2025", "2026"] and "Nenhum pagamento guardado de 2021 até 2023" in d["nota"]
     d = site.get("/dados/longo-prazo/dividendos/BETA11?passo=mes").json()
     assert len(d["eixo"]) == 12 and d["eixo"][-1] == "2026-12"
     d = site.get("/dados/longo-prazo/resultado/DELT3?conta=lucro").json()

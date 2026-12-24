@@ -133,3 +133,18 @@ def test_preco_automatico_no_navegador(con, endereco, monkeypatch):  # noqa: F81
                 (HOJE.isoformat(), f"{HOJE}T10:30:00-03:00"))
     con.commit()
     _roteiro("navegador_precos.js", endereco)
+
+
+def test_longo_prazo_no_navegador(con, endereco, monkeypatch):  # noqa: F811
+    from cerebro.coleta import cotahist
+    from cerebro.longo_prazo import ciclo, mercado
+    from tests import longo_prazo_inventado as lp
+    lp.parar_relogio(monkeypatch)
+    ciclo.criar_tabelas(con)
+    con_m = mercado.conectar()
+    lp.semear_mercado(con_m, cotahist.PASTA_PRECOS)
+    lp.semear_carteira(con)
+    rel = ciclo.montar_relatorio(con, con_m, HOJE)
+    con_m.close()
+    ciclo.guardar_relatorio(con, rel)
+    _roteiro("navegador_longo_prazo.js", endereco, rel["compras"][0]["ticker"])

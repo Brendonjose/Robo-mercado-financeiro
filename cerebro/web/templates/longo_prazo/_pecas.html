@@ -23,7 +23,7 @@
 {% macro busca(q='') %}
 <form class="procura" action="/longo-prazo/buscar" role="search">
   <label class="so-leitor" for="procura-q">Procurar empresa ou fundo</label>
-  <span class="procura-campo">{{ icone('lupa') }}<input id="procura-q" name="q" type="search" value="{{ q }}" maxlength="60" placeholder="Código ou nome, como BBAS3" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" required></span>
+  <span class="procura-campo">{{ icone('lupa') }}<input id="procura-q" name="q" type="search" value="{{ q }}" maxlength="60" placeholder="Código ou nome" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" required></span>
   <button class="botao">Procurar</button>
   <ul class="procura-lista" hidden></ul>
   <p class="so-leitor" role="status"></p>
@@ -46,7 +46,7 @@
   <div class="papel-nome"><a href="/longo-prazo/empresa/{{ s.ticker|urlencode }}"><b>{{ s.ticker }}</b><small>{{ s.nome }}</small></a></div>
   <div class="papel-selo">{{ selo(s.nivel) }}</div>
   <div class="papel-marcas">{{ marcas(s['itens']) }}</div>
-  <p class="papel-motivo">{{ texto or s.motivo or 'Passa em todas as regras' }}</p>
+  <p class="papel-motivo">{{ texto or s.resumo }}</p>
   {% if decisao.mes and s.ticker in decisao.papeis %}{% set atual = decisao.anotadas.get(s.ticker) %}
   <details class="papel-decidir dobra"><summary>{{ decisoes.get(atual, 'Decidir') if atual else 'Decidir' }}<span class="so-leitor">, {{ s.ticker }}</span></summary>{{ decidir(s.ticker, decisao, volta) }}</details>
   {% elif decisao.anotadas.get(s.ticker) %}<div class="papel-decidir">{{ decidir(s.ticker, decisao, volta) }}</div>{% endif %}
@@ -67,14 +67,14 @@
 {% if rel.compras %}
 <ul class="compras">{% for c in rel.compras %}
   <li>
-    <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b>{{ c.total|dinheiro }}</b></div>
+    <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b class="compra-valor">{{ c.total|dinheiro }}</b></div>
     <p>{{ c.motivo }}</p>
     <p class="nota">A {{ (c.preco * 100)|round|int|brl }} cada, preço de {{ c.data_preco|data }}</p>
     {{ decidir(c.ticker, decisao, volta) }}
   </li>{% endfor %}
 </ul>
 <p class="compras-total">Total: {{ rel.total_compras|dinheiro }} de {{ rel.objetivo.valor|dinheiro }}</p>
-<p class="nota">O robô não compra nada: os botões só anotam a sua decisão. A compra é com você, na corretora.</p>
+<p class="nota">O robô não compra nada{{ ': os botões só anotam a sua decisão' if decisao }}. A compra é com você, na corretora.</p>
 {% else %}
 <div class="vazio"><p><b>Este mês, espere.</b> {{ rel.espere }}</p></div>
 {% endif %}

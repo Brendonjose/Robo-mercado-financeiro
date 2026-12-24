@@ -16,8 +16,8 @@
   <div class="dois-lados projecoes">
     {% for x in projecoes %}
     <div><h3>{{ x.ano }}</h3>
-    <table class="tabela simples"><thead><tr><th scope="col">Rendendo</th><th scope="col" class="num">Dinheiro de {{ x.ano }}</th><th scope="col" class="num">Dinheiro de hoje</th></tr></thead>
-      <tbody>{% for l in x.linhas %}<tr><th scope="row">{{ (l.taxa * 100)|round|int }}% ao ano</th><td class="num">{{ l.renda_mes|dinheiro }}</td><td class="num">{{ l.renda_mes_hoje|dinheiro }}</td></tr>{% endfor %}</tbody></table>
+    <table class="tabela simples"><thead><tr><th scope="col">Rende ao ano</th><th scope="col" class="num">Dinheiro de {{ x.ano }}</th><th scope="col" class="num">Dinheiro de hoje</th></tr></thead>
+      <tbody>{% for l in x.linhas %}<tr><th scope="row">{{ (l.taxa * 100)|round|int }}%</th><td class="num">{{ l.renda_mes|dinheiro }}</td><td class="num">{{ l.renda_mes_hoje|dinheiro }}</td></tr>{% endfor %}</tbody></table>
     <p class="nota">Carteira em {{ x.ano }}: de {{ x.linhas[0].patrimonio|dinheiro }} a {{ x.linhas[-1].patrimonio|dinheiro }}</p></div>
     {% endfor %}
   </div>

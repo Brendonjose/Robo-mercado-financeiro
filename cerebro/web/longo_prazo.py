@@ -92,7 +92,10 @@ def primeira_carga(con_m) -> str:
 # ---------------------------------------------------------------- selo
 def _selo(s: dict) -> dict:
     """O selo com as marcas de cada regra e uma frase do que falta."""
-    return s | {"nome_nivel": analise.NOME_NIVEL[s["nivel"]], "motivo": textos.por_que_do_selo(s)}
+    dy, motivo = s["indicadores"].get("dy_12m"), textos.por_que_do_selo(s)
+    diz = "Dividendos em 12 meses" in motivo        # o motivo já traz o número: não repete
+    paga = f"Paga {_pct(dy)} ao ano em dividendos." if dy is not None and not diz else ""
+    return s | {"resumo": f"{paga} {motivo[:1].upper()}{motivo[1:]}".strip()}
 
 
 def frase_do_selo(s: dict) -> str:
@@ -434,7 +437,13 @@ def grafico_dividendos(con_m, ticker: str, passo: str, hoje: date) -> dict:
     linhas = pagos["meses" if passo == "mes" else "anos"]
     if not any(v for _, v in linhas):
         return _grafico([], [], "Não pagou nada nos últimos 12 meses." if passo == "mes" else f"Não pagou nada desde {linhas[0][0]}.")
-    nota = None if passo == "mes" else f"{linhas[-1][0]} vai até {data_br(pagos['ate'])}."
+    nota = None
+    if passo == "ano":          # antes do primeiro pagamento do gráfico, não se sabe se não pagou ou se falta o dado
+        nota = f"{linhas[-1][0]} vai até {data_br(pagos['ate'])}."
+        primeiro = next(i for i, (_, v) in enumerate(linhas) if v)
+        if primeiro:
+            nota += f" Nenhum pagamento guardado de {linhas[0][0]} até {linhas[primeiro][0]}."
+            linhas = linhas[primeiro:]
     return _grafico([q for q, _ in linhas], [{"nome": "Pago por papel", "cor": "c2", "valores": [_centavos(v) for _, v in linhas]}],
                     passo=passo, formato="cota", nota=nota)
 

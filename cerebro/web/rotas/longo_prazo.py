@@ -118,13 +118,14 @@ def buscar(request: Request, q: str = ""):
 
 
 @router.get(PAGINA + "/empresa/{ticker:path}")
-def empresa(request: Request, ticker: str):
+def empresa(request: Request, ticker: str, passo: str = ""):
     with dados.abrir() as con, tela.abrir_mercado() as con_m:
         achado = tela.achar(con, con_m, ticker)
         ctx = tela.empresa(con, con_m, *achado, fin.hoje()) if achado else None
     if ctx is None:
         return _busca(request, ticker[:60], 404)
-    return _mostrar(request, "empresa", {**ctx, "periodos_dividendo": tela.PERIODOS.items()})
+    return _mostrar(request, "empresa", {**ctx, "periodos_dividendo": tela.PERIODOS.items(),
+                                          "passo": filtros.escolha(passo, tela.PERIODOS, "ano")})
 
 
 # ---------------------------------------------------------------- relatórios
