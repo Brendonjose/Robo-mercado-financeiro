@@ -240,15 +240,17 @@ PERGUNTAS = {
 def _resumo_do_pedido(c: Conversa, dados: _Dados) -> str:
     o = _pedido(c, dados)
     passaram = busca.filtrar(o, dados.selos, dados.analise)
+    limites = carregar_limites()
     linhas = [f"📋 Seu pedido de {mes_e_ano(c.mes)}", *(f"{a}: {b}" for a, b in textos.linhas_do_pedido(vars(o))), "",
               objetivo.dentro_da_meta(o, dados.selos, dados.analise)[1]]
     if passaram:
-        linhas.append(f"Passam hoje: {len(passaram)}.")
+        linhas.append(f"Hoje: {textos.contagem(**busca.contar(passaram))}.")
     elif dados.selos:
         linhas.append("Hoje nenhum passa.")
         proximos = busca.mais_proximos(o, dados.selos, ciclo.MAX_PROXIMOS, dados.analise)
         linhas += ["Os mais próximos:"] if proximos else []
-        linhas += [f"• {s['ticker']}: {'; '.join(s['faltou'])}" for s in proximos]
+        linhas += [f"• {s['ticker']}: {'; '.join(s['faltou'])}{textos.ressalva_curta(busca.ressalva_dividendo(s, limites))}"
+                   for s in proximos]
     return "\n".join([*linhas, "", "Afrouxar volta só ao que não deixou ninguém passar. Manter guarda o pedido assim mesmo."
                       if _ninguem_passa(c, dados) else "Confirmar guarda o pedido. Refazer começa de novo."])
 
@@ -568,9 +570,10 @@ def texto_resumo() -> str:
         linhas += filter(None, [textos.origem_do_pedido(vars(o))])
         linhas += ["", "🏁 Metas", *(f"{nome}: {atual} (meta {meta})" for nome, atual, meta in
                                      textos.linhas_das_metas(metas.medir(con, _agora().date()), limites["metas"]))]
-        linhas += ["", f"🏢 Passam hoje: {len(passaram)}" if dados.selos else "🏢 Ainda sem dados do mercado."]
+        linhas += ["", f"🏢 Hoje: {textos.contagem(**busca.contar(passaram))}" if dados.selos else "🏢 Ainda sem dados do mercado."]
         linhas += [f"{textos.ICONES[s['nivel']]} {s['ticker']}, {regras.NOME_NIVEL[s['nivel']]}"
-                   for s in passaram[:ciclo.MAX_LISTA]]
+                   + textos.ressalva_curta(busca.ressalva_dividendo(s, limites))
+                   for s in busca.primeiros(o, passaram, ciclo.MAX_LISTA)]
         if len(passaram) > ciclo.MAX_LISTA:
             linhas.append(f"e mais {len(passaram) - ciclo.MAX_LISTA}")
         return "\n".join([*linhas, "", ciclo.frase_da_entrega(con, mes, _agora()), "Para mudar o pedido, mande /objetivo."])

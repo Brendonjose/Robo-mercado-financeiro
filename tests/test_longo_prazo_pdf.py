@@ -8,9 +8,10 @@ import pytest
 from pypdf import PdfReader
 
 from cerebro.longo_prazo import ciclo, mercado, objetivo, textos
+from cerebro.longo_prazo.selo import carregar_limites
 from cerebro.relatorios import longo_prazo_pdf
 from tests.test_busca import selo
-from tests.test_ciclo import JANEIRO, con, con_m, item, selos  # noqa: F401  (fixtures)
+from tests.test_ciclo import CAI, JANEIRO, SAINDO, con, con_m, item, selos  # noqa: F401  (fixtures)
 
 
 def _texto(rel):
@@ -40,6 +41,21 @@ def test_pdf_mostra_os_mais_proximos(con, con_m, rel):  # noqa: F811
     objetivo.gravar(con, replace(JANEIRO, tipo="acoes", pl_max=2.0))
     texto, _ = _texto(ciclo.montar_relatorio(con, con_m, date(2027, 1, 20)))
     assert "mais próximos" in texto and "você pediu no máximo 2" in texto
+
+
+def test_pdf_mostra_contagem_ressalva_e_por_que_a_sugestao_difere(con, con_m, selos, rel):  # noqa: F811
+    selos.append(selo("PLAN3", **SAINDO))
+    rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
+    texto, _ = _texto(rel)
+    assert "4 com selo Aprovada, de 5 que cabem no pedido" in texto
+    assert CAI in texto and textos.POR_QUE_DIFERE in texto
+    velho = {k: v for k, v in rel.items() if k not in ("aprovadas", "ressalvas")}
+    assert "5 cabem no pedido" in _texto(velho)[0]
+
+
+def test_pdf_mostra_inteiro_o_motivo_de_esperar(rel):
+    rel["compras"], rel["espere"] = [], ciclo.frase_das_causas({c: 12 for c in ciclo.CAUSAS}, 5000000, carregar_limites())
+    assert rel["espere"] in _texto(rel)[0]
 
 
 def test_pdf_com_texto_da_ia_marcado(rel):

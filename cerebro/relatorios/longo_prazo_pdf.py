@@ -50,12 +50,13 @@ def _capa(pdf: _Pdf, rel: dict) -> None:
         pdf.escrever(MARGEM, 67, f"De {brl(rel['objetivo']['valor'])} para investir no mês", 11, cor=AZUL_APOIO)
     else:
         pdf.escrever(MARGEM, 43, "Este mês, espere", 28, "B", BRANCO)
-        for n, linha in enumerate(pdf.quebrar(rel["espere"], UTIL, 12, maximo=3)):
-            pdf.escrever(MARGEM, 57 + 5.8 * n, linha, 12, cor=AZUL_APOIO, limpo=True)
+        tamanho, passo = (12, 5.8) if len(pdf.quebrar(rel["espere"], UTIL, 12)) <= 3 else (10, 4.6)
+        for n, linha in enumerate(pdf.quebrar(rel["espere"], UTIL, tamanho, maximo=4)):
+            pdf.escrever(MARGEM, 56 + passo * n, linha, tamanho, cor=AZUL_APOIO, limpo=True)
     pdf.risco(76, AZUL_LINHA, .25)
     metas = textos.linhas_das_metas(rel["medidas"], rel["metas"])
     quadros = [*((nome, atual, f"Meta: {meta}") for nome, atual, meta in metas),
-               ("Atendem ao pedido", str(rel["total"]),
+               ("Cabem no pedido", str(rel["total"]),
                 f"Selos de {data_br(rel['data_selos'])}" if rel["data_selos"] else "Ainda sem selos")]
     for x, (nome, valor, nota) in zip((MARGEM, MARGEM + 58, MARGEM + 131), quadros):
         pdf.escrever(x, 81, nome, 10.5, cor=AZUL_APOIO)
@@ -88,6 +89,7 @@ def _compras(pdf: _Pdf, rel: dict) -> None:
         pdf.paragrafo(c["motivo"])
         if ia.get(c["ticker"]):
             _texto_da_ia(pdf, ia[c["ticker"]])
+    pdf.paragrafo(textos.POR_QUE_DIFERE)
     pdf.paragrafo("O robô não compra nada. Depois de comprar na corretora, lance no Telegram com a quantidade e o preço que "
                   f"pagou, por exemplo: {textos.como_lancar(rel['compras'][0])}")
 
@@ -110,13 +112,16 @@ def _empresas(pdf: _Pdf, rel: dict) -> None:
         pdf.frase("Ainda não há empresas para mostrar neste relatório.")
         return
     if passaram:
-        _secao(pdf, "Quem atende ao pedido", "Na ordem do selo e depois da nota. Dividendo e ROE são por ano.", 30)
+        _secao(pdf, "Quem atende ao pedido", f"{textos.contagem(rel['total'], rel.get('aprovadas'))}. Na ordem do selo e depois da nota"
+                f"{', alternando ação e FII' if rel['objetivo']['tipo'] == 'ambos' else ''}. Dividendo e ROE são por ano.", 30)
     else:
         _secao(pdf, "Os mais próximos do pedido", "Ninguém atende a tudo. Embaixo de cada um, o que faltou.", 30)
     colunas = [("Ativo", 84, False), ("Dividendo", 25, True), ("P/L", 18, True), ("ROE", 21, True), ("Preço", 32, True)]
     for n, s in enumerate(itens):
         motivo = textos.por_que_do_selo(s) if passaram else "; ".join(s["faltou"])
         linhas = pdf.quebrar(motivo, UTIL - 6, 9.5, maximo=6) if motivo else []
+        ressalva = (rel.get("ressalvas") or {}).get(s["ticker"])
+        linhas += pdf.quebrar(ressalva, UTIL - 6, 9.5) if ressalva else []
         nota = f", {round(100 * s['nota'])}% dos itens" if s["nota"] is not None else ""
         ativo = {"t": s["ticker"], "sub": s["nome"], "b": True}
         celulas, altura = pdf._medir(colunas, [ativo, *_numeros(s)])

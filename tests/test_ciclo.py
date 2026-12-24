@@ -290,7 +290,7 @@ def test_pdf_que_falha_nao_segura_o_texto(con, con_m, selos, tel, monkeypatch):
     ligar(con)
     tel.fora = "pdf"
     assert ciclo.rodar(con, con_m, quando("2027-01-20T19:00"), tel) == 1        # o PDF ficou para depois
-    assert "PDF não" in tel.textos[0]
+    assert "PDF não" in tel.textos[0] and "Tento de novo em 20/01, às 20h." in tel.textos[0]
     # e se nem dá para montar o PDF
     from cerebro.relatorios import longo_prazo_pdf
     monkeypatch.setattr(longo_prazo_pdf, "gerar", lambda rel: 1 / 0)
@@ -298,7 +298,7 @@ def test_pdf_que_falha_nao_segura_o_texto(con, con_m, selos, tel, monkeypatch):
         con.execute("DELETE FROM lp_ciclo WHERE evento = 'relatorio'")
     tel.fora = None
     assert ciclo.rodar(con, con_m, quando("2027-01-20T20:00"), tel) == 1
-    assert "PDF não" in tel.textos[1] and tel.pdfs == []
+    assert "PDF não" in tel.textos[1] and "Tento de novo em 21/01, às 9h." in tel.textos[1] and tel.pdfs == []
 
 
 def test_pdf_que_falhou_vai_na_hora_seguinte_sem_repetir_o_texto(con, con_m, selos, tel):
@@ -353,8 +353,8 @@ def _relatorio(con, con_m, o=JANEIRO, hoje=date(2027, 1, 20)):
 
 def test_relatorio_completo(con, con_m, selos):
     rel, texto = _relatorio(con, con_m)
-    assert [s["ticker"] for s in rel["lista"]] == ["FUNA11", "BBAS3", "TAEE11", "CARA3"]
-    assert rel["papeis"] == ["FUNA11", "BBAS3", "TAEE11", "CARA3"]      # a rotina da noite acompanha estes
+    assert [s["ticker"] for s in rel["lista"]] == ["BBAS3", "FUNA11", "TAEE11", "CARA3"]        # ação, FII, ação...
+    assert rel["papeis"] == ["BBAS3", "FUNA11", "TAEE11", "CARA3"]      # a rotina da noite acompanha estes
     assert 1 <= len(rel["compras"]) <= 3 and rel["espere"] is None
     taee = next(c for c in rel["compras"] if c["ticker"] == "TAEE11")
     assert taee["data_preco"] == "2027-01-19"
@@ -416,7 +416,7 @@ def test_relatorio_espere(con, con_m, selos):
 
 
 @pytest.mark.parametrize("lista,valor,trecho", [
-    ([selo("CARO3", preco=900.0)], 50000, "não paga nem 1 cota"),
+    ([selo("CARO3", preco=900.0)], 50000, "cota acima do valor do mês (R$ 500,00)"),
     ([selo("NADA3", setor=None)], 50000, "limite"),
     ([selo("AAAA3")], 0, "R$ 0,00"),
     ([], 50000, "sem dados do mercado"),
@@ -458,9 +458,11 @@ def test_mensagem_cabe_mesmo_no_pior_caso(con, con_m, selos):
     rel["analise"]["falta"] = [{"titulo": longo, "texto": longo, "numeros": {}}] * 5
     rel["analise"]["estrategia"] = rel["analise"]["faltam"] = [longo] * 9
     rel["compras"] = [{**c, "motivo": longo} for c in rel["compras"]]
+    rel["ressalvas"] = {t: CAI for t in rel["papeis"]}
     rel["textos_ia"] = {"carteira": longo, **{s["ticker"]: longo for s in rel["lista"]}}
-    texto = textos.texto_telegram(rel)
+    texto = textos.texto_telegram(rel, False, quando("2027-01-20T19:00"), quando("2027-01-21T09:00"))
     assert len(texto) <= 4000 and texto.endswith(textos.AVISO_FIXO)
+    assert "Metas" in texto and texto.count("cai de 11,28% para 0%") >= 10
     assert all(c["ticker"] in texto for c in rel["compras"])
 
 
@@ -472,13 +474,99 @@ def test_link_do_site_so_com_endereco(con, con_m, selos, monkeypatch):
     assert "https://exemplo.duckdns.org/longo-prazo/relatorio/2027-01" in textos.texto_telegram(rel)
 
 
+CAI = ("Atenção: o dividendo de 12 meses cai de 11,28% para 0% em 30 dias, se não vier outro pagamento, "
+       "porque pagamento antigo sai da conta.")
+SAINDO = {"dy": 0.1128, "dy_12m_em_30_dias": 0.0, "maior_pagamento_12m": 1.0}
+
+
+def test_contagem_de_aprovadas_na_mensagem_e_no_relatorio(con, con_m, selos):
+    rel, texto = _relatorio(con, con_m)
+    assert (rel["total"], rel["aprovadas"]) == (4, 3)
+    assert "3 com selo Aprovada, de 4 que cabem no pedido" in texto
+    assert textos.contagem(281, 61) == "61 com selo Aprovada, de 281 que cabem no pedido"
+    assert textos.contagem(1, 0) == "Nenhum com selo Aprovada, de 1 que cabe no pedido"
+    assert textos.contagem(1, None) == "1 cabe no pedido" and textos.contagem(9, None) == "9 cabem no pedido"
+
+
+def test_relatorio_guardado_antes_das_chaves_novas_ainda_sai(con, con_m, selos):
+    rel, _ = _relatorio(con, con_m)
+    velho = {k: v for k, v in rel.items() if k not in ("aprovadas", "ressalvas")}
+    assert "4 cabem no pedido" in textos.texto_telegram(velho)
+
+
+def test_lista_alterna_acao_e_fii_e_a_sugerida_de_fora_mantem_os_botoes(con, con_m, selos):
+    # os 5 FIIs e 5 primeiras ações enchem a lista; só a última ação cabe no valor do mês
+    selos[:] = [selo(f"FII{chr(65 + n)}11", tipo="fii", setor=None, preco=900.0) for n in range(12)]
+    selos += [selo(f"EMP{chr(65 + n)}3", preco=900.0) for n in range(12)]
+    selos.append(selo("BARA3", nota=0.86, preco=10.0, maior_pagamento_12m=0.9))
+    rel, texto = _relatorio(con, con_m)
+    assert [s["tipo"] == "fii" for s in rel["lista"]] == [False, True] * 5
+    assert [c["ticker"] for c in rel["compras"]] == ["BARA3"] and "BARA3" not in [s["ticker"] for s in rel["lista"]]
+    assert rel["papeis"][-1] == "BARA3" and len(rel["papeis"]) == 11
+    assert "BARA3: comprar" in str(textos.botoes_decisao(rel)) and textos.POR_QUE_DIFERE in texto
+    assert texto.count("pagamento só") == 1                         # a ressalva da compra sai uma vez
+
+
+def test_por_que_difere_so_com_compra(con, con_m, selos):
+    selos[:] = [selo("CARA3", "quase", 0.7)]
+    assert textos.POR_QUE_DIFERE not in _relatorio(con, con_m)[1]
+
+
+def test_ressalva_do_dividendo_ao_lado_de_quem_esta_na_lista(con, con_m, selos):
+    selos.append(selo("PLAN3", **SAINDO))
+    rel, texto = _relatorio(con, con_m)
+    assert rel["ressalvas"] == {"PLAN3": CAI}
+    linha = next(x for x in texto.splitlines() if "PLAN3" in x)
+    assert linha.endswith("⚠️ Dividendo cai de 11,28% para 0% em 30 dias sem novo pagamento.")
+    rel, texto = _relatorio(con, con_m, replace(JANEIRO, tipo="acoes", pl_max=2.0))     # e nos mais próximos
+    assert rel["ressalvas"] == {"PLAN3": CAI} and "⚠️ Dividendo cai de 11,28%" in texto
+
+
+@pytest.mark.parametrize("lista,tem,nao_tem", [
+    ([selo("PLAN3", **SAINDO)], ["1 com o dividendo", "30 dias"], ["15%", "setor", "cota"]),
+    ([selo("PLAN3", **SAINDO), selo("PLAN4", **SAINDO), selo("CARO3", preco=900.0), selo("NADA3", setor=None),
+      selo("SEMP3", preco=None)],
+     ["2 com o dividendo", "1 com a cota acima do valor do mês", "1 sem setor", "1 sem preço"], ["passari"]),
+    ([selo("CARA3"), selo("PLAN3", **SAINDO)], ["1 com o dividendo", "1 que passaria do limite de 15%", "30% por setor"],
+     ["cota", "sem setor"]),
+])
+def test_espere_nomeia_cada_causa(con, con_m, selos, lista, tem, nao_tem):
+    inv.registrar_operacao(con, "2026-12-01", "CARA3", "compra", 1000, 10000)
+    cotacoes.definir_manual(con, "CARA3", 10000, "2027-01-19")
+    selos[:] = lista
+    rel, texto = _relatorio(con, con_m)
+    assert rel["compras"] == [] and rel["espere"] in texto
+    assert all(t in rel["espere"] for t in tem), rel["espere"]
+    assert not any(t in rel["espere"] for t in nao_tem), rel["espere"]
+
+
+def test_ultima_tentativa_nao_promete_outra(con, con_m, selos, tel, monkeypatch):
+    objetivo.gravar(con, JANEIRO)
+    ligar(con)
+    tel.fora = "pdf"
+    ciclo.rodar(con, con_m, quando("2027-01-29T20:00"), tel)            # último dia útil, última hora
+    assert "PDF não" in tel.textos[0] and "Tento de novo" not in tel.textos[0]
+    with con:
+        con.execute("DELETE FROM lp_ciclo WHERE evento = 'relatorio'")
+    monkeypatch.setattr(ciclo, "montar_relatorio", lambda *_: 1 / 0)
+    ciclo.rodar(con, con_m, quando("2027-01-29T20:00"), tel)
+    assert "Não consegui montar" in tel.textos[1] and "Tento de novo" not in tel.textos[1]
+
+
+def test_nao_saiu_diz_o_dia_certo_quando_o_prazo_cai_no_mes_seguinte(con, con_m, selos, tel):
+    ligar(con)
+    pedir(con, replace(JANEIRO, mes="2026-12"), "2026-12-30T21:00")     # sai em 04/01, tenta até 09/01
+    ciclo.rodar(con, con_m, quando("2027-01-11T09:00"), tel)
+    assert "dezembro" in tel.textos[0] and "até 09/01" in tel.textos[0] and "último dia útil" not in tel.textos[0]
+
+
 # ---------- decisões ----------
 
 def test_todo_papel_do_relatorio_tem_os_tres_botoes(con, con_m, selos):
     rel, texto = _relatorio(con, con_m)
     linhas = textos.botoes_decisao(rel)
     assert [linha[0][1].split("|")[2] for linha in linhas] == rel["papeis"]
-    assert [nome for nome, _ in linhas[0]] == ["FUNA11: comprar", "não quero", "acompanhar"]
+    assert [nome for nome, _ in linhas[0]] == ["BBAS3: comprar", "não quero", "acompanhar"]
     assert [d.split("|")[3] for _, d in linhas[0]] == ["comprar", "nao_quero", "acompanhar"]
     rel, texto = _relatorio(con, con_m, replace(JANEIRO, tipo="acoes", pl_max=2.0))
     assert len(textos.botoes_decisao(rel)) == len(rel["proximos"]) == 3 and "Os botões só anotam" in texto
@@ -492,6 +580,10 @@ def test_comprar_o_que_nao_foi_sugerido(con, con_m, selos):
     assert "Acompanhar" in ciclo.decidir(con, "2027-01", "CARA3", "acompanhar")
     assert ciclo.decisoes(con, "2027-01") == {"CARA3": "acompanhar"}
     assert rotina.papeis_da_lista(con) == set(rel["papeis"])
+    ciclo.decidir(con, "2027-01", "CARA3", "nao_quero")
+    assert rotina.papeis_da_lista(con) == set(rel["papeis"]) - {"CARA3"}
+    inv.registrar_operacao(con, "2026-12-01", "CARA3", "compra", 10, 1000)
+    assert "CARA3" in rotina.papeis_da_carteira(con)                # se está na carteira, os avisos seguem por ela
 
 
 def test_com_a_rotina_de_verdade(con, con_m):

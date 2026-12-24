@@ -369,17 +369,22 @@ def _tem_tabela(con: sqlite3.Connection, nome: str) -> bool:
 
 def papeis_da_lista(con_pessoal: sqlite3.Connection) -> set[str]:
     """Os papéis do relatório mais novo, que vale até sair o próximo, e os que o Brendon marcou naquele mês
-    para comprar ou acompanhar. Vazio sem relatório."""
+    para comprar ou acompanhar, menos os que ele marcou como "não quero". Vazio sem relatório.
+
+    O que ele tem na carteira é acompanhado à parte, por `papeis_da_carteira`, qualquer que seja a decisão."""
     if not _tem_tabela(con_pessoal, "lp_relatorios"):
         return set()
     relatorio = con_pessoal.execute("SELECT mes, dados FROM lp_relatorios ORDER BY mes DESC LIMIT 1").fetchone()
     if not relatorio:
         return set()
     papeis = set(json.loads(relatorio["dados"])["papeis"])
-    if _tem_tabela(con_pessoal, "lp_decisoes"):         # a outra decisão, 'nao_quero', não põe nada na lista
-        papeis |= {r[0] for r in con_pessoal.execute(
-            "SELECT ticker FROM lp_decisoes WHERE mes = ? AND decisao IN ('comprar', 'acompanhar')",
-            (relatorio["mes"],))}
+    if _tem_tabela(con_pessoal, "lp_decisoes"):
+        for ticker, decisao in con_pessoal.execute("SELECT ticker, decisao FROM lp_decisoes WHERE mes = ?",
+                                                   (relatorio["mes"],)):
+            if decisao == "nao_quero":
+                papeis.discard(ticker)
+            elif decisao in ("comprar", "acompanhar"):
+                papeis.add(ticker)
     return papeis
 
 

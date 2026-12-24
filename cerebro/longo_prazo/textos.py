@@ -20,6 +20,29 @@ ICONES = {"aprovada": "🟢", "quase": "🟡", "atencao": "🟠", "fora": "🔴"
 DECISOES = {"comprar": "Vou comprar", "nao_quero": "Não quero", "acompanhar": "Acompanhar"}
 
 
+POR_QUE_DIFERE = ("As sugestões podem não ser as primeiras da lista: a lista segue o selo e a nota, e a sugestão escolhe o que "
+                  "ajuda a sua carteira e cabe no valor do mês.")
+
+
+def contagem(total: int, aprovadas: int | None) -> str:
+    """`aprovadas` None = relatório guardado antes de essa conta existir."""
+    cabem = f"{total} {'cabe' if total == 1 else 'cabem'} no pedido"
+    if aprovadas is None:
+        return cabem
+    return f"{aprovadas or 'Nenhum'} com selo Aprovada, de {cabem.replace(' cabe', ' que cabe', 1)}"
+
+
+def ressalva_curta(ressalva: str | None) -> str:
+    """A frase de `busca.ressalva_dividendo` em poucas palavras, para o Telegram; "" se não há."""
+    if not ressalva:
+        return ""
+    for longo, curto in (("Atenção: o dividendo de 12 meses cai", "Dividendo cai"),
+                         (", se não vier outro pagamento, porque pagamento antigo sai da conta", " sem novo pagamento"),
+                         ("Quase todo o dividendo do ano veio de um pagamento só", "Dividendo quase todo de um pagamento só")):
+        ressalva = ressalva.replace(longo, curto)
+    return f" ⚠️ {ressalva}"
+
+
 def por_que_do_selo(s: dict) -> str:
     """O que não deixou o selo ser melhor; "" se passou em tudo."""
     partes = list(s["alertas"])
@@ -97,7 +120,7 @@ def _cortar(texto: str, n: int) -> str:
 
 def _cabeca(rel: dict, n: int) -> list[str]:
     """Pedido e compras sugeridas."""
-    o, ia = rel["objetivo"], rel.get("textos_ia") or {}
+    o, ia, ressalvas = rel["objetivo"], rel.get("textos_ia") or {}, rel.get("ressalvas") or {}
     linhas = [f"📬 Relatório de {mes_e_ano(rel['mes'])}", "",
               "🎯 Seu pedido: " + _cortar("; ".join(f"{a}: {b}" for a, b in linhas_do_pedido(o)), 2 * n)]
     linhas += [origem_do_pedido(o)] if origem_do_pedido(o) else []
@@ -105,25 +128,30 @@ def _cabeca(rel: dict, n: int) -> list[str]:
         return [*linhas, "", f"🛒 Este mês, espere. {rel['espere']}"]
     linhas += ["", "🛒 Sugestão de compra"]
     for c in rel["compras"]:
+        ressalva = ressalvas.get(c["ticker"])
+        motivo = c["motivo"].replace(ressalva, "") if ressalva else c["motivo"]     # sai curta, no fim, sem ser cortada
         linhas.append(f"• {c['cotas']} {c['ticker']} a {brl(round(c['preco'] * 100))} (preço de {data_br(c['data_preco'])}) "
-                      f"= {brl(c['total'])}. {_cortar(c['motivo'], 2 * n)}")
+                      f"= {brl(c['total'])}. {_cortar(motivo, 2 * n)}{ressalva_curta(ressalva)}")
         if ia.get(c["ticker"]):
             linhas.append(f"  🤖 Texto escrito por IA: {_cortar(ia[c['ticker']], n)}")
     total = sum(c["total"] for c in rel["compras"])
-    return [*linhas, f"Total: {brl(total)} de {brl(o['valor'])}.",
+    return [*linhas, f"Total: {brl(total)} de {brl(o['valor'])}.", POR_QUE_DIFERE,
             f"Depois de comprar na corretora, lance com {como_lancar(rel['compras'][0])}"]
 
 
 def _lista(rel: dict, n: int) -> list[str]:
+    ressalvas = {t: ressalva_curta(r) for t, r in (rel.get("ressalvas") or {}).items()}
     if not rel["lista"]:
         return ["", "🏢 Ninguém atende ao pedido. Os mais próximos:",
-                *(f"{ICONES[s['nivel']]} {s['ticker']}: {_cortar('; '.join(s['faltou']), n)}" for s in rel["proximos"])
+                *(f"{ICONES[s['nivel']]} {s['ticker']}: {_cortar('; '.join(s['faltou']), n)}{ressalvas.get(s['ticker'], '')}"
+                  for s in rel["proximos"])
                 ] if rel["proximos"] else []
-    linhas = ["", f"🏢 Atendem ao pedido: {rel['total']}"]
+    linhas = ["", f"🏢 {contagem(rel['total'], rel.get('aprovadas'))}"]
     for s in rel["lista"]:
         motivo = por_que_do_selo(s)
         linhas.append(f"{ICONES[s['nivel']]} {s['ticker']}, {NOME_NIVEL[s['nivel']]}"
-                      + (f". {_cortar(motivo, n)}" if motivo else ""))
+                      + (f". {_cortar(motivo, n)}" if motivo else "")
+                      + ressalvas.get(s["ticker"], ""))
     resto = rel["total"] - len(rel["lista"])
     return linhas + ([f"e mais {resto}"] if resto else [])
 
@@ -143,24 +171,29 @@ def _carteira_e_metas(rel: dict, n: int) -> list[str]:
             *(f"{nome}: {atual} (meta {meta})" for nome, atual, meta in linhas_das_metas(rel["medidas"], rel["metas"]))]
 
 
-def _pe(rel: dict, com_pdf: bool) -> list[str]:
+def tentativa(proxima: datetime | None) -> str:
+    return f"Tento de novo em {proxima:%d/%m}, às {proxima.hour}h." if proxima else "O prazo acabou: não tento de novo."
+
+
+def _pe(rel: dict, com_pdf: bool, proxima: datetime | None) -> list[str]:
     linhas = ["", "👇 Os botões só anotam a sua decisão: o robô não compra nada."] if rel["papeis"] else []
     linhas += ["", "🗓️ Dados até: " + ("; ".join(map(linha_da_fonte, rel["fontes"])) or "sem registro das fontes")
                + (f". Selos de {data_br(rel['data_selos'])}." if rel["data_selos"] else ".")]
     link = link_do_site(rel["mes"])
     if not com_pdf:
-        linhas.append("⚠️ O PDF não pôde ser enviado agora. Tento de novo na próxima hora.")
+        linhas.append(f"⚠️ O PDF não pôde ser enviado agora. {tentativa(proxima)}")
     if link:
         linhas.append(f"🔗 {link}")
     return [*linhas, "", AVISO_FIXO]
 
 
-def texto_telegram(rel: dict, com_pdf: bool = True, era_para: datetime | None = None) -> str:
+def texto_telegram(rel: dict, com_pdf: bool = True, era_para: datetime | None = None,
+                   proxima: datetime | None = None) -> str:
     """O resumo do relatório. Se não cabe na mensagem, as frases compridas são encurtadas; o completo está no PDF.
 
-    `era_para`: quando ele devia ter saído, se está atrasado."""
+    `era_para`: quando ele devia ter saído, se está atrasado. `proxima`: a próxima tentativa do PDF que falhou."""
     atraso = [f"⏳ Este relatório está atrasado: era para ter saído em {era_para:%d/%m}."] if era_para else []
-    pe = "\n".join(_pe(rel, com_pdf))
+    pe = "\n".join(_pe(rel, com_pdf, proxima))
     for n in (300, 200, 140, 100, 70, 45):
         texto = "\n".join([*atraso, *_cabeca(rel, n), *_lista(rel, n), *_carteira_e_metas(rel, n)])
         if len(texto) + 1 + len(pe) <= LIMITE_MENSAGEM:

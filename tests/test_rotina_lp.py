@@ -588,9 +588,9 @@ def test_lista_do_mes(programa):
     assert rotina.papeis_da_lista(programa) == {"BBBB3", "FFFF3"}    # vale até sair o próximo
     programa.execute("CREATE TABLE lp_decisoes (mes TEXT, ticker TEXT, decisao TEXT, criado_em TEXT, PRIMARY KEY (mes, ticker))")
     programa.executemany("INSERT INTO lp_decisoes VALUES (?, ?, ?, '')", [
-        ("2026-11", "AAAA3", "comprar"), ("2026-11", "GGGG3", "acompanhar"), ("2026-11", "HHHH3", "agora_nao"),
-        ("2026-11", "CCCC3", "outra coisa"), ("2026-10", "DDDD3", "comprar")])
-    assert rotina.papeis_da_lista(programa) == {"AAAA3", "BBBB3", "FFFF3", "GGGG3"}
+        ("2026-11", "AAAA3", "comprar"), ("2026-11", "GGGG3", "acompanhar"), ("2026-11", "HHHH3", "nao_quero"), ("2026-11", "BBBB3", "nao_quero"),
+        ("2026-11", "CCCC3", "outra coisa"), ("2026-10", "DDDD3", "comprar"), ("2026-10", "FFFF3", "nao_quero")])
+    assert rotina.papeis_da_lista(programa) == {"AAAA3", "FFFF3", "GGGG3"}      # vale só a decisão do mês do relatório
 
 
 def test_programa_sem_ler_a_lista_ainda_usa_a_carteira(con, programa, monkeypatch):

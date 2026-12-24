@@ -54,7 +54,7 @@ def test_conversa_inteira_com_botoes(con):  # noqa: F811
     assert "R$ 500,00" in str(r.botoes)
     r = tocar(r, "R$ 500,00")
     assert objetivo.atual(con, "2027-01") is None       # só grava no Confirmar
-    assert "8% ao ano (0,67% ao mês)" in r.texto and "Dentro da meta" in r.texto and "Passam hoje: 3" in r.texto
+    assert "8% ao ano (0,67% ao mês)" in r.texto and "Dentro da meta" in r.texto and "2 com selo Aprovada, de 3 que cabem no pedido" in r.texto
     r = tocar(r, "Confirmar")
     assert objetivo.atual(con, "2027-01") == replace(JANEIRO, tipo="acoes", dy_min=0.08, pl_max=10.0, roe_min=0.15)
     assert "20/01" in r.texto and "19h" in r.texto
@@ -220,7 +220,7 @@ def test_pedido_impossivel_mostra_os_mais_proximos():
     r = cmd.responder_texto("2")
     r = tocar(r, "tanto faz")
     r = tocar(r, "tanto faz")
-    assert "Passam hoje: 1" in r.texto                              # o FII não tem P/L
+    assert "1 que cabe no pedido" in r.texto                              # o FII não tem P/L
     r = tocar(tocar(cmd.comecar(), "tanto faz"), "Ações")
     r = tocar(r, "tanto faz")
     r = cmd.responder_texto("2")
@@ -238,7 +238,7 @@ def test_afrouxar_pergunta_so_o_que_nao_deixou_ninguem(con):  # noqa: F811
     assert "P/L" in r.texto
     assert "antig" in tocar(velho, "Manter").texto                  # o resumo de antes não grava mais
     r = tocar(r, "Até 10")
-    assert "Passam hoje: 3" in r.texto                              # direto para o resumo, sem repetir o resto
+    assert "2 com selo Aprovada, de 3 que cabem no pedido" in r.texto                              # direto para o resumo, sem repetir o resto
     tocar(r, "Confirmar")
     assert objetivo.atual(con, "2027-01") == replace(JANEIRO, tipo="acoes", dy_min=0.08, pl_max=10.0, roe_min=0.15,
                                                      valor=100000)
@@ -338,6 +338,16 @@ def test_objetivo_depois_do_relatorio_diz_que_ja_saiu(con, janeiro):  # noqa: F8
 def test_resumo_longoprazo(con):  # noqa: F811
     texto = cmd.texto_resumo()
     assert "/objetivo" in texto and "0,8% ao mês" in texto and "TAEE11" in texto and len(texto) <= 4000
+    assert "3 com selo Aprovada, de 4 que cabem no pedido" in texto
+    assert texto.index("BBAS3") < texto.index("FUNA11") < texto.index("TAEE11")        # a mesma ordem do relatório
+
+
+def test_ressalva_do_dividendo_na_conversa(selos):  # noqa: F811
+    selos[:] = [selo("PLAN3", dy=0.1128, dy_12m_em_30_dias=0.0, maior_pagamento_12m=1.0)]
+    assert "⚠️ Dividendo cai de 11,28% para 0%" in cmd.texto_resumo()
+    ate("pl")
+    r = tocar(tocar(cmd.responder_texto("2"), "tanto faz"), "tanto faz")
+    assert "nenhum passa" in r.texto.lower() and "⚠️ Dividendo cai de 11,28% para 0%" in r.texto
 
 
 # ---------- no bot: só o chat autorizado ----------

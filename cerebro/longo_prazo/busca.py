@@ -232,7 +232,7 @@ def mais_proximos(o: Objetivo, selos: list[dict], n: int = 5, analise: dict | No
 
 # ---------- dividendo que está saindo da conta ----------
 
-def _cai_do_minimo(s: dict, limites: dict) -> bool:
+def cai_do_minimo(s: dict, limites: dict) -> bool:
     """Ação que hoje paga o mínimo do selo e deixa de pagar em 30 dias, se nada novo for pago. Sem dado = não se sabe."""
     ind = s["indicadores"]
     dy, depois = ind.get("dy_12m"), ind.get("dy_12m_em_30_dias")
@@ -242,10 +242,13 @@ def _cai_do_minimo(s: dict, limites: dict) -> bool:
     return depois < minimo <= dy
 
 
+_cai_do_minimo = cai_do_minimo      # nome antigo, até o site trocar
+
+
 def ressalva_dividendo(s: dict, limites: dict) -> str | None:
     """Uma frase para mostrar ao lado da ação cujo dividendo do ano engana. None = nada a dizer."""
     ind, lim = s["indicadores"], limites["indicadores"]
-    if _cai_do_minimo(s, limites):
+    if cai_do_minimo(s, limites):
         hoje, depois = regras.pct_sem_empate(ind["dy_12m"], ind["dy_12m_em_30_dias"])
         return (f"Atenção: o dividendo de 12 meses cai de {hoje} para {depois} em {lim['dividendo_dias_a_frente']} dias, "
                 "se não vier outro pagamento, porque pagamento antigo sai da conta.")
@@ -363,7 +366,7 @@ def sugerir(o: Objetivo, passaram: list[dict], analise: dict, limites: dict, pat
     só tem percentuais. Divide em mais de uma compra só se cada uma tiver um valor que faça diferença."""
     alvo = limites["objetivo"]
     candidatos = [s for s in passaram if s["nivel"] == "aprovada" and _centavos(s)
-                  and not _cai_do_minimo(s, limites)
+                  and not cai_do_minimo(s, limites)
                   and regras.setor_do_selo(s) != regras.SEM_SETOR       # sem o setor não dá para conferir o limite
                   and not regras.passou_do_limite(analise, s["ticker"], regras.setor_do_selo(s))]
     minimo = round(100 * alvo["compra_min"])

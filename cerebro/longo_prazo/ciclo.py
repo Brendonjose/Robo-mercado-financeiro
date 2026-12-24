@@ -14,6 +14,7 @@ import json
 import logging
 import sqlite3
 import tempfile
+from collections import Counter
 from contextlib import closing
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
@@ -141,6 +142,14 @@ def _prazo_final(mes: str, sai: datetime) -> date:
     return max(ultimo, sai.date() + timedelta(days=DIAS_TENTANDO))
 
 
+def _proxima_tentativa(con: sqlite3.Connection, mes: str, momento: datetime) -> datetime | None:
+    """A próxima hora em que o robô trabalha; None se aí o prazo do relatório já acabou."""
+    proxima = momento.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    if proxima.hour > FECHA or proxima.date() > momento.date():
+        proxima = datetime.combine(_dia_util(momento.date() + timedelta(days=1)), time(ABRE), FUSO)
+    return proxima if proxima.date() <= _prazo_final(mes, entrega(con, mes)) else None
+
+
 def _do_relatorio(con: sqlite3.Connection, mes: str, momento: datetime) -> str | None:
     sai = entrega(con, mes)
     if sai is None or momento < sai:
@@ -210,6 +219,33 @@ def analisar_carteira(con: sqlite3.Connection, con_m: sqlite3.Connection, selos:
     return regras.analisar(con, selos, limites, hoje, selos_antes=rotina.selos_de(con_m, DIAS_COMPARAR, hoje))
 
 
+CAUSAS = ("dividendo", "valor", "preco", "setor", "limite")
+
+
+def _causa(s: dict, o: objetivo.Objetivo, limites: dict) -> str:
+    """Por que este aprovado não foi sugerido, quando nenhum foi. O que não é das outras causas é limite da carteira."""
+    preco = round((s["indicadores"].get("preco") or 0) * 100)
+    if preco <= 0:
+        return "preco"
+    if busca.cai_do_minimo(s, limites):
+        return "dividendo"
+    if regras.setor_do_selo(s) == regras.SEM_SETOR:
+        return "setor"
+    return "valor" if preco > o.valor else "limite"
+
+
+def frase_das_causas(quantos: dict[str, int], valor: int, limites: dict) -> str:
+    lim, dias = limites["carteira"], limites["indicadores"]["dividendo_dias_a_frente"]
+    frases = {
+        "dividendo": f"com o dividendo de 12 meses para cair do mínimo do selo em {dias} dias, se não vier outro pagamento",
+        "valor": f"com a cota acima do valor do mês ({brl(valor)})",
+        "preco": "sem preço", "setor": "sem setor conhecido para conferir o limite",
+        "limite": f"que {{}} do limite de {_pct(lim['ativo_max'])} por ativo ou {_pct(lim['setor_max'])} por setor"}
+    partes = [f"{quantos[c]} " + frases[c].format("passaria" if quantos[c] == 1 else "passariam")
+              for c in CAUSAS if quantos.get(c)]
+    return f"Nenhum ativo de selo Aprovada pode ser sugerido agora: {'; '.join(partes)}."
+
+
 def _por_que_esperar(o: objetivo.Objetivo, selos: list[dict], passaram: list[dict], limites: dict) -> str:
     aprovadas = [s for s in passaram if s["nivel"] == "aprovada"]
     if not selos:
@@ -218,11 +254,7 @@ def _por_que_esperar(o: objetivo.Objetivo, selos: list[dict], passaram: list[dic
         return "Nenhum ativo atende ao seu pedido."
     if not aprovadas:
         return "Nenhum dos que atendem ao pedido tem o selo Aprovada."
-    if not any(0 < (s["indicadores"].get("preco") or 0) * 100 <= o.valor for s in aprovadas):
-        return f"O valor do mês ({brl(o.valor)}) não paga nem 1 cota dos aprovados, ou eles estão sem preço."
-    lim = limites["carteira"]
-    return (f"Os aprovados que cabem no valor passariam do limite de {_pct(lim['ativo_max'])} por ativo ou "
-            f"{_pct(lim['setor_max'])} por setor, ou não têm setor conhecido para conferir.")
+    return frase_das_causas(Counter(_causa(s, o, limites) for s in aprovadas), o.valor, limites)
 
 
 def _fontes(con_m: sqlite3.Connection) -> list[dict]:
@@ -239,18 +271,21 @@ def montar_relatorio(con_p: sqlite3.Connection, con_m: sqlite3.Connection, hoje:
     selos, o = ler_selos(con_p, con_m), objetivo.efetivo(con_p, mes)
     analise, medidas = analisar_carteira(con_p, con_m, selos, limites, hoje), metas.medir(con_p, hoje)
     passaram = busca.filtrar(o, selos, analise, limites)
-    lista = passaram[:MAX_LISTA]
+    lista = busca.primeiros(o, passaram, MAX_LISTA)
     proximos = [] if passaram else busca.mais_proximos(o, selos, MAX_PROXIMOS, analise, limites)
     por_ticker = {s["ticker"]: s for s in passaram}
     compras = []
     for c in busca.sugerir(o, passaram, analise, limites, medidas["valor"]):
         s = por_ticker[c.ticker]
         compras.append({**asdict(c), "nome": s["nome"], "data_preco": s["indicadores"].get("data_preco") or s["data"]})
+    papeis = list(dict.fromkeys(s["ticker"] for s in [*lista, *proximos, *compras]))
+    ressalvas = {s["ticker"]: r for s in [*passaram, *proximos]
+                 if s["ticker"] in papeis and (r := busca.ressalva_dividendo(s, limites))}
     rel = {"mes": mes, "feito_em": hoje.isoformat(), "objetivo": asdict(o),
            "dentro_da_meta": objetivo.dentro_da_meta(o, selos, analise)[1],
-           "lista": lista, "total": len(passaram), "proximos": proximos,
+           "lista": lista, **busca.contar(passaram), "proximos": proximos, "ressalvas": ressalvas,
            # os papéis que a rotina da noite acompanha durante o mês
-           "papeis": list(dict.fromkeys(s["ticker"] for s in [*lista, *proximos, *compras])),
+           "papeis": papeis,
            "compras": compras, "espere": None if compras else _por_que_esperar(o, selos, passaram, limites),
            "analise": analise, "metas": limites["metas"], "medidas": medidas, "fontes": _fontes(con_m),
            "data_selos": max((s["data"] for s in selos), default=None)}
@@ -370,8 +405,8 @@ def _montar_e_guardar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -
     except Exception:
         log.exception("O relatório de %s não pôde ser montado", mes)
         if not _feito(con, mes, "erro") and enviar(
-                f"⚠️ Não consegui montar o relatório de {mes_e_ano(mes)}. Tento de novo a cada hora, em dia útil. "
-                "O erro ficou no registro do servidor."):
+                f"⚠️ Não consegui montar o relatório de {mes_e_ano(mes)}. "
+                f"{textos.tentativa(_proxima_tentativa(con, mes, momento))} O erro ficou no registro do servidor."):
             anotar(con, mes, "erro", momento)
         return False
     try:
@@ -389,7 +424,8 @@ def _entregar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool:
             return False
         foi_pdf = _mandar_pdf(con, con_m, mes, momento, enviar)
     rel, sai = ler_relatorio(con, mes), entrega(con, mes)
-    if not enviar(textos.texto_telegram(rel, foi_pdf, sai if momento.date() > sai.date() else None),
+    if not enviar(textos.texto_telegram(rel, foi_pdf, sai if momento.date() > sai.date() else None,
+                                        _proxima_tentativa(con, mes, momento)),
                   botoes=textos.botoes_decisao(rel) or None):
         return False
     anotar(con, mes, "relatorio", momento)
@@ -397,7 +433,8 @@ def _entregar(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool:
 
 
 def _dizer_que_nao_saiu(con, con_m, mes: str, momento: datetime, enviar: Enviar) -> bool:
-    if not enviar(f"⚠️ O relatório de {mes_e_ano(mes)} não foi enviado: não consegui até o último dia útil do mês."):
+    prazo = _prazo_final(mes, entrega(con, mes))
+    if not enviar(f"⚠️ O relatório de {mes_e_ano(mes)} não foi enviado: tentei até {prazo:%d/%m} e não consegui."):
         return False
     anotar(con, mes, "nao_saiu", momento)
     return True
