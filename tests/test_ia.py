@@ -33,6 +33,9 @@ EMPRESA = {"empresa": "Transmite energia.", "pontos_fortes": ["Paga 8% ao ano."]
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
+    monkeypatch.setattr(ia, "_hoje", lambda: HOJE)
+    monkeypatch.setattr(ia, "_mes_atual", lambda: "2026-12")
+    monkeypatch.setattr(ia, "_agora", lambda: "2026-12-23T22:20:00-03:00")
     monkeypatch.setattr(ia.time, "sleep", lambda s: None)
     monkeypatch.setattr(ia.requests, "get", lambda *a, **k: pytest.fail("internet num teste"))
     monkeypatch.setattr(ia.avisos, "enviar", lambda *a, **k: pytest.fail("mensagem de verdade num teste"))
