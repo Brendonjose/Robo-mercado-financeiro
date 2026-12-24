@@ -442,7 +442,8 @@ def grafico_dividendos(con_m, ticker: str, passo: str, hoje: date) -> dict:
         nota = f"{linhas[-1][0]} vai até {data_br(pagos['ate'])}."
         primeiro = next(i for i, (_, v) in enumerate(linhas) if v)
         if primeiro:
-            nota += f" Nenhum pagamento guardado de {linhas[0][0]} até {linhas[primeiro][0]}."
+            de, ate = linhas[0][0], linhas[primeiro - 1][0]
+            nota += f" Nenhum pagamento guardado {f'em {de}' if de == ate else f'de {de} a {ate}'}."
             linhas = linhas[primeiro:]
     return _grafico([q for q, _ in linhas], [{"nome": "Pago por papel", "cor": "c2", "valores": [_centavos(v) for _, v in linhas]}],
                     passo=passo, formato="cota", nota=nota)
