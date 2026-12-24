@@ -512,7 +512,8 @@ def test_simula_a_quantidade_sugerida(site, relatorio):  # noqa: F811
     t = _texto(_bloco(site.get(f"/longo-prazo/empresa/{c['ticker']}").text, "na-carteira"))
     assert f"Comprando {c['cotas']} por" in t and "quantidade sugerida" in t
     t = _texto(_bloco(site.get("/longo-prazo/empresa/ALFA3?cotas=3").text, "na-carteira"))
-    assert "Comprando 3 por R$ 75,00" in t and "quantidade sugerida" in t
+    # quantidade digitada no endereço não é sugestão
+    assert "Comprando 3 por R$ 75,00" in t and "quantidade sugerida" not in t and "A conta é para 3 ações" in t
     for ruim in ("0", "-1", "abc", "1e9", "99999999999"):
         r = site.get(f"/longo-prazo/empresa/ALFA3?cotas={ruim}")
         assert r.status_code == 200 and "Comprando 20 por" in _texto(r.text), ruim
@@ -523,7 +524,7 @@ def test_frases_da_tela(site, relatorio):  # noqa: F811
     topo = _texto(html[html.index('class="topo"'):html.index('id="projecao"')])
     assert "pesa cada aporte pelo tempo" in topo and "Investimentos" in topo
     assert "pesa cada aporte" not in _texto(_bloco(html, "projecao"))
-    assert "por selo e nota" in _texto(_bloco(html, "compras"))
+    assert "alterna ações e fundos imobiliários, cada grupo por selo e nota" in _texto(_bloco(html, "compras"))
     for t in ("ALFA3", "BETA11"):
         texto = _texto(site.get(f"/longo-prazo/empresa/{t}").text)
         assert "sobre o último preço" in texto and "sobre o preço de hoje" not in texto

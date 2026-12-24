@@ -105,7 +105,7 @@
   </dl>
   {% if c.ja_passa %}<p class="lembrete">{{ icone('alerta') }}<span>Este papel já passa do limite. Prefira outros nos próximos aportes.</span></p>
   {% elif c.passa %}<p class="lembrete">{{ icone('alerta') }}<span>Com essa compra, o papel passaria do limite.</span></p>{% endif %}
-  <p class="nota">{% if c.cotas and c.sugerida %}A conta usa a quantidade sugerida, pelo último preço.{% elif c.cotas %}A conta usa o valor do seu pedido do mês, {{ c.valor_do_mes|dinheiro }}.{% elif selo and preco %}Com {{ c.valor_do_mes|dinheiro }}, o valor do seu pedido do mês, não dá para comprar uma unidade.{% else %}Sem preço, não dá para simular a compra.{% endif %}</p>
+  <p class="nota">{% if c.cotas and c.origem == 'sugestao' %}A conta usa a quantidade sugerida, pelo último preço.{% elif c.cotas and c.origem == 'endereco' %}A conta é para {{ c.cotas }} {{ c.unidade }}, pelo último preço.{% elif c.cotas %}A conta usa o valor do seu pedido do mês, {{ c.valor_do_mes|dinheiro }}.{% elif selo and preco %}Com {{ c.valor_do_mes|dinheiro }}, o valor do seu pedido do mês, não dá para comprar uma unidade.{% else %}Sem preço, não dá para simular a compra.{% endif %}</p>
   {{ lp.datado(datas.carteira) }}
   {% endcall %}
 </div>

@@ -421,24 +421,28 @@ def _cotas(texto: str) -> int | None:
     return int(texto) if texto.isascii() and texto.isdigit() and len(texto) < 8 and 0 < int(texto) <= MAX_COTAS else None
 
 
-def _na_carteira(con, ticker: str, ind: dict | None, valor: int, tipo: str | None, hoje: date, cotas: int | None) -> dict:
-    """`cotas`: a quantidade sugerida; sem ela, simula o que cabe no valor do mês."""
+def _na_carteira(con, ticker: str, ind: dict | None, valor: int, tipo: str | None, hoje: date, cotas: int | None,
+                sugerida: int | None) -> dict:
+    """`cotas`: a quantidade do endereço. Sem ela, simula a `sugerida` no relatório; sem as duas, o que cabe no valor
+    do mês."""
+    cotas = cotas or sugerida
     limite = carregar_limites()["carteira"]["ativo_max"]
     c = metas.com_a_compra(con, ticker, ind and ind["preco"], valor, hoje, cotas)
 
     def pct(v: float) -> str:
         return _numero(100 * v, 1) + "%"
     return c | {"texto_parte": pct(c["parte"]), "texto_depois": pct(c["parte_depois"]), "limite": _pct(limite),
-                "passa": c["parte_depois"] > limite, "ja_passa": c["parte"] > limite, "valor_do_mes": valor, "sugerida": bool(cotas),
+                "passa": c["parte_depois"] > limite, "ja_passa": c["parte"] > limite, "valor_do_mes": valor,
+                "origem": "sugestao" if cotas and cotas == sugerida else "endereco" if cotas else "valor",
                 "unidade": "cotas" if tipo == "fii" else "ações"}
 
 
 def empresa(con, con_m, ticker: str, selo: dict | None, hoje: date, cotas: str = "") -> dict:
-    """A página de um papel. Sem selo ainda, só o que já se sabe da carteira. `cotas`: a quantidade da sugestão clicada."""
+    """A página de um papel. Sem selo ainda, só o que já se sabe da carteira. `cotas`: a quantidade a simular."""
     decisao, valor = decisao_aberta(con), objetivo.efetivo(con, hoje.isoformat()[:7]).valor
     base = {"ticker": ticker, "decisao": decisao, "listada": ticker in decisao["papeis"],
             "carteira": _na_carteira(con, ticker, selo and selo["indicadores"], valor, selo and selo["tipo"], hoje,
-                                     _cotas(cotas) or decisao["sugeridas"].get(ticker))}
+                                     _cotas(cotas), decisao["sugeridas"].get(ticker))}
     da_carteira = _precos_da_carteira(con, hoje)
     if selo is None:
         return base | {"selo": None, "nome": "", "datas": {"carteira": da_carteira},
