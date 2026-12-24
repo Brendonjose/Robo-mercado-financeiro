@@ -25,10 +25,20 @@
 {% endblock %}
 
 {% block conteudo %}
+{% macro desfazer(a) %}<form method="post" action="/investimentos/desdobramento/desfazer">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="id" value="{{ a.ajuste }}"><button class="botao-texto" aria-label="Desfazer o lançamento de {{ a.ticker }}">Desfazer</button></form>{% endmacro %}
+{% if automaticos %}
+<div class="lembrete lembrete-alto lembrete-feito" id="automaticos">{{ icone('ok') }}
+  {% if automaticos|length == 1 %}<span>{{ automaticos[0].texto }} O site lançou sozinho.</span>
+  {% else %}<div><p>O site lançou sozinho {{ automaticos|length }} mudanças na quantidade das suas cotas. O total investido não mudou.</p>
+    <details class="dobra"><summary>Ver o que mudou em cada ativo</summary>
+      <ul class="automaticos">{% for a in automaticos %}<li><span>{{ a.texto }}</span>{{ desfazer(a) }}</li>{% endfor %}</ul></details></div>{% endif %}
+  <form method="post" action="/investimentos/desdobramento/visto">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="ids" value="{{ automaticos|map(attribute='ajuste')|join(',') }}"><button class="botao-texto">Entendi</button></form>
+  {% if automaticos|length == 1 %}{{ desfazer(automaticos[0]) }}{% endif %}
+</div>
+{% endif %}
 {% for d in desdobramentos %}
-{% set muda %}{% if d.fator < 1 %}cada {{ (1 / d.fator)|round|int }} cotas viraram 1{% elif d.fator == d.fator|int %}cada cota virou {{ d.fator|int }}{% else %}cada 100 cotas viraram {{ (100 * d.fator)|round(2)|cotas }}{% endif %}{% endset %}
-<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
-{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ muda }}. O site ainda não tem como lançar grupamento, então a quantidade e o valor deste ativo aparecem maiores que o real.{% endif %}</span>
+<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. {{ d.motivo }} <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
+{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. Ainda não foi lançado, então a quantidade e o valor deste ativo aparecem maiores que o real. {{ d.motivo }}{% endif %}</span>
   <form method="post" action="/investimentos/desdobramento/dispensar">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="ticker" value="{{ d.ticker }}"><input type="hidden" name="data" value="{{ d.data }}"><button class="botao-texto" aria-label="Dispensar o aviso de {{ d.ticker }}">Dispensar</button></form></div>
 {% endfor %}
 <div class="grade">
@@ -171,7 +181,7 @@
     <button class="botao larga">Gravar operação</button>
   </form>
   <details class="dobra"><summary>Como lançar renda fixa e cotas de graça</summary>
-    <p class="nota">Renda fixa: escolha o tipo Renda fixa, escreva o nome no lugar do ativo (Tesouro IPCA 2035), quantidade 1 e o valor aplicado como preço. Bonificação ou desdobramento: compra com preço 0,00 e só as cotas novas.</p></details>
+    <p class="nota">Renda fixa: escolha o tipo Renda fixa, escreva o nome no lugar do ativo (Tesouro IPCA 2035), quantidade 1 e o valor aplicado como preço. Bonificação e desdobramento: o site lança sozinho quando consegue conferir. Para lançar à mão, use compra com preço 0,00 e só as cotas novas; o que você lançar vale no lugar do automático.</p></details>
   {% endcall %}
 
   <div class="pilha larga-5">

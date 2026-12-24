@@ -1,0 +1,268 @@
+"""Lança sozinho os desdobramentos, bonificações e grupamentos que o Yahoo mostra, depois de conferir, e avisa.
+
+Nada é lançado só com a palavra do Yahoo. Serve de segunda prova uma destas:
+- a lista oficial de eventos da B3 com o mesmo número (dá também o dia certo e diz se é bonificação);
+- o salto do fechamento oficial da B3 (arquivos COTAHIST) entre um pregão e outro. Só para fatores inteiros, como 2 para
+  1 ou 10 para 1: menos que isso se confunde com um dia agitado ou com uma cisão. O preço guardado do Yahoo não serve,
+  porque foi refeito com o próprio fator que se quer conferir.
+Sem prova, o aviso continua na tela com o motivo, e a conferência se repete na noite seguinte.
+
+O lançamento é uma linha em inv_desdobramentos (dia e fator). A quantidade é calculada por carteira.percorrer.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections import defaultdict
+from datetime import date, timedelta
+from fractions import Fraction
+from typing import Callable
+
+from cerebro.coleta import b3_dividendos, cotahist
+from cerebro.coleta.b3_dividendos import ErroB3, EventoCotas
+from cerebro.financas.banco import transacao
+from cerebro.investimentos import banco, carteira
+from cerebro.investimentos.carteira import dias_entre, mesmo_fator
+from comum import avisos
+from comum.calendario import tem_pregao
+from comum.dinheiro import brl, quantidade_br
+from comum.rede import ErroDownload
+
+log = logging.getLogger("investimentos.desdobramentos")
+
+FOLGA_PRECO = 0.10          # quanto a ação pode subir ou cair por conta própria no dia do evento
+DIAS_PREGAO = 10            # mais que isso entre dois fechamentos, o salto pode ser de outra coisa
+MAXIMO_NO_RESUMO = 30
+CLASSES = {"3": "ACNOR", "4": "ACNPR", "5": "ACNPA", "6": "ACNPB", "7": "ACNPC", "8": "ACNPD", "11": ("CDA", "CTF")}    # o resto é BDR
+
+SEM_B3 = "A lista oficial da B3 não respondeu, e só pelo preço não dá para ter certeza. O site tenta de novo todo dia às 20h."
+SEM_PROVA = ("A lista oficial da B3 não mostra esse evento (ela só guarda o mais recente de cada tipo), e pelo preço não dá "
+             "para ter certeza.")
+DIFERENTE = "A lista oficial da B3 mostra um número diferente do que o Yahoo informa."
+OUTRA_COISA = "A lista oficial da B3 mostra outro tipo de mudança na empresa nessa data."
+CORRIGIDAS = "As compras antigas já parecem estar na quantidade nova, pelo preço delas. Se a quantidade está certa, dispense este aviso."
+SO_FRACAO = "Pelas cotas que você tinha, não sobra nenhuma inteira: a fração é paga em dinheiro. Veja no extrato da corretora."
+
+BuscarB3 = Callable[[str], "list[EventoCotas]"]
+Fechamentos = Callable[[str, "list[int]"], "dict[str, float]"]
+
+
+# ---------------------------------------------------------------- conferência
+def _exato(fator: float) -> float:
+    """0,333333 é 1/3: sem isso, 3.000 cotas virariam 999."""
+    simples = float(Fraction(fator).limit_denominator(1000))
+    return simples if abs(simples / fator - 1) < 1e-5 else fator
+
+
+def _pregao_seguinte(dia: str) -> str:
+    d = date.fromisoformat(dia) + timedelta(days=1)
+    while not tem_pregao(d):
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
+def _pela_b3(evento: dict, lista: list[EventoCotas]) -> dict | str | None:
+    """O lançamento, o motivo da recusa, ou None se a lista não fala dessa data."""
+    classe = CLASSES.get(evento["ticker"][4:], "BDR")
+    por_dia: dict[str, list[EventoCotas]] = defaultdict(list)
+    for e in lista:
+        if e.classe.startswith(classe) and dias_entre(e.data_com, evento["data"]) <= carteira.DIAS_PERTO:
+            por_dia[_pregao_seguinte(e.data_com)].append(e)
+    if not por_dia:
+        return None
+    for dia in sorted(por_dia, key=lambda d: dias_entre(d, evento["data"])):
+        do_dia = [e for e in por_dia[dia] if e.fator]
+        fator = math.prod(e.fator for e in do_dia)
+        # grupamento junto com desdobramento: a fração sai entre um e outro, e o total não diz quanto sobrou
+        if not do_dia or len({e.fator > 1 for e in do_dia}) > 1 or not mesmo_fator(fator, evento["fator"]):
+            continue
+        if dia > banco.agora()[:10]:
+            return f"A B3 informa que só vale a partir de {_br(dia)}. O site lança nesse dia."
+        return {"data": dia, "fator": _exato(fator), "especie": do_dia[0].especie, "prova": "b3"}
+    return DIFERENTE if any(e.fator for do_dia in por_dia.values() for e in do_dia) else OUTRA_COISA
+
+
+def _pelo_preco(evento: dict, fechamentos: dict[str, float]) -> dict | None:
+    fator = _exato(evento["fator"])
+    vezes = max(fator, 1 / fator)
+    if vezes < 2 or abs(vezes - round(vezes)) > 1e-3:
+        return None
+    dias = sorted(fechamentos)
+    saltos = [(abs(math.log(fechamentos[antes] / fechamentos[dia] / fator)), dia) for antes, dia in zip(dias, dias[1:])
+              if dias_entre(dia, evento["data"]) <= carteira.DIAS_PERTO and dias_entre(antes, dia) <= DIAS_PREGAO
+              and fechamentos[antes] > 0 and fechamentos[dia] > 0]
+    erro, dia = min(saltos, default=(1, ""))
+    if erro > FOLGA_PRECO:
+        return None
+    return {"data": dia, "fator": fator, "especie": "desdobramento" if fator > 1 else "grupamento", "prova": "preco"}
+
+
+def _ja_corrigidas(con, evento: dict) -> bool:
+    """Alguma compra de antes do evento foi lançada por um preço que só existe na cota nova?"""
+    salto = math.log(evento["fator"])
+    if abs(salto) < math.log(1.4):              # o preço de um dia varia demais para dizer
+        return False
+    linhas = con.execute(
+        "SELECT o.preco, p.fechamento FROM inv_operacoes o JOIN inv_precos_dia p USING (ticker, data) "
+        "WHERE o.ticker = ? AND o.data < ? AND o.operacao = 'compra' AND o.preco > 0 AND p.fechamento > 0",
+        (evento["ticker"], evento["data"]))
+    return any(math.log(100 * r["fechamento"] / r["preco"]) / salto > .5 for r in linhas)
+
+
+def _conferir(con, evento: dict, lista: list[EventoCotas] | None, fechamentos: Fechamentos) -> dict | str:
+    """O que lançar, ou por que não dá."""
+    if _ja_corrigidas(con, evento):
+        return CORRIGIDAS
+    if evento["depois"] <= 0:
+        return SO_FRACAO
+    achado = _pela_b3(evento, lista) if lista is not None else None
+    if achado is None:
+        ano = int(evento["data"][:4])
+        achado = _pelo_preco(evento, fechamentos(evento["ticker"], [ano - 1, ano, ano + 1]))
+    return achado or (SEM_B3 if lista is None else SEM_PROVA)
+
+
+# ---------------------------------------------------------------- gravação
+def _abertos(con) -> list[dict]:
+    """Os que ainda não foram lançados nem substituídos por cotas a preço zero."""
+    return [d for d in carteira.desdobramentos_pendentes(con) if d["lancamento"] == "falta"]
+
+
+def _gravar(con, evento: dict, r: dict | str) -> bool:
+    """Lança, ou guarda o motivo. False se, enquanto se conferia, alguém lançou, dispensou ou desfez."""
+    with transacao(con):
+        atual = next((d for d in _abertos(con) if d["ticker"] == evento["ticker"] and evento["data"] in d["datas"]), None)
+        if atual is None:
+            return False
+        campos = {"data": evento["data"], "fator": evento["fator"], "especie": None, "prova": None, "motivo": None,
+                  "situacao": "pendente", **({"motivo": r} if isinstance(r, str) else {**r, "situacao": "lancado"})}
+        con.execute(
+            "INSERT INTO inv_desdobramentos (ticker, data_yahoo, data, fator, especie, prova, motivo, situacao, criado_em) "
+            "VALUES (:ticker, :data_yahoo, :data, :fator, :especie, :prova, :motivo, :situacao, :criado_em) "
+            "ON CONFLICT (ticker, data_yahoo) DO UPDATE SET data = excluded.data, fator = excluded.fator, especie = excluded.especie, "
+            "prova = excluded.prova, motivo = excluded.motivo, situacao = excluded.situacao, criado_em = excluded.criado_em",
+            {**campos, "ticker": evento["ticker"], "data_yahoo": evento["data"], "criado_em": banco.agora()})
+    return True
+
+
+def lancar(con, buscar_b3: BuscarB3 | None = None, fechamentos: Fechamentos | None = None) -> dict:
+    """Confere e lança o que está pendente. Devolve {"lancados": n, "pendentes": n}."""
+    banco.criar_tabelas(con)
+    buscar_b3, fechamentos = buscar_b3 or b3_dividendos.eventos_de_cotas, fechamentos or cotahist.fechamentos
+    listas: dict[str, list[EventoCotas] | None] = {}
+    fora_do_ar, lancados = False, 0
+    for evento in _abertos(con):
+        raiz = evento["ticker"][:4]
+        if raiz not in listas:
+            listas[raiz] = None
+            try:
+                if not fora_do_ar:              # uma espera por noite chega
+                    listas[raiz] = buscar_b3(raiz)
+            except ErroDownload as e:
+                fora_do_ar = True
+                log.warning("Lista de eventos da B3 fora do ar: %s", e)
+            except ErroB3 as e:
+                log.warning("Eventos de %s: %s", raiz, e)
+        r = _conferir(con, evento, listas[raiz], fechamentos)
+        if _gravar(con, evento, r) and isinstance(r, dict):
+            lancados += 1
+            log.info("%s de %s em %s lançado, fator %s (prova: %s)", r["especie"], evento["ticker"], r["data"], r["fator"], r["prova"])
+    return {"lancados": lancados, "pendentes": len(carteira.desdobramentos_pendentes(con))}
+
+
+def _mudar_situacao(con, id_: int, de: str, para: str):
+    with transacao(con):
+        r = con.execute("SELECT * FROM inv_desdobramentos WHERE id = ? AND situacao = ?", (id_, de)).fetchone()
+        if r is None:
+            return None
+        venda = carteira.venda_que_depende_do_ajuste(con, id_) if para == "desfeito" else None
+        if venda:
+            raise ValueError(f"Não desfiz: a venda nº {venda['id']} de {venda['ticker']}, de {_br(venda['data'])}, usa as cotas novas. "
+                             "Apague a venda primeiro.")
+        con.execute("UPDATE inv_desdobramentos SET situacao = ?, visto_em = ? WHERE id = ?", (para, banco.agora(), id_))
+    return r
+
+
+def desfazer(con, id_: int):
+    """A quantidade volta a ser a de antes, e o site não lança esse evento de novo. None se ele não estava lançado.
+    ValueError se faltariam cotas para uma venda."""
+    banco.criar_tabelas(con)
+    return _mudar_situacao(con, id_, "lancado", "desfeito")
+
+
+def refazer(con, id_: int):
+    banco.criar_tabelas(con)
+    return _mudar_situacao(con, id_, "desfeito", "lancado")
+
+
+def desfeitos(con) -> list[dict]:
+    """No mesmo formato de uma operação sem dinheiro, para a lista de compras e vendas."""
+    return [{**dict(r), "id": None, "ajuste": r["id"], "operacao": "ajuste", "corretora": None, "quantidade": 0.0, "preco": 0, "valor": 0,
+             "taxas": 0} for r in con.execute("SELECT * FROM inv_desdobramentos WHERE situacao = 'desfeito'")]
+
+
+def marcar_vistos(con, ids: list[int]) -> None:
+    """O "Entendi" do site."""
+    with transacao(con):
+        con.executemany("UPDATE inv_desdobramentos SET visto_em = ? WHERE id = ? AND visto_em IS NULL", [(banco.agora(), i) for i in ids])
+
+
+# ---------------------------------------------------------------- aviso
+def _br(dia: str) -> str:
+    """Dia e mês; de outro ano, com o ano."""
+    return f"{dia[8:10]}/{dia[5:7]}" + ("" if dia[:4] == banco.agora()[:4] else f"/{dia[:4]}")
+
+
+def muda(fator: float) -> str:
+    """'cada cota virou 2', 'cada 10 cotas viraram 1', 'cada 100 cotas viraram 105'."""
+    if fator > 1 and abs(fator - round(fator)) < 1e-6:
+        return f"cada cota virou {round(fator)}"
+    if fator < 1 and abs(1 / fator - round(1 / fator)) < 1e-3:
+        return f"cada {quantidade_br(round(1 / fator))} cotas viraram 1"
+    return f"cada 100 cotas viraram {quantidade_br(round(100 * fator, 2))}"
+
+
+IMPOSTO = "Para o imposto de renda o custo pode ser outro, porque a empresa informa um valor por cota."
+
+
+def texto(a: dict) -> str:
+    """O que foi feito com um dos itens de `carteira.automaticos`."""
+    partes = [f"{carteira.NOMES_ESPECIE[a['especie']]} de {a['ticker']} em {_br(a['data'])}: {muda(a['fator'])}.",
+              f"Você tinha {quantidade_br(a['antes'])}, {'agora tem' if a['agora'] else 'passou a ter'} {quantidade_br(a['depois'])}."]
+    if a["depois"] > 0:
+        partes.append(f"O preço médio foi de {brl(round(a['pm_antes']))} para {brl(round(a['pm_depois']))}. O total investido não mudou.")
+    if a["fracao"] > 1e-4:
+        partes.append("Sobrou uma fração de cota, que costuma ser paga em dinheiro mais tarde. Esse valor não foi lançado.")
+    if a["especie"] == "bonificacao":
+        partes.append(f"As cotas novas entraram com custo zero. {IMPOSTO}")
+    return " ".join(partes)
+
+
+def _mensagem(itens: list[dict]) -> str:
+    if len(itens) == 1:
+        return f"{texto(itens[0])}\n\nFoi lançado sozinho. Se estiver errado, desfaça em Investimentos, no site."
+    linhas = [f"• {carteira.NOMES_ESPECIE[a['especie']]} de {a['ticker']} em {_br(a['data'])}: {quantidade_br(a['antes'])} → {quantidade_br(a['depois'])} cotas"
+              for a in itens[:MAXIMO_NO_RESUMO]]
+    if len(itens) > MAXIMO_NO_RESUMO:
+        linhas.append(f"• e mais {len(itens) - MAXIMO_NO_RESUMO}")
+    fim = ["O total investido não mudou, só a quantidade e o preço médio."]
+    if any(a["fracao"] > 1e-4 for a in itens):
+        fim.append("Fração de cota costuma ser paga em dinheiro mais tarde, e esse valor não foi lançado.")
+    if any(a["especie"] == "bonificacao" for a in itens):
+        fim.append(f"As bonificações entraram com custo zero. {IMPOSTO}")
+    fim.append("Se algum estiver errado, desfaça em Investimentos, no site.")
+    return "\n".join([f"Lancei sozinho {len(itens)} mudanças de quantidade nos seus investimentos:", *linhas, "", " ".join(fim)])
+
+
+def avisar(con) -> int:
+    """Conta no Telegram, uma vez só e numa mensagem só, o que foi lançado. Devolve quantos eventos ela trouxe."""
+    novos = [a for a in carteira.automaticos(con) if not a["avisado_em"]]
+    with transacao(con):        # marca antes de enviar: duas rotinas juntas não mandam a mesma mensagem
+        meus = [a for a in novos if con.execute(
+            "UPDATE inv_desdobramentos SET avisado_em = ? WHERE id = ? AND avisado_em IS NULL", (banco.agora(), a["ajuste"])).rowcount]
+    if not meus or avisos.enviar(_mensagem(meus)):
+        return len(meus)
+    with transacao(con):        # não saiu: tenta na próxima noite
+        con.executemany("UPDATE inv_desdobramentos SET avisado_em = NULL WHERE id = ?", [(a["ajuste"],) for a in meus])
+    return 0

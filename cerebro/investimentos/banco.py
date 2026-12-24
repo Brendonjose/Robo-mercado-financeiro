@@ -8,8 +8,10 @@ Regras de guarda:
 - `chave` existe só nas linhas vindas de importação: é o que impede duplicar ao importar 2 vezes.
   Lançamentos manuais (site/Telegram) ficam com chave vazia.
 
-Desdobramento/grupamento ainda NÃO é tratado: se uma ação desdobrar, lance uma operação de
-ajuste (ou corrija a quantidade) até esse recurso existir.
+Desdobramento, bonificação e grupamento ficam em inv_desdobramentos e não são operações: guardam só o dia e o fator.
+Quem anda pelas operações (carteira.percorrer) aplica o fator às cotas que havia na véspera, sem mexer no custo nem no
+saldo da corretora. Assim a quantidade se corrige sozinha quando uma operação antiga muda. Compra a preço zero perto da
+data (lançada à mão ou vinda da planilha) vale no lugar do automático. Quem confere e lança é desdobramentos.py.
 
 Saldo da corretora: operação ou provento gravado com `conta_id` também cria um lançamento nessa
 conta (origem 'investimento', que não conta como receita nem despesa). Apagar a operação apaga o
@@ -114,6 +116,22 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         tipo   TEXT NOT NULL CHECK (tipo IN ('dividendo', 'desdobramento')),
         valor  REAL NOT NULL,
         PRIMARY KEY (ticker, data, tipo)
+    );
+    -- desdobramento, bonificação e grupamento que o site conferiu (regras no alto deste arquivo)
+    CREATE TABLE IF NOT EXISTS inv_desdobramentos (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticker     TEXT NOT NULL,
+        data_yahoo TEXT NOT NULL,           -- a data que o Yahoo informou
+        data       TEXT NOT NULL,           -- primeiro dia na quantidade nova, já conferido
+        fator      REAL NOT NULL,           -- 2 = uma cota virou duas; 0,1 = dez viraram uma
+        situacao   TEXT NOT NULL CHECK (situacao IN ('pendente', 'lancado', 'desfeito')),
+        especie    TEXT,                    -- desdobramento, bonificacao ou grupamento
+        prova      TEXT,                    -- b3 (lista oficial) ou preco (salto do fechamento oficial)
+        motivo     TEXT,                    -- por que ficou pendente
+        criado_em  TEXT NOT NULL,
+        avisado_em TEXT,                    -- mensagem no Telegram
+        visto_em   TEXT,                    -- "Entendi" no site
+        UNIQUE (ticker, data_yahoo)
     );
     -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais
     CREATE TABLE IF NOT EXISTS inv_avisos_dispensados (
@@ -284,7 +302,7 @@ def conferir_valor(valor: int, campo: str, nome: str) -> None:
         raise ErroCampo(campo, f"{nome} passou do limite de R$ 1 bilhão, confira se sobrou algum zero")
 
 
-def _conferir_venda(con, data: str, ticker: str, quantidade: float) -> None:
+def _conferir_venda(con, data: str, ticker: str, quantidade: float, corretora: str | None) -> None:
     """Recusa venda acima do que havia no dia, ou que faltaria para uma venda já lançada depois."""
     from cerebro.investimentos import carteira
     p = next((p for p in carteira.calcular(con, incluir_zeradas=True) if p.ticker == ticker), None)
@@ -295,7 +313,10 @@ def _conferir_venda(con, data: str, ticker: str, quantidade: float) -> None:
     cotas = lambda q: f"{quantidade_br(q)} {'cota' if q == 1 else 'cotas'}"      # noqa: E731
     if quantidade > tinha + 1e-9:
         raise ErroCampo("quantidade", f"você tinha {cotas(tinha)} de {ticker} em {dia}, não dá para vender {quantidade_br(quantidade)}")
-    livre = min([tinha, *(q for d, q in p.historico if d > data)])
+    if any(d > data for d, _ in p.ajustes):         # as cotas de depois não são as mesmas desta data
+        livre = carteira.maior_venda(con, data, ticker, quantidade, corretora)
+    else:
+        livre = min([tinha, *(q for d, q in p.historico if d > data)])
     if quantidade > livre + 1e-9:
         pode = f"dá para vender no máximo {cotas(livre)} nessa data" if livre > 0 else "não sobra nenhuma para vender nessa data"
         raise ErroCampo("quantidade", f"você tinha {cotas(tinha)} de {ticker} em {dia}, mas elas já foram vendidas depois: {pode}")
@@ -339,7 +360,7 @@ def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: f
             raise ErroCampo("taxas", "as taxas não podem ser negativas")
         conferir_valor(taxas, "taxas", "o valor das taxas")
         if operacao == "venda":
-            _conferir_venda(con, data, ticker, quantidade)
+            _conferir_venda(con, data, ticker, quantidade, corretora or None)
     if conta_id is not None:
         _preparar_conta(con, conta_id)
     with con:       # operação e saldo da conta: grava os dois ou nenhum

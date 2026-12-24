@@ -565,6 +565,12 @@ def _carteira(pdf: _Pdf, d: dict) -> None:
                ["Total", brl(t["investido"]), brl(t["valor_atual"]), {"t": brl(t["resultado"], sinal=True), "sub": _pct(t["resultado_pct"])}])
 
 
+def _detalhe_da_operacao(x: dict) -> str:
+    if x["operacao"] in pessoal.NOMES_ESPECIE:
+        return f"{quantidade_br(x['antes'])} para {quantidade_br(x['depois'])} cotas, sem custo"
+    return f"{quantidade_br(x['quantidade'])} x {brl(x['preco'])}" + (f", {x['corretora']}" if x["corretora"] else "")
+
+
 def _operacoes(pdf: _Pdf, d: dict) -> None:
     o = d["operacoes"]
     pdf.secao("Compras e vendas de ativos", f"Comprou {brl(o['compras'])} e vendeu {brl(o['vendas'])}, já com as taxas." if o["itens"] else "")
@@ -579,8 +585,8 @@ def _operacoes(pdf: _Pdf, d: dict) -> None:
         pdf.paragrafo(NO_EXCEL)
         return
     pdf.tabela([("Data", 27, False), ("Ativo", 77, False), ("Operação", 34, False), ("Total", 42, True)], [
-        [data_br(x["data"]), {"t": x["ticker"], "sub": f"{quantidade_br(x['quantidade'])} x {brl(x['preco'])}" + (f", {x['corretora']}" if x["corretora"] else "")},
-         x["operacao"].capitalize(), brl(x["total"])] for x in o["itens"]])
+        [data_br(x["data"]), {"t": x["ticker"], "sub": _detalhe_da_operacao(x)},
+         pessoal.nome_da_operacao(x), brl(x["total"])] for x in o["itens"]])
 
 
 def _dividendos(pdf: _Pdf, d: dict) -> None:

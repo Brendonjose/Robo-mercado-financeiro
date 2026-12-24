@@ -5,7 +5,8 @@ import re
 import pytest
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco as inv, carteira, dividendos, evolucao
+from cerebro.coleta.b3_dividendos import EventoCotas
+from cerebro.investimentos import banco as inv, carteira, desdobramentos, dividendos, evolucao
 from cerebro.web.rotas import investimentos as rota
 from comum.dinheiro import brl
 from tests.test_web import HOJE, _investir, _texto, con, site  # noqa: F401  (con e site são fixtures)
@@ -409,3 +410,64 @@ def test_ano_e_mes_nao_se_misturam(site, cheia):  # noqa: F811
     assert 'name="mes" value=""' in html
     assert "Junho de 2025" in _texto(_bloco(site.get("/dividendos?mes=2025-06").text, "mes"))
     assert "Março" in _texto(_bloco(site.get("/dividendos?ano=tudo&mes=2026-03").text, "mes"))
+
+
+# ---------------------------------------------------------------- desdobramento automático
+def _automatico(con, ticker="ALFA3", fator=2, especie="desdobramento"):  # noqa: F811
+    _evento(con, ticker, "2026-05-12", fator, "desdobramento")
+    lista = lambda raiz: [EventoCotas("ACNOR", "2026-05-11", fator, especie)]      # noqa: E731
+    assert desdobramentos.lancar(con, lista, lambda *a: {})["lancados"] == 1
+
+
+def test_automatico_aparece_uma_vez_e_da_para_desfazer(site, con):  # noqa: F811
+    _investir(con)
+    _automatico(con)
+    html = site.get("/investimentos").text
+    aviso = _texto(html[html.index('id="automaticos"'):html.index('class="grade"')])
+    assert "cada cota virou 2. Você tinha 100, agora tem 200" in aviso and "R$ 20,00 para R$ 10,00" in aviso
+    assert "Faltam" not in _texto(html)
+    numero = carteira.automaticos(con)[0]["ajuste"]
+    for tela in ("/investimentos/lancamentos?p=tudo", "/investimentos?ativo=ALFA3"):
+        assert "100 para 200" in _texto(site.get(tela).text), tela
+    r = site.post("/investimentos/desdobramento/visto", data={"ids": str(numero), "volta": "p=30d"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/investimentos?p=30d&aviso=")
+    assert 'id="automaticos"' not in site.get("/investimentos").text
+
+    r = site.post("/investimentos/desdobramento/desfazer", data={"id": str(numero), "tela": "lancamentos"})
+    assert "voltou a ser a de antes" in _texto(r.text) and "Desfeito" in _texto(_bloco(r.text, "operacoes"))
+    assert carteira.calcular(con)[0].quantidade == 100
+    assert "Desdobramento de" not in _texto(site.get("/investimentos").text)
+    assert "já tinha mudado" in _texto(site.post("/investimentos/desdobramento/desfazer", data={"id": str(numero)}).text)
+    site.post("/investimentos/desdobramento/refazer", data={"id": str(numero), "tela": "lancamentos"})
+    assert carteira.calcular(con)[0].quantidade == 200
+
+
+def test_varios_automaticos_num_aviso_so(site, con):  # noqa: F811
+    for t in ("ALFA3", "BETA3", "GAMA3"):
+        _investir(con, t)
+        _automatico(con, t, 1.1, "bonificacao")
+    html = site.get("/investimentos").text
+    assert html.count("lembrete-alto") == 1 and "3 mudanças" in _texto(html) and html.count("Desfazer o lançamento") == 3
+    assert "imposto de renda" in _texto(html)
+
+
+def test_aviso_diz_por_que_nao_lancou(site, con):  # noqa: F811
+    _investir(con)
+    _evento(con, "ALFA3", "2026-05-12", 0.1, "desdobramento")
+    desdobramentos.lancar(con, lambda raiz: [], lambda *a: {})
+    t = _texto(site.get("/investimentos").text)
+    assert "cada 10 cotas viraram 1" in t and "não mostra esse evento" in t
+
+
+@pytest.mark.parametrize("acao, dados", [("desfazer", {}), ("desfazer", {"id": "x"}), ("nada", {"id": "1"}), ("refazer", {"id": "9" * 40}),
+                                         ("visto", {"ids": "a,,²"})])
+def test_pedido_estranho_nao_quebra(site, acao, dados):  # noqa: F811
+    assert site.post(f"/investimentos/desdobramento/{acao}", data=dados).status_code == 200
+
+
+def test_desfazer_com_venda_depois(site, con):  # noqa: F811
+    _investir(con)
+    _automatico(con)
+    inv.registrar_operacao(con, "2026-06-10", "ALFA3", "venda", 150, 1_000)
+    r = site.post("/investimentos/desdobramento/desfazer", data={"id": str(carteira.automaticos(con)[0]["ajuste"])})
+    assert "Não desfiz" in _texto(r.text) and carteira.calcular(con)[0].quantidade == 50

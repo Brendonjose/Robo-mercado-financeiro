@@ -188,9 +188,8 @@ def _operacoes(livro: Workbook, d: dict) -> None:
         ("Data", "data", 17), ("Ativo", "texto", 24), ("Operação", "texto", 13), ("Cotas", "cotas", 13), ("Preço", "reais", 15),
         ("Taxas", "reais", 13), ("Comprou", "reais", 16), ("Vendeu", "reais", 16), ("Corretora", "texto", 18)]), d["operacoes"]
     for x in o["itens"]:
-        compra = x["operacao"] == "compra"
-        aba.por([_dia(x["data"]), x["ticker"], x["operacao"].capitalize(), x["quantidade"], x["preco"], x["taxas"],
-                 x["total"] if compra else None, None if compra else x["total"], x["corretora"]])
+        aba.por([_dia(x["data"]), x["ticker"], pessoal.nome_da_operacao(x), x["quantidade"], x["preco"], x["taxas"],
+                 x["total"] if x["operacao"] == "compra" else None, x["total"] if x["operacao"] == "venda" else None, x["corretora"]])
     aba.fechar(["Total do período", None, None, None, None, sum(x["taxas"] for x in o["itens"]), o["compras"], o["vendas"], None],
                "Nenhuma operação")
 

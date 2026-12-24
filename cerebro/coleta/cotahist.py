@@ -137,6 +137,21 @@ def carregar(anos: Iterable[int] | None = None, pasta: Path = PASTA_PRECOS) -> p
     return pd.concat([pd.read_parquet(a) for a in arquivos], ignore_index=True)
 
 
+def fechamentos(ticker: str, anos: Iterable[int]) -> dict[str, float]:
+    """{dia: preço como foi negociado} de um papel só, para caber no servidor pequeno.
+    O papel está na pasta das ações ou na dos FIIs, nunca nas duas."""
+    anos = list(anos)
+    for pasta in (PASTA_PRECOS, PASTA_FIIS):
+        linhas: dict[str, float] = {}
+        for arquivo in (caminho_ano(ano, pasta) for ano in anos):
+            if arquivo.exists():
+                df = pd.read_parquet(arquivo, columns=["data", "fechamento"], filters=[("ticker", "==", ticker)])
+                linhas |= {d.date().isoformat(): float(v) for d, v in zip(df["data"], df["fechamento"])}
+        if linhas:
+            return linhas
+    return {}
+
+
 def ultima_data(pasta: Path = PASTA_PRECOS) -> date | None:
     arquivos = sorted(pasta.glob("*.parquet"), key=lambda a: int(a.stem))
     if not arquivos:

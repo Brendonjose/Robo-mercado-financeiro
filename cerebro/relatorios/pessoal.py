@@ -19,6 +19,8 @@ from cerebro.investimentos import carteira, dividendos, evolucao
 from comum.datas import data_br, mes_e_ano
 from comum.dinheiro import brl
 
+NOMES_ESPECIE = carteira.NOMES_ESPECIE
+
 SEM_REGISTRO = "Sem registro nessa data"
 DIAS_LISTA_COMPLETA = 62        # dois meses: acima disso o PDF resume e a lista completa fica no Excel
 
@@ -163,6 +165,8 @@ def montar(con, de: str, ate: str) -> dict:
     previa, contas, posicoes, recebidos, previstos, a_pagar = _resumir(con, p)
     lancamentos = gastos.lancamentos(con, de, ate, limite=-1, mais_novos=False)["lancamentos"]
     operacoes = [{**dict(o), "total": carteira.total_da_operacao(o)} for o in reversed(inv.operacoes(con, de=de, ate=ate))]
+    operacoes += [{**a, "operacao": a["especie"], "total": 0} for a in reversed(carteira.automaticos(con, de=de, ate=ate))]
+    operacoes.sort(key=lambda o: o["data"])
     por_ativo = dividendos.por_ativo(recebidos, previstos)
     return {
         **previa,
@@ -195,6 +199,10 @@ def situacao(item: dict) -> str:
 
 def nome_do_lancamento(x: dict) -> str:
     return x["descricao"].strip() or ("Transferência" if x["tipo"] == "transferencia" else "Sem descrição")
+
+
+def nome_da_operacao(x: dict) -> str:
+    return NOMES_ESPECIE.get(x["operacao"], x["operacao"].capitalize())
 
 
 def fora_das_somas(x: dict) -> bool:

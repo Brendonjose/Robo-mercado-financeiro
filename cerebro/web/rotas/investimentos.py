@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira, cotacoes, dividendos, evolucao
+from cerebro.investimentos import banco, carteira, cotacoes, desdobramentos, dividendos, evolucao
 from cerebro.investimentos.banco import ErroCampo
 from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.investimentos.importar_b3 import importar_b3
@@ -25,7 +25,7 @@ from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
 from cerebro.investimentos.importar_planilha import texto_relatorio as texto_planilha
 from cerebro.web import envios, filtros
-from cerebro.web.base import templates
+from cerebro.web.base import com_valores, templates
 from cerebro.web.rotas import dados
 from comum import pessoal_db
 from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
@@ -51,7 +51,8 @@ FILTROS = ("p", "de", "ate", "passo", "tipo", "ativo", "ordem", "medida")
 COTAS_NOVAS = ("registrar", "dia")      # vêm do aviso de desdobramento; depois de gravar não servem mais
 
 # opções de lista suspensa: (valor, texto)
-templates.env.filters.update(cotas=cotas, par=lambda x: (x, x), nome_tipo=lambda t, nomes: (t, nomes.get(t, t)))
+templates.env.globals["NOMES_ESPECIE"] = carteira.NOMES_ESPECIE
+templates.env.filters.update(cotas=cotas, par=lambda x: (x, x), muda_cotas=desdobramentos.muda, nome_tipo=lambda t, nomes: (t, nomes.get(t, t)))
 
 
 def _con():
@@ -144,11 +145,17 @@ def _tabela(con, posicoes, tipo: str, ordem: str, hoje: date) -> dict:
     return {"linhas": _ordenar(linhas, ordem), "tot": carteira.totais(vistas)}
 
 
+def _com_total(operacoes) -> list[dict]:
+    """Da mais nova para a mais antiga."""
+    return sorted(({**dict(o), "total": carteira.total_da_operacao(o)} for o in operacoes), key=lambda o: o["data"], reverse=True)
+
+
 def _ativo(con, p: carteira.Posicao, hoje: date) -> dict:
     """O que é só do ativo escolhido: operações e dividendos."""
     recebidos = dividendos.recebidos(con, tickers=[p.ticker])
     recebidos_12m = dividendos.recebidos(con, carteira.inicio_12m(hoje), hoje.isoformat(), tickers=[p.ticker])
-    return {"p": p, "operacoes": [{**dict(o), "total": carteira.total_da_operacao(o)} for o in banco.operacoes(con, p.ticker)],
+    operacoes = _com_total([*carteira.automaticos(con, p.ticker), *banco.operacoes(con, p.ticker)])
+    return {"p": p, "operacoes": operacoes,
             "recebidos": recebidos[::-1], "previstos": dividendos.previstos(con, hoje, tickers=[p.ticker]),
             "total": dividendos.somar(dividendos.por_ativo(recebidos))["recebido"],
             "em_12m": dividendos.somar(dividendos.por_ativo(recebidos_12m))["recebido"]}
@@ -169,7 +176,8 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         todas = carteira.calcular(con, incluir_zeradas=True)
         posicoes = [x for x in todas if x.quantidade > 0]
         escolhido = next((x for x in todas if x.ticker == ativo.strip().upper()), None)
-        desdobramentos = carteira.desdobramentos_pendentes(con)
+        pendentes = carteira.desdobramentos_pendentes(con)
+        automaticos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con) if not a["visto_em"]]
         ctx = {
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
@@ -178,8 +186,8 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         }
     return templates.TemplateResponse(request, "investimentos/index.html", {
         **_base(request), **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "posicoes": posicoes,
-        "tem_operacao": bool(todas), "desdobramentos": desdobramentos,
-        "registrar": next((d for d in desdobramentos if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
+        "tem_operacao": bool(todas), "desdobramentos": pendentes, "automaticos": automaticos,
+        "registrar": next((d for d in pendentes if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
         "forms": forms or {}, "volta": urlencode({k: v for k, v in q.items() if v and k in FILTROS + COTAS_NOVAS}),
         "ativos": sorted((x.ticker, x.ticker if x.quantidade > 0 else f"{x.ticker} (vendido)") for x in todas),
         "tipos": [t for t in banco.TIPOS_ATIVO if any(x.tipo == t for x in todas)], "nomes_tipo": dados.NOMES_TIPO,
@@ -280,10 +288,41 @@ def cotacao_manual(request: Request, campos: Campos):
 def dispensar_desdobramento(campos: Campos):
     ticker, dia = campos.get("ticker", ""), campos.get("data", "")
     with _con() as con:
-        if not any((d["ticker"], d["data"]) == (ticker, dia) for d in carteira.desdobramentos_pendentes(con)):
+        if not any(d["ticker"] == ticker and dia in d["datas"] for d in carteira.desdobramentos_pendentes(con)):
             return _gravado(campos, "Esse aviso já não estava mais aberto.")
         banco.dispensar_desdobramento(con, ticker, dia)
     return _gravado(campos, f"Aviso de {ticker} dispensado. A carteira não mudou.")
+
+
+def _numeros(texto: str) -> list[int]:
+    return [int(x) for x in texto.split(",") if x.isascii() and x.isdigit() and len(x) < 10]
+
+
+@router.post("/investimentos/desdobramento/visto")
+def desdobramento_visto(campos: Campos):
+    with _con() as con:
+        desdobramentos.marcar_vistos(con, _numeros(campos.get("ids", "")))
+    return _gravado(campos, "Certo. O que foi lançado continua em Compras e vendas.")
+
+
+@router.post("/investimentos/desdobramento/{acao}")
+def mudar_desdobramento(acao: str, campos: Campos):
+    """Desfazer ou refazer um lançamento automático. Volta para a tela de onde veio."""
+    volta = (lambda aviso, erro=False: _volta("/investimentos/lancamentos", aviso, erro)) if campos.get("tela") == "lancamentos" \
+        else (lambda aviso, erro=False: _gravado(campos, aviso, erro))
+    funcao = {"desfazer": desdobramentos.desfazer, "refazer": desdobramentos.refazer}.get(acao)
+    numeros = _numeros(campos.get("id", ""))
+    try:
+        with _con() as con:
+            r = funcao(con, numeros[0]) if funcao and numeros else None
+    except ValueError as e:
+        return volta(str(e), True)
+    if r is None:
+        return volta("Esse lançamento automático já tinha mudado. Confira a lista.", True)
+    if acao == "refazer":
+        return volta(f"{carteira.NOMES_ESPECIE[r['especie']]} de {r['ticker']} lançado de novo.")
+    return volta(f"Desfeito. A quantidade de {r['ticker']} voltou a ser a de antes, e o site não lança esse evento de novo. "
+                 "Se mudar de ideia, use Refazer em Compras e vendas.")
 
 
 # ---------------------------------------------------------------- lançamentos (histórico)
@@ -294,7 +333,7 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
     if p != "datas" or not ate:
         fim = "9999-12-31"              # lançamento com data futura também tem de aparecer
     with _con() as con:
-        ops, provs = banco.operacoes(con), banco.proventos(con)
+        ops, provs = [*carteira.automaticos(con), *desdobramentos.desfeitos(con), *banco.operacoes(con)], banco.proventos(con)
         realizados = [x for x in carteira.calcular(con, incluir_zeradas=True) if x.lucro_realizado]
     corretoras = sorted({x["corretora"] for x in [*ops, *provs] if x["corretora"]})
     corretora = filtros.escolha(corretora, corretoras, "")
@@ -302,7 +341,7 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
     def filtrar(linhas):
         return [dict(x) for x in linhas if (inicio or "") <= x["data"] <= fim and corretora in ("", x["corretora"])]
     return templates.TemplateResponse(request, "investimentos/lancamentos.html", {
-        **_base(request), "operacoes": [{**o, "total": carteira.total_da_operacao(o)} for o in filtrar(ops)],
+        **_base(request), "operacoes": _com_total(filtrar(ops)),
         "proventos": filtrar(provs), "ha_operacoes": bool(ops), "ha_proventos": bool(provs),
         "periodos": filtros.PERIODOS, "p_atual": filtros.escolha(p, dict(filtros.PERIODOS), "1a"), "de": de, "ate": ate,
         "corretoras": corretoras, "corretora": corretora, "realizados": sorted(realizados, key=lambda x: -x.lucro_realizado),

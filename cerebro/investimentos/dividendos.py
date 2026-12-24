@@ -60,11 +60,10 @@ def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]
     Sem a quantidade no provento, divide pela maior posição dos 60 dias até o pagamento: quem
     vendeu depois da data-com recebe por mais cotas do que tem no dia em que o dinheiro cai."""
     pos: dict[str, carteira.Posicao] = {}
-    bonus = defaultdict(list)       # compra a preço zero = desdobramento/bonificação: (data, fator)
+    bonus = defaultdict(list)       # desdobramento/bonificação/grupamento: (data, fator)
     for op, p in carteira.percorrer(con, pos):
-        antes = p.historico[-2][1] if len(p.historico) > 1 else 0.0
-        if op["operacao"] == "compra" and op["valor"] == 0 and antes > 0:
-            bonus[p.ticker].append((op["data"], p.quantidade / antes))
+        if fator := carteira.fator_da_cota(op, p):
+            bonus[p.ticker].append((op["data"], fator))
 
     def na_cota_de_hoje(ticker: str, cotas: float, dia: str) -> float:
         for quando, fator in bonus[ticker]:
