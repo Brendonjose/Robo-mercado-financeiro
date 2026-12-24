@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "_campos.html" as f with context %}
+{% import "longo_prazo/_pecas.html" as lp with context %}
+{% block titulo %}Procurar empresa{% endblock %}
+{% block classe %}estreita{% endblock %}
+{% block cabeca %}<script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Procurar empresa ou fundo', '/longo-prazo', 'Longo prazo') }}
+<div class="procura-solta">{{ lp.busca(q) }}</div>
+{% if itens %}
+<section class="bloco"><h2>{% if errado %}Não achei “{{ q }}”. É um destes?{% else %}Resultados para “{{ q }}”{% endif %}</h2>
+  <ul class="lista-simples">{% for x in itens %}<li><a class="lista-nome" href="/longo-prazo/empresa/{{ x.ticker|urlencode }}">{{ x.ticker }}<small>{{ x.nome }}</small></a>{% if x.nivel %}{{ lp.selo(x.nivel) }}{% else %}<span>{{ x.nome_nivel }}</span>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% elif sem_carga %}<section class="bloco"><p>{{ sem_carga }}</p></section>
+{% elif q %}
+<section class="bloco"><h2>Não achei “{{ q }}”</h2>
+  <p class="sub">Confira o código ou tente parte do nome. Aqui só entram ações e fundos imobiliários com bastante negociação na bolsa e o que está na sua carteira.</p></section>
+{% endif %}
+{% endblock %}

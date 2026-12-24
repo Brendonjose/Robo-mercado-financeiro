@@ -7,8 +7,10 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebro.coleta import cotahist
 from cerebro.financas import apagar, banco as fin, dividas, fixas, resumo as res_fin
 from cerebro.investimentos import banco as inv, carteira
+from cerebro.longo_prazo import mercado
 from cerebro.web.app import app
 from cerebro.painel import dados as painel
 from comum import estado, pessoal_db
@@ -16,7 +18,7 @@ from comum.dinheiro import brl
 
 HOJE = date(2026, 12, 22)
 PAGINAS = ["/", "/apagar", "/gastos", "/gastos/contas", "/gastos/importar", "/investimentos",
-           "/investimentos/lancamentos", "/investimentos/importar", "/dividendos", "/relatorios", "/robo"]
+           "/investimentos/lancamentos", "/investimentos/importar", "/dividendos", "/relatorios", "/robo", "/longo-prazo", "/longo-prazo/buscar"]
 
 
 @pytest.fixture
@@ -24,6 +26,9 @@ def site(tmp_path, monkeypatch):
     """Cliente do site com banco vazio em pasta temporária e o dia parado em 22/12/2026."""
     monkeypatch.setattr(pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
     monkeypatch.setattr(estado, "CAMINHO_PADRAO", tmp_path / "robo.db")
+    monkeypatch.setattr(mercado, "CAMINHO_PADRAO", tmp_path / "longo_prazo.db")
+    monkeypatch.setattr(cotahist, "PASTA_PRECOS", tmp_path / "precos")
+    monkeypatch.setattr(cotahist, "PASTA_FIIS", tmp_path / "fiis")
     monkeypatch.setattr(painel, "PASTA_MODELOS", tmp_path / "models")
     monkeypatch.setattr(painel, "PASTA_RELATORIOS", tmp_path / "relatorios")
     monkeypatch.setattr(fin, "hoje", lambda: HOJE)
@@ -94,18 +99,18 @@ def test_menu_so_mostra_rota_que_existe(site):
         assert site.get(href).status_code == 200, href
     assert [m["nome"] for m in menu_de({"/", "/gastos", "/investimentos", "/robo"})] == \
         ["Início", "Gastos", "Investimentos", "Robô"]
-    completo = menu_de({"/", "/apagar", "/gastos", "/investimentos", "/dividendos",
+    completo = menu_de({"/", "/apagar", "/gastos", "/investimentos", "/longo-prazo", "/dividendos",
                         "/relatorios", "/robo"})
     assert [(m["nome"], m["href"]) for m in completo] == [
         ("Início", "/"), ("A pagar", "/apagar"), ("Gastos", "/gastos"), ("Investimentos", "/investimentos"),
-        ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
+        ("Longo prazo", "/longo-prazo"), ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
 
 
-def test_menu_tem_as_sete_telas(site):
+def test_menu_tem_as_oito_telas(site):
     from cerebro.web.base import MENU
     assert [(nome, enderecos[0]) for _, nome, _, enderecos in MENU] == [
         ("Início", "/"), ("A pagar", "/apagar"), ("Gastos", "/gastos"), ("Investimentos", "/investimentos"),
-        ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
+        ("Longo prazo", "/longo-prazo"), ("Dividendos", "/dividendos"), ("Relatórios", "/relatorios"), ("Robô", "/robo")]
     existem = [(nome, e[0]) for _, nome, _, e in MENU if e[0] in app.state.rotas]
     assert len(existem) >= 6                    # Relatórios entra sozinho quando a página existir
     for _, url in existem:

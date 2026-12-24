@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% import "longo_prazo/_pecas.html" as lp with context %}
+{% block titulo %}Longo prazo{% endblock %}
+{% block cabeca %}<script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
+{% block topo %}{{ lp.metas(rel, precos) }}{% endblock %}
+
+{% block conteudo %}
+{% macro erro(campo) %}{% if form.campo == campo %}<strong class="campo-erro inteiro" role="alert">{{ form.erro }}</strong>{% endif %}{% endmacro %}
+{{ lp.busca() }}
+<div class="grade">
+
+  {% call p.bloco('Se continuar assim, em 2040 e 2045', '', 'larga-7', 'projecao') %}
+  <p class="sub">Quanto a carteira pagaria por mês começando com {{ rel.meta.valor|dinheiro }} e guardando {{ aporte|dinheiro }} por mês.</p>
+  <div class="dois-lados projecoes">
+    {% for x in projecoes %}
+    <div><h3>{{ x.ano }}</h3>
+    <table class="tabela simples"><thead><tr><th scope="col">Rende ao ano</th><th scope="col" class="num">Dinheiro de {{ x.ano }}</th><th scope="col" class="num">Dinheiro de hoje</th></tr></thead>
+      <tbody>{% for l in x.linhas %}<tr><th scope="row">{{ (l.taxa * 100)|round|int }}%</th><td class="num">{{ l.renda_mes|dinheiro }}</td><td class="num">{{ l.renda_mes_hoje|dinheiro }}</td></tr>{% endfor %}</tbody></table>
+    <p class="nota">Carteira em {{ x.ano }}: de {{ x.linhas[0].patrimonio|dinheiro }} a {{ x.linhas[-1].patrimonio|dinheiro }}</p></div>
+    {% endfor %}
+  </div>
+  <p class="nota">É uma simulação, não uma promessa: tudo é reinvestido, a carteira paga {{ rel.meta.alvo_dividendo }} ao mês no fim e a inflação é de {{ rel.meta.inflacao }} ao ano.</p>
+  <p class="nota">Aqui o crescimento pesa cada aporte pelo tempo que ficou na carteira, por isso pode ser diferente do que aparece em Investimentos.</p>
+  {% endcall %}
+
+  {% call p.bloco('O que você pediu em ' ~ rel.mes|mes, '', 'larga-5 ao-alto', 'pedido') %}
+  {% if rel.origem %}<p class="sub">{{ rel.origem }}</p>{% endif %}
+  {{ lp.pedido(rel) }}
+  {% if tem_selos %}<p class="nota">{{ rel.dentro_da_meta }}</p>{% endif %}
+  <details class="dobra"{% if form %} open{% endif %}><summary>{{ 'Mudar o pedido' if respondeu else 'Fazer o pedido deste mês' }}</summary>
+    <form method="post" action="/longo-prazo/objetivo" class="ficha" data-condicional>
+      {{ f.escolha('setor', 'Setor', setores, campos.setor, classe='inteiro', **ruim('setor')) }}{{ erro('setor') }}
+      <div class="inteiro">{{ p.chips('tipo', tipos, campos.tipo, 'Tipo') }}{{ erro('tipo') }}</div>
+      {{ f.texto('dividendo', 'Dividendo mínimo, em %', campos.dividendo, inputmode='decimal', autocomplete='off', placeholder='Tanto faz', **ruim('dividendo')) }}
+      {{ f.escolha('periodo', 'Esse dividendo é', [('ano', 'Por ano'), ('mes', 'Por mês')], campos.periodo) }}{{ erro('dividendo') }}
+      <div class="sub-ficha inteiro" data-so-se="tipo=ambos|acoes">
+        {{ f.texto('pl_max', 'P/L máximo', campos.pl_max, 'Preço dividido pelo lucro: quanto menor, mais barata', inputmode='decimal', autocomplete='off', placeholder='Tanto faz', **ruim('pl_max')) }}
+        {{ f.texto('roe_min', 'ROE mínimo, em % ao ano', campos.roe_min, 'Lucro sobre o patrimônio da empresa', inputmode='decimal', autocomplete='off', placeholder='Tanto faz', **ruim('roe_min')) }}
+        {{ erro('pl_max') }}{{ erro('roe_min') }}
+      </div>
+      {{ f.reais('valor', 'Quanto vai investir neste mês', campos.valor, obrigatorio=true, classe='inteiro', **ruim('valor')) }}{{ erro('valor') }}
+      <p class="nota inteiro">Campo vazio quer dizer tanto faz.</p>
+      <div class="acoes"><button class="botao">Guardar pedido</button></div>
+    </form>
+  </details>
+  {% endcall %}
+
+  {% if sem_carga %}
+  {% call p.bloco('Empresas e sugestões', '', 'larga-12', 'lista') %}<div class="vazio"><p>{{ sem_carga }} Depois dela aparecem aqui as empresas avaliadas e as compras sugeridas.</p></div>{% endcall %}
+  {% else %}
+  {% call p.bloco('Quem atende ao pedido', '', 'larga-7 ao-alto', 'lista') %}
+  {{ lp.lista(rel, decisao, 'inicio') }}
+  {{ lp.datado(datas.selos) }}
+  {% endcall %}
+
+  {% call p.bloco('Sugestão de compra', '', 'larga-5 ao-alto', 'compras') %}
+  {{ lp.compras(rel, decisao, 'inicio') }}
+  {{ lp.datado(datas.compras) }}
+  {% endcall %}
+  {% endif %}
+
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{% endcall %}
+
+  {% if relatorios %}
+  {% call p.bloco('Relatórios do mês', '', 'larga-12', 'relatorios') %}
+  <ul class="lista-simples">{% for m in relatorios %}<li><a href="/longo-prazo/relatorio/{{ m }}">{{ m|mes_longo }}</a><a href="/longo-prazo/relatorio/{{ m }}/pdf">Baixar PDF</a></li>{% endfor %}</ul>
+  {% endcall %}
+  {% endif %}
+</div>
+<div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel) }}</div>
+{% endblock %}

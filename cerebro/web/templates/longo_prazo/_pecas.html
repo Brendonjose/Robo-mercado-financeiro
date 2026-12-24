@@ -1,0 +1,123 @@
+{# Peças do robô de longo prazo. Usar com:  {% import "longo_prazo/_pecas.html" as lp with context %}
+   Dado de mercado (preço, dividendo por papel) é público e fica à vista; o que é do dono da carteira usa |dinheiro,
+   que o botão do olho esconde. #}
+
+{# Selo: cor, ícone e palavra, sempre os três. #}
+{% macro selo(nivel) %}<span class="selo selo-{{ nivel }}">{{ icone(icone_nivel[nivel]) }}{{ nomes_nivel[nivel] }}</span>{% endmacro %}
+
+{# Uma marca por regra, na ordem da tabela. #}
+{% macro marcas(itens) %}
+<ul class="marcas" aria-label="Regras do selo">{% for i in itens %}{% set icone_, palavra = situacoes[i.situacao] %}
+  <li class="sit-{{ i.situacao }}" title="{{ i.nome }}: {{ palavra|lower }}">{{ icone(icone_) }}<span class="so-leitor">{{ i.nome }}: {{ palavra|lower }}</span></li>{% endfor %}</ul>
+{% endmacro %}
+
+{# De quando é o dado do bloco; velho vira aviso. #}
+{% macro datado(d) %}
+{% if d and d.velho %}<p class="lembrete datado">{{ icone('alerta') }}<span>{{ d.texto }}. É de mais de 7 dias atrás e pode ter mudado.</span></p>
+{% elif d %}<p class="datado">{{ d.texto }}</p>{% endif %}
+{% endmacro %}
+
+{% macro carga(texto) %}<div class="vazio"><p>{{ texto }}</p></div>{% endmacro %}
+
+{# Busca por código ou nome. Sem JavaScript, o botão leva à página de resultados. #}
+{% macro busca(q='') %}
+<form class="procura" action="/longo-prazo/buscar" role="search">
+  <label class="so-leitor" for="procura-q">Procurar empresa ou fundo</label>
+  <span class="procura-campo">{{ icone('lupa') }}<input id="procura-q" name="q" type="search" value="{{ q }}" maxlength="60" placeholder="Código ou nome" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" required></span>
+  <button class="botao">Procurar</button>
+  <ul class="procura-lista" hidden></ul>
+  <p class="so-leitor" role="status"></p>
+</form>
+{% endmacro %}
+
+{# Os três botões de decisão de uma empresa do relatório mais novo. #}
+{% macro decidir(ticker, decisao, volta) %}
+{% if decisao.mes and ticker in decisao.papeis %}{% set atual = decisao.anotadas.get(ticker) %}
+<form method="post" action="/longo-prazo/decisao" class="decidir" aria-label="Decisão sobre {{ ticker }}">
+  <input type="hidden" name="mes" value="{{ decisao.mes }}"><input type="hidden" name="ticker" value="{{ ticker }}"><input type="hidden" name="volta" value="{{ volta }}">
+  {% for valor, nome in decisoes.items() %}<button name="decisao" value="{{ valor }}" aria-pressed="{{ 'true' if atual == valor else 'false' }}">{% if atual == valor %}{{ icone('ok') }}{% endif %}{{ nome }}</button>{% endfor %}
+</form>
+{% elif decisao.anotadas.get(ticker) %}<p class="nota">Você marcou: {{ decisoes.get(decisao.anotadas[ticker], 'Não quero') }}</p>{% endif %}
+{% endmacro %}
+
+{# Empresa da lista: selo, marcas e o que pesou. `texto`: no lugar do motivo do selo. #}
+{% macro papel(s, decisao, volta, texto='') %}
+<li class="papel">
+  <div class="papel-nome"><a href="/longo-prazo/empresa/{{ s.ticker|urlencode }}"><b>{{ s.ticker }}</b><small>{{ s.nome }}</small></a></div>
+  <div class="papel-selo">{{ selo(s.nivel) }}</div>
+  <div class="papel-marcas">{{ marcas(s['itens']) }}</div>
+  <p class="papel-motivo">{{ texto or s.resumo }}</p>
+  {% if decisao.mes and s.ticker in decisao.papeis %}{% set atual = decisao.anotadas.get(s.ticker) %}
+  <details class="papel-decidir dobra"><summary>{{ decisoes.get(atual, 'Decidir') if atual else 'Decidir' }}<span class="so-leitor">, {{ s.ticker }}</span></summary>{{ decidir(s.ticker, decisao, volta) }}</details>
+  {% elif decisao.anotadas.get(s.ticker) %}<div class="papel-decidir">{{ decidir(s.ticker, decisao, volta) }}</div>{% endif %}
+</li>
+{% endmacro %}
+
+{% macro lista(rel, decisao, volta) %}
+{% if rel.lista %}
+<p class="sub">{% if rel.total == 1 %}1 ativo atende{% else %}{{ rel.total }} ativos atendem{% endif %} ao pedido{% if rel.total > rel.lista|length %}. Aqui estão os {{ rel.lista|length }} primeiros{% endif %}.</p>
+<ul class="papeis">{% for s in rel.lista %}{{ papel(s, decisao, volta) }}{% endfor %}</ul>
+{% elif rel.proximos %}
+<p class="sub">Ninguém atende a tudo o que você pediu. Estes chegam mais perto:</p>
+<ul class="papeis">{% for s in rel.proximos %}{{ papel(s, decisao, volta, s.faltou|join('; ')) }}{% endfor %}</ul>
+{% else %}<p class="sub">Ninguém atende ao pedido.</p>{% endif %}
+{% endmacro %}
+
+{% macro compras(rel, decisao, volta) %}
+{% if rel.compras %}
+<ul class="compras">{% for c in rel.compras %}
+  <li>
+    <div class="compra-linha"><a href="/longo-prazo/empresa/{{ c.ticker|urlencode }}"><b>{{ c.cotas }} {{ c.ticker }}</b> <small>{{ c.nome }}</small></a><b class="compra-valor">{{ c.total|dinheiro }}</b></div>
+    <p>{{ c.motivo }}</p>
+    <p class="nota">A {{ (c.preco * 100)|round|int|brl }} cada, preço de {{ c.data_preco|data }}</p>
+    {{ decidir(c.ticker, decisao, volta) }}
+  </li>{% endfor %}
+</ul>
+<p class="compras-total">Total: {{ rel.total_compras|dinheiro }} de {{ rel.objetivo.valor|dinheiro }}</p>
+<p class="nota">O robô não compra nada{{ ': os botões só anotam a sua decisão' if decisao }}. A compra é com você, na corretora.</p>
+{% else %}
+<div class="vazio"><p><b>Este mês, espere.</b> {{ rel.espere }}</p></div>
+{% endif %}
+{% endmacro %}
+
+{% macro carteira(rel) %}
+<div class="tres-lados">
+{% for titulo, grupo, nada in rel.grupos %}
+  <div><h3>{{ titulo }}</h3>
+  {% if grupo %}<ul class="lista-simples lista-texto">{% for i in grupo %}<li><b>{{ i.titulo }}</b><span>{{ i.texto|com_valores }}</span></li>{% endfor %}</ul>{% else %}<p class="nota">{{ nada }}</p>{% endif %}</div>
+{% endfor %}
+</div>
+{% if rel.analise.estrategia %}<h3>Para os próximos aportes</h3>
+<ul class="pontos pontos-texto">{% for t in rel.analise.estrategia %}<li>{{ t|com_valores }}</li>{% endfor %}</ul>{% endif %}
+{% if rel.faltam %}<h3 id="faltam">O que ficou fora das contas</h3>
+<ul class="pontos">{% for t in rel.faltam %}<li>{{ t|com_valores }}</li>{% endfor %}</ul>{% endif %}
+{% endmacro %}
+
+{% macro pedido(rel) %}<dl class="dados dados-pedido">{% for campo, valor in rel.pedido %}<div><dt>{{ campo }}</dt><dd>{{ valor|com_valores }}</dd></div>{% endfor %}</dl>{% endmacro %}
+
+{% macro fontes(rel) %}
+{% if rel.linhas_fontes %}<details class="dobra"><summary>De onde vêm os dados</summary><ul class="pontos">{% for f in rel.linhas_fontes %}<li>{{ f }}</li>{% endfor %}</ul></details>{% endif %}
+{% endmacro %}
+
+{# As duas metas, no alto azul. #}
+{% macro metas(rel, precos=none) %}{% set m = rel.meta %}
+<section class="topo" aria-label="Metas da carteira">
+  <div class="largura">
+    <div class="topo-principal">
+      <h1 class="topo-rotulo">Dividendos que a carteira paga por mês</h1>
+      <p class="topo-numero">{% if m.dividendo %}{{ m.dividendo }}{% else %}Sem dado{% endif %}</p>
+      {% if m.andamento is not none %}<div class="andamento" role="img" aria-label="{{ m.andamento }}% da meta"><i style="width:{{ m.andamento }}%"></i></div>{% endif %}
+      <p class="topo-nota">A meta é {{ m.alvo_dividendo }} ao mês, só de ações e FIIs.{% if m.dividendo %} {{ 'Você já chegou lá.' if m.bate_dividendo else 'A carteira está em ' ~ m.andamento ~ '% dela.' }}{% else %} <a href="#faltam">Veja o que falta para medir</a>{% endif %}</p>
+      {% if precos and precos.nota_curta %}<p class="topo-nota">{{ precos.nota_curta }}</p>{% endif %}
+    </div>
+    <div class="topo-outros">
+      <div class="indicador"><p class="indicador-rotulo">Crescimento em 12 meses</p><p class="indicador-valor">{{ m.crescimento or 'Sem dado' }}</p>
+        <p class="indicador-nota">A meta é de {{ m.faixa }} ao ano, já com dividendos.{% if m.lugar %} Está {{ m.lugar }}.{% else %} <a href="#faltam">Veja o que falta</a>{% endif %}</p></div>
+      <div class="indicador"><p class="indicador-rotulo">De onde veio</p><p class="indicador-valor">{{ m.parte_preco or 'Sem dado' }}</p>
+        <p class="indicador-nota">do preço. {% if m.parte_dividendo %}Dos dividendos: {{ m.parte_dividendo }}.{% else %}Dividendos: sem dado.{% endif %}</p></div>
+      <div class="indicador"><p class="indicador-rotulo">Caiu na conta</p><p class="indicador-valor">{{ m.recebido or 'Sem dado' }}</p>
+        <p class="indicador-nota">ao mês, na média de 12 meses, das ações e FIIs que estão na carteira</p></div>
+    </div>
+  </div>
+</section>
+{% endmacro %}

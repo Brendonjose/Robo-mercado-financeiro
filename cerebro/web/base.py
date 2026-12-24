@@ -24,6 +24,7 @@ MENU = [("inicio", "Início", "inicio", ("/",)),
         ("apagar", "A pagar", "apagar", ("/apagar",)),
         ("gastos", "Gastos", "gastos", ("/gastos",)),
         ("investimentos", "Investimentos", "investimentos", ("/investimentos",)),
+        ("longo_prazo", "Longo prazo", "longo_prazo", ("/longo-prazo",)),
         ("dividendos", "Dividendos", "dividendos", ("/dividendos",)),
         ("relatorios", "Relatórios", "relatorios", ("/relatorios",)),
         ("robo", "Robô", "robo", ("/robo",))]
@@ -47,6 +48,11 @@ ICONES = {
     "antes": '<path d="M14.5 6 8.5 12l6 6"/>',
     "depois": '<path d="M9.5 6l6 6-6 6"/>',
     "fechar": '<path d="M7 7l10 10M17 7L7 17"/>',
+    "longo_prazo": '<path d="M12 20.5V11M12 11c0-3.6-2.4-6-6.8-6C5.2 8.9 7.6 11 12 11zM12 14c0-2.9 2-5 6.8-5 0 3.3-2.4 5-6.8 5zM7.5 20.5h9"/>',
+    "ok": '<path d="M5.5 12.5l4.3 4.3L18.5 8"/>',
+    "quase": '<path d="M12 5v9M12 18.5h.1"/>',
+    "traco": '<path d="M7 12h10"/>',
+    "lupa": '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5 20 20"/>',
     "alerta": '<path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17h.1"/>',
 }
 
@@ -153,6 +159,6 @@ templates = Jinja2Templates(directory=str(PASTA / "templates"), context_processo
 templates.env.filters.update(
     brl=brl, brl_s=lambda c: brl(c, sinal=True), data=data_br, pct=_pct, dinheiro=dinheiro, com_valores=com_valores,
     cartao=fin.cartao_por_extenso,
-    mes=mes_por_extenso, mes_curto=lambda m: MESES[int(m[5:7]) - 1][:3],
+    mes=mes_por_extenso, mes_longo=mes_e_ano, mes_curto=lambda m: MESES[int(m[5:7]) - 1][:3],
     digitado=lambda c: "" if c is None else brl(c).replace("−", "-").replace("R$ ", ""))     # para campo de formulário
 templates.env.globals.update(estatico=estatico, icone=icone, situacao=situacao)

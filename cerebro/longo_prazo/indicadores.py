@@ -11,7 +11,7 @@ import calendar
 import math
 import sqlite3
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from comum import config
@@ -21,7 +21,8 @@ if TYPE_CHECKING:
 
 ANOS = 5
 LIMITES = ("balanco_meses_max", "cota_meses_max", "busca_dias_max",
-           "pvp_fii_min", "pvp_fii_max", "pvp_acao_min", "pvp_acao_max")
+           "pvp_fii_min", "pvp_fii_max", "pvp_acao_min", "pvp_acao_max",
+           "dividendo_dias_a_frente", "pagamento_unico_min")
 
 
 def carregar_limites(pasta=None) -> dict:
@@ -36,6 +37,12 @@ def carregar_limites(pasta=None) -> dict:
         if limites[f"pvp_{tipo}_min"] >= limites[f"pvp_{tipo}_max"]:
             raise config.ErroConfiguracao(
                 f"longo_prazo.yaml: em indicadores, pvp_{tipo}_min precisa ser menor que pvp_{tipo}_max")
+    if type(limites["dividendo_dias_a_frente"]) is not int:
+        raise config.ErroConfiguracao(
+            "longo_prazo.yaml: em indicadores, dividendo_dias_a_frente precisa ser número inteiro")
+    if limites["pagamento_unico_min"] > 1:
+        raise config.ErroConfiguracao(
+            "longo_prazo.yaml: em indicadores, pagamento_unico_min precisa ser no máximo 1 (80% se escreve 0.80)")
     return limites
 
 
@@ -47,6 +54,8 @@ class Indicadores:
     tipo: str   # comum | financeira | fii
     preco: float | None = None
     dy_12m: float | None = None
+    dy_12m_em_30_dias: float | None = None      # só ações: o que ainda conta daqui a 30 dias, se nada novo for pago
+    maior_pagamento_12m: float | None = None    # só ações: parte do dividendo de 12 meses que veio do maior pagamento
     anos_com_dividendo: int | None = None   # dos 5 últimos anos fechados
     meses_pagos_12: int | None = None
     rendimento_6m: float | None = None
@@ -237,9 +246,13 @@ class _Dividendos:
     def no_ano(self, ano: int) -> float | None:
         return sum(v for d, v in self.pagos if d[:4] == str(ano)) if self.buscou else None
 
+    def dos_12_meses(self, dias_a_frente: int = 0) -> list[float]:
+        """Os pagamentos, um por data, que contam nos 12 meses; ou os que ainda vão contar daqui a tantos dias."""
+        inicio = _um_ano_antes(self.ate + timedelta(days=dias_a_frente)).isoformat()
+        return [v for d, v in self.pagos if d > inicio]
+
     def em_12_meses(self) -> float | None:
-        inicio = _um_ano_antes(self.ate).isoformat()
-        return sum(v for d, v in self.pagos if d > inicio) if self.buscou else None
+        return sum(self.dos_12_meses()) if self.buscou else None
 
 
 def _contas_do_fii(pagamentos: _Dividendos, preco: float | None) -> dict:
@@ -304,6 +317,16 @@ def _bazin_do_papel(con: sqlite3.Connection, balancos: _Balancos,
     return None, ano_carregado is not None
 
 
+def _dividendo_que_fica(pagamentos: _Dividendos, preco: float | None, dias: int) -> dict:
+    """Quanto do dividendo de 12 meses sobra daqui a `dias`, e a parte do maior pagamento.
+    Vazio se não há dividendo ou preço."""
+    total = pagamentos.em_12_meses()
+    if not total or not preco:
+        return {}
+    return {"dy_12m_em_30_dias": sum(pagamentos.dos_12_meses(dias)) / preco,
+            "maior_pagamento_12m": max(pagamentos.dos_12_meses()) / total}
+
+
 def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, pagamentos: _Dividendos,
                     limites: dict) -> dict:
     lucro, novo = balancos.em_12_meses(_lucro), balancos.novo
@@ -327,7 +350,8 @@ def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, 
         "patrimonio": patrimonio, "pl": _dividir(papel.preco, lpa), "pvp": _dividir(papel.preco, vpa),
         "bazin": preco_bazin, "graham": preco_graham,
         "preco_justo": media_dos_que_existem(preco_bazin, preco_graham) if completo else None,
-        "data_balanco": balancos.fim}
+        "data_balanco": balancos.fim,
+        **_dividendo_que_fica(pagamentos, papel.preco, limites["dividendo_dias_a_frente"])}
     if papel.tipo == "comum":
         ebitda, divida = balancos.em_12_meses(_ebitda), _divida_liquida(novo) if novo else None
         contas |= {"ebitda": ebitda, "divida_liquida": divida, "divida_ebitda": _dividir(divida, ebitda)}
@@ -364,7 +388,25 @@ def historico(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict |
         r = anuais.get(ano)
         linhas.append({
             "ano": ano, "lucro": r and r["lucro"], "receita": r and r["receita"],
+            "patrimonio": r and r["patrimonio"],
             "roe": _dividir(r["lucro"], r["patrimonio"]) if r else None,
             "divida_ebitda": _dividir(_divida_liquida(r), _ebitda(r)) if r and papel.tipo == "comum" else None,
             "dividendo": pagamentos.no_ano(ano)})
     return linhas
+
+
+def pagamentos(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict | None = None) -> dict | None:
+    """Dividendo por papel: {"ate", "anos": 5 fechados e o atual, "meses": os 12 últimos}, em [(quando, reais)].
+
+    None = a busca não foi feita ou é velha demais. Zero só quando não pagou."""
+    limites = limites or carregar_limites()
+    d = _Dividendos(con, papel.ticker, hoje, limites["busca_dias_max"])
+    if not d.buscou:
+        return None
+
+    def somar(quando: str) -> float:
+        return sum(v for dia, v in d.pagos if dia.startswith(quando))
+    fim = 12 * d.ate.year + d.ate.month - 1
+    meses = [f"{m // 12}-{m % 12 + 1:02d}" for m in range(fim - 11, fim + 1)]
+    return {"ate": d.ate.isoformat(), "anos": [(str(a), somar(str(a))) for a in (*d.anos, d.ate.year)],
+            "meses": [(m, somar(m)) for m in meses]}

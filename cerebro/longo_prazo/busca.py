@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from cerebro.investimentos.banco import sem_acento
@@ -198,6 +199,19 @@ def filtrar(o: Objetivo, selos: list[dict], analise: dict | None, limites: dict 
     return sorted((s for s in selos if _do_tipo(o, s) and not _o_que_faltou(o, s, ausentes, limites)), key=_ordem)
 
 
+def primeiros(o: Objetivo, passaram: list[dict], n: int = 10) -> list[dict]:
+    """Os `n` primeiros da lista. Pedido com os dois tipos: uma ação, um FII, uma ação..., cada grupo na ordem que
+    já tinha. Sem isso os FIIs, que pagam mais dividendo, tomam a lista toda. Quando um grupo acaba, segue o outro."""
+    if o.tipo != "ambos":
+        return passaram[:n]
+    acoes, fiis = ([s for s in passaram if (s["tipo"] == "fii") == fii] for fii in (False, True))
+    return [s for par in zip_longest(acoes, fiis) for s in par if s is not None][:n]
+
+
+def contar(passaram: list[dict]) -> dict:
+    return {"total": len(passaram), "aprovadas": sum(s["nivel"] == "aprovada" for s in passaram)}
+
+
 def mais_proximos(o: Objetivo, selos: list[dict], n: int = 5, analise: dict | None = None,
                   limites: dict | None = None) -> list[dict]:
     """Quem chegou mais perto do pedido, sempre do tipo pedido, com `faltou` em português.
@@ -214,6 +228,31 @@ def mais_proximos(o: Objetivo, selos: list[dict], n: int = 5, analise: dict | No
             chave = (any(f.escolha for f in faltou), len(faltou), sum(f.distancia for f in faltou), _ordem(s))
             perto.append((chave, {**s, "faltou": [f.texto for f in faltou]}))
     return [s for _, s in sorted(perto, key=lambda x: x[0])[:n]]
+
+
+# ---------- dividendo que está saindo da conta ----------
+
+def _cai_do_minimo(s: dict, limites: dict) -> bool:
+    """Ação que hoje paga o mínimo do selo e deixa de pagar em 30 dias, se nada novo for pago. Sem dado = não se sabe."""
+    ind = s["indicadores"]
+    dy, depois = ind.get("dy_12m"), ind.get("dy_12m_em_30_dias")
+    if s["tipo"] == "fii" or dy is None or depois is None:
+        return False
+    minimo = limites[f"dy_min_{s['tipo']}"] - FOLGA
+    return depois < minimo <= dy
+
+
+def ressalva_dividendo(s: dict, limites: dict) -> str | None:
+    """Uma frase para mostrar ao lado da ação cujo dividendo do ano engana. None = nada a dizer."""
+    ind, lim = s["indicadores"], limites["indicadores"]
+    if _cai_do_minimo(s, limites):
+        hoje, depois = regras.pct_sem_empate(ind["dy_12m"], ind["dy_12m_em_30_dias"])
+        return (f"Atenção: o dividendo de 12 meses cai de {hoje} para {depois} em {lim['dividendo_dias_a_frente']} dias, "
+                "se não vier outro pagamento, porque pagamento antigo sai da conta.")
+    maior = ind.get("maior_pagamento_12m")
+    if s["tipo"] != "fii" and maior is not None and maior >= lim["pagamento_unico_min"] - FOLGA:
+        return "Quase todo o dividendo do ano veio de um pagamento só."
+    return None
 
 
 # ---------- sugestão de compra ----------
@@ -286,7 +325,8 @@ def _motivo(s: dict, ajuda: list[str], analise: dict, limites: dict) -> str:
     dy = s["indicadores"].get("dy_12m")
     texto = "Selo Aprovada" + (f", paga {_pct(dy)} ao ano em dividendos." if dy is not None else ".")
     texto += f" Ajuda no que falta: {'; '.join(MOTIVOS[t] for t in ajuda)}." if ajuda else ""
-    return texto + _ressalvas(s, ajuda, analise, limites)
+    dividendo = ressalva_dividendo(s, limites)
+    return texto + _ressalvas(s, ajuda, analise, limites) + (f" {dividendo}" if dividendo else "")
 
 
 def _montar(quantas: int, minimo: int, candidatos: list[dict], analise: dict, cesta: _Cesta,
@@ -323,6 +363,7 @@ def sugerir(o: Objetivo, passaram: list[dict], analise: dict, limites: dict, pat
     só tem percentuais. Divide em mais de uma compra só se cada uma tiver um valor que faça diferença."""
     alvo = limites["objetivo"]
     candidatos = [s for s in passaram if s["nivel"] == "aprovada" and _centavos(s)
+                  and not _cai_do_minimo(s, limites)
                   and regras.setor_do_selo(s) != regras.SEM_SETOR       # sem o setor não dá para conferir o limite
                   and not regras.passou_do_limite(analise, s["ticker"], regras.setor_do_selo(s))]
     minimo = round(100 * alvo["compra_min"])

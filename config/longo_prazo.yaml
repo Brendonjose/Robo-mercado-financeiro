@@ -111,6 +111,8 @@ indicadores:
   pvp_fii_max: 5
   pvp_acao_min: 0.02
   pvp_acao_max: 50
+  dividendo_dias_a_frente: 30    # ação cujo dividendo de 12 meses cai do mínimo nesse prazo não é sugerida
+  pagamento_unico_min: 0.80      # um pagamento com essa parte do total do ano merece aviso
 
 # Rotina da noite e avisos (dias corridos; pregões, onde o nome diz)
 rotina:
