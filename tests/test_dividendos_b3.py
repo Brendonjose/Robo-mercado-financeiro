@@ -129,6 +129,63 @@ def test_valor_diferente_no_mesmo_dia_fica_o_menor_e_avisa_uma_vez(con, caplog):
         (1.0, 1.5), (0.5, 0.4)]
 
 
+def test_yahoo_que_soma_so_parte_das_parcelas_perde_para_a_b3(con, caplog):
+    """Casos reais: PETR4 em 11/2022 (faltou uma de quatro) e CLSC4 em 06/2024 (duas de quatro iguais)."""
+    yahoo(con, ("2022-11-22", 1.748708), ("2024-06-27", 1.13907))
+    linhas = [linha("21/11/2022", v) for v in ("1,15582", "1,60019", "0,51863", "0,07426")]
+    linhas += [linha("26/06/2024", "0,569535")] * 4
+    assert juntos(con, *linhas) == [("2022-11-22", 3.3489, "ambas"), ("2024-06-27", 2.27814, "ambas")]
+    assert "fica o menor" not in caplog.text
+
+
+def test_parte_das_parcelas_tem_tolerancia_de_1_por_cento(con, caplog):
+    yahoo(con, ("2026-05-11", 1.009), ("2026-08-11", 1.012))
+    linhas = [linha(d, v) for d in ("08/05/2026", "10/08/2026") for v in ("1,0", "0,5")]
+    assert juntos(con, *linhas) == [("2026-05-11", 1.5, "ambas"), ("2026-08-11", 1.012, "ambas")]
+    assert caplog.text.count("fica o menor") == 1
+
+
+# ---------- devolução de capital: não é dividendo ----------
+
+def capital(data_com, valor, tipo="REST CAP DIN", **outros):
+    return linha(data_com, valor, tipo=tipo, **outros)
+
+
+def com_capital(con):
+    return [tuple(r) for r in con.execute(
+        "SELECT data, ROUND(valor, 6), fonte, ROUND(capital, 6), valor_yahoo FROM lp_dividendos ORDER BY data")]
+
+
+@pytest.mark.parametrize("tipo", ["REST CAP DIN", "REDUCAO DE CAPITAL", "Restituição de Capital", "AMORTIZACAO"])
+def test_devolucao_de_capital_fica_marcada_e_nao_conta(con, tipo):
+    yahoo(con, ("2026-05-11", 2.0))
+    juntos(con, capital("08/05/2026", "2,0", tipo), capital("30/04/2024", "3,0", tipo))
+    assert com_capital(con) == [("2024-05-02", 0, "b3", 3.0, None), ("2026-05-11", 0, "ambas", 2.0, 2.0)]
+
+
+@pytest.mark.parametrize("no_yahoo", [2.5, 0.5, 2.0, 0.3])
+def test_devolucao_junto_com_dividendo_so_o_dividendo_conta(con, no_yahoo):
+    """O Yahoo pode trazer os dois somados, só um deles ou só uma parcela do dividendo."""
+    yahoo(con, ("2026-05-11", no_yahoo))
+    juntos(con, capital("08/05/2026", "2,0"), linha("08/05/2026", "0,3"), linha("08/05/2026", "0,2"))
+    assert com_capital(con) == [("2026-05-11", 0.5, "ambas", 2.0, no_yahoo)]
+
+
+def test_devolucao_nao_apaga_outro_dividendo_do_yahoo(con):
+    """Valores que não batem são pagamentos diferentes, no mesmo dia ou em dia vizinho."""
+    yahoo(con, ("2026-05-11", 0.4), ("2026-08-13", 0.7))
+    juntos(con, capital("08/05/2026", "2,0"), capital("10/08/2026", "3,0"))
+    assert com_capital(con) == [("2026-05-11", 0.4, "ambas", 2.0, 0.4), ("2026-08-11", 0, "b3", 3.0, None),
+                                ("2026-08-13", 0.7, "yahoo", None, 0.7)]
+
+
+def test_devolucao_continua_marcada_quando_o_yahoo_atualiza(con):
+    yahoo(con, ("2026-05-11", 2.0))
+    juntos(con, capital("08/05/2026", "2,0"))
+    yahoo(con, ("2026-05-11", 2.0))
+    assert com_capital(con) == [("2026-05-11", 0, "ambas", 2.0, 2.0)]
+
+
 def test_data_com_poucos_dias_de_diferenca_e_o_mesmo_pagamento(con):
     """Feriado que o calendário não conhece ou bonificação que só o Yahoo desconta: não conta duas vezes."""
     yahoo(con, ("2023-11-20", 0.39), ("2024-06-10", 0.355))
@@ -216,7 +273,7 @@ def test_tabela_que_ja_existia_ganha_as_colunas_e_mantem_os_dados(tmp_path):
 def test_le_todas_as_paginas_e_tira_os_pontos_do_nome():
     site = Site({"AAAA": ("INV S/A.", [linha(f"{d:02d}/03/2026", "1.234,5") for d in range(1, 6)])}, por_pagina=2)
     nome, pagos = b3.buscar("AAAA", None, "2021-01-01", site, pausa=0)
-    assert nome == "INV S/A." and len(pagos) == 5 and pagos["ON", "2026-03-01"] == (1234.5, True)
+    assert nome == "INV S/A." and len(pagos) == 5 and pagos["ON", "2026-03-01"] == b3.Anuncio(((1234.5, False),), True)
     assert site.pedidos == ["nome AAAA"] + ["lista AAAA"] * 3
 
 

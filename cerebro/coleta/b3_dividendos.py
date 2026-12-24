@@ -3,6 +3,7 @@
 - Um pedido por empresa traz todas as classes de papel (ON, PN, UNT). Só os maiores bancos têm várias páginas.
 - A lista é pedida pelo nome de pregão, que se descobre pelas 4 letras do código.
 - Valores como foram anunciados, sem ajuste por desdobramento. A data é a do último dia COM direito.
+- Devolução de capital (restituição, redução, amortização) vem na mesma lista e sai marcada: não é dividendo.
 - Fundos imobiliários não estão nessa lista.
 - Serviço sem documentação: qualquer coisa fora do esperado vira ErroB3, nunca "não pagou".
 """
@@ -11,7 +12,10 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
+import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
@@ -22,7 +26,17 @@ POR_PAGINA = 120                # o máximo que o serviço aceita
 PAUSA = 0.5                     # segundos entre um pedido e outro
 
 Baixar = Callable[[str], "bytes | None"]
-Pagamentos = dict[tuple[str, str], tuple[float, bool]]      # (classe, data-com) -> (valor, se o papel já tinha preço)
+
+
+@dataclass(frozen=True)
+class Anuncio:
+    """Tudo o que uma classe de papel pagou com a mesma data-com."""
+    parcelas: tuple[tuple[float, bool], ...]        # (valor, se é devolução de capital)
+    tinha_preco: bool                               # False = o papel ainda não era negociado
+
+
+Pagamentos = dict[tuple[str, str], Anuncio]         # (classe, data-com)
+DEVOLUCAO = re.compile(r"\brest(ituicao)?\b.*\bcap|\breducao\b.*\bcap|\bamortiza")
 
 
 class ErroB3(Exception):
@@ -72,7 +86,11 @@ def _numero(texto: str) -> float:
     return float(texto.replace(".", "").replace(",", "."))
 
 
-def _somar(linhas: list[dict], desde: str) -> Pagamentos:
+def _eh_devolucao(tipo: str) -> bool:
+    return bool(DEVOLUCAO.search(unicodedata.normalize("NFKD", tipo).encode("ascii", "ignore").decode().lower()))
+
+
+def _agrupar(linhas: list[dict], desde: str) -> Pagamentos:
     """Junta os pagamentos da mesma classe e data. Linhas iguais são parcelas do mesmo anúncio: todas contam."""
     pagos: Pagamentos = {}
     for linha in linhas:
@@ -82,12 +100,14 @@ def _somar(linhas: list[dict], desde: str) -> Pagamentos:
                 continue
             chave = (linha["typeStock"].strip(), dia)
             valor = _numero(linha["valueCash"]) / _numero(linha["ratio"])
+            devolucao = _eh_devolucao(linha["corporateAction"])
             tinha_preco = _numero(linha["closingPricePriorExDate"] or "0") > 0
         except (TypeError, LookupError, ValueError, AttributeError, ZeroDivisionError) as e:
             raise ErroB3(f"pagamento ilegível: {linha}"[:300]) from e
-        antes, tinha = pagos.get(chave, (0.0, False))
-        pagos[chave] = (antes + valor, tinha or tinha_preco)
-    return {chave: p for chave, p in pagos.items() if p[0] > 0}
+        if valor > 0:
+            antes = pagos.get(chave, Anuncio((), False))
+            pagos[chave] = Anuncio((*antes.parcelas, (valor, devolucao)), antes.tinha_preco or tinha_preco)
+    return pagos
 
 
 def buscar(raiz: str, nome: str | None, desde: str, baixar: Baixar = baixar,
@@ -100,4 +120,4 @@ def buscar(raiz: str, nome: str | None, desde: str, baixar: Baixar = baixar,
         novo = _nome_de_pregao(raiz, baixar, pausa)
         if novo != nome:
             nome, linhas = novo, _linhas(novo, baixar, pausa)
-    return nome, _somar(linhas, desde)
+    return nome, _agrupar(linhas, desde)
