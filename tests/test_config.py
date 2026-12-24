@@ -2,13 +2,14 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
 
 from cerebro.longo_prazo import ia, indicadores, mercado, selo, universo
 from comum import config
-from comum.config import RAIZ, PASTA_CONFIG, ErroConfiguracao, carregar_config, validar_risco
+from comum.config import PASTA_CONFIG, ErroConfiguracao, carregar_config, validar_risco
 from tests.conftest import DADOS
 
 RISCO_OK = {
@@ -89,7 +90,8 @@ def _ligar(programa: str, tmp_path) -> str:
     codigo = (f"import sys; from pathlib import Path; from comum import config; config.RAIZ = Path(sys.argv[1]); import {programa}; "
               "from cerebro.longo_prazo import ia; print(ia.ligada())")
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-    r = subprocess.run([sys.executable, "-c", codigo, str(tmp_path)], cwd=RAIZ, env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([sys.executable, "-c", codigo, str(tmp_path)], cwd=Path(__file__).parents[1], env=env,
+                       capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
