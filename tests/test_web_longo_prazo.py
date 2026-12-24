@@ -556,6 +556,18 @@ def test_preco_justo_zero_nao_vira_reais(site, cheio, con_m):  # noqa: F811
     assert "Não dá para calcular" in media and "R$ 0,00" not in media
 
 
+def test_quantidade_de_acoes_atrasada_diz_o_motivo_na_pagina(site, cheio, con_m):  # noqa: F811
+    ind = replace(PAPEIS["ALFA3"][3], pl=None, pvp=None, payout=None, graham=None, preco_justo=None, acoes_atrasadas=True)
+    gravar_selo(con_m, "ALFA3", "2026-12-22", ind)
+    con_m.commit()
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    motivo = "a CVM ainda mostra a quantidade de ações de antes do desdobramento ou grupamento"
+    regra = _texto(_regras(html)["Preço"])
+    assert "Sem dado" in regra and motivo in regra
+    assert "Aprovada" not in _texto(html)
+    assert motivo in _texto(_bloco(html, "justo"))
+
+
 def test_lista_alterna_acoes_e_fiis_e_conta_as_aprovadas(site, cheio, con_m):  # noqa: F811
     for n in range(12):         # FIIs que pagam mais que as ações tomariam a lista toda
         gravar_selo(con_m, f"FII{n:02d}11", "2026-12-22", replace(PAPEIS["BETA11"][3], ticker=f"FII{n:02d}11", dy_12m=0.13))

@@ -75,7 +75,7 @@
   {% call p.bloco('Preço justo', '', 'larga-6', 'justo') %}
   {% if fii %}<p class="sub">Para fundo imobiliário, a conta de preço justo não se aplica: o que vale é o P/VP, nos indicadores.</p>
   {% else %}
-  <p class="sub">{% if justo.frase %}{{ justo.frase }} {% endif %}É uma estimativa, não uma previsão.</p>
+  <p class="sub">{% if justo.frase %}{{ justo.frase }} {% endif %}{% if justo.calculado %}É uma estimativa, não uma previsão.{% endif %}</p>
   <dl class="justo">
     <div><dt>Bazin<small>Pelo dividendo médio de 5 anos</small></dt><dd>{{ valor(justo.bazin) }}</dd></div>
     <div><dt>Graham<small>Pelo lucro e pelo patrimônio</small></dt><dd>{{ valor(justo.graham) }}</dd></div>

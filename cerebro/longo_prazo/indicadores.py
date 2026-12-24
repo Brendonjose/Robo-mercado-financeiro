@@ -23,6 +23,10 @@ ANOS = 5
 LIMITES = ("balanco_meses_max", "cota_meses_max", "busca_dias_max",
            "pvp_fii_min", "pvp_fii_max", "pvp_acao_min", "pvp_acao_max",
            "dividendo_dias_a_frente", "pagamento_unico_min")
+# conferência da quantidade de ações depois de um desdobramento
+PRAZO_BALANCO = 90      # dias depois do fim do período em que o balanço ainda pode ser entregue
+EMISSAO_COMUM = 1.5     # quantidade que caiu mais que isto num grupamento não ficou parada
+FATOR_MIN = 1.1         # desdobramento menor que 10% não é conferido: uma recompra comum o esconde, e o erro é pequeno
 
 
 def carregar_limites(pasta=None) -> dict:
@@ -75,6 +79,7 @@ class Indicadores:
     preco_justo: float | None = None
     volume_medio: float | None = None
     recuperacao_judicial: bool = False
+    acoes_atrasadas: bool = False           # a CVM ainda tem a quantidade de antes de um desdobramento: nada por ação
     data_balanco: str | None = None         # no FII, o último dia do mês do valor patrimonial
 
 
@@ -212,8 +217,60 @@ def _na_quantidade_de_hoje(quantidade: float, anterior: float | None, desdobrame
     return quantidade * total / aplicado if perto <= longe / 3 else None
 
 
+def _falta_aplicar(mudou: float, fatores: list[float]) -> float | None:
+    """O que a quantidade deixou de mudar entre dois balanços, dados os desdobramentos entre eles. Em logaritmo,
+    como `mudou`. None = acompanhou, ou mudou tanto por outro motivo que não dá para dizer que ficou parada."""
+    total = math.log(math.prod(fatores))
+    if abs(mudou - total) <= abs(total) / 3:
+        return None
+    for n in range(len(fatores)):               # aplicou nenhum, só o primeiro, os dois primeiros...
+        aplicado = math.log(math.prod(fatores[:n]))
+        falta, sobra = total - aplicado, mudou - aplicado
+        if n == 0 and sobra * falta < 0:
+            sobra = 0                           # andou para o lado contrário: também não acompanhou
+        if abs(falta) >= math.log(FATOR_MIN) - 1e-9 and abs(sobra) <= min(abs(falta) / 3, math.log(EMISSAO_COMUM)):
+            return falta
+    return None
+
+
+def quantidade_atrasada(con: sqlite3.Connection, cnpj: str | None, desdobramentos: list[tuple[str, float]],
+                        fim: str) -> bool:
+    """A quantidade informada em `fim` ainda é a de antes de um desdobramento já feito?
+
+    Compara a mudança de um balanço para o outro com o fator do desdobramento que caiu entre eles. Emissão e recompra
+    comuns cabem na folga de um terço. O atraso acaba no balanço em que a quantidade enfim muda pelo que faltava.
+    Desdobramento de depois de `fim` não é atraso: quem aplica é _na_quantidade_de_hoje."""
+    if not any(d <= fim for d, _ in desdobramentos):
+        return False
+    contagens = con.execute("SELECT fim, quantidade FROM lp_acoes WHERE cnpj = ? AND quantidade > 0 ORDER BY fim",
+                            (cnpj,)).fetchall()
+    trechos = []                # (de, até, mudança da quantidade, desdobramentos entre as duas datas)
+    for (de, antes), (ate, depois) in zip(contagens, contagens[1:]):
+        trechos.append((de, ate, math.log(depois / antes), [(d, f) for d, f in desdobramentos if de < d <= ate]))
+    for i, (de, ate, mudou, eventos) in enumerate(trechos):
+        falta = _falta_aplicar(mudou, [f for _, f in eventos]) if eventos and ate <= fim else None
+        if falta is None:
+            continue
+
+        def mudou_pelo_que_falta(trecho) -> bool:
+            sobra = trecho[2] - math.log(math.prod(f for _, f in trecho[3]))
+            return abs(sobra - falta) <= abs(falta) / 3
+        # o balanço de até 90 dias antes pode ter sido entregue depois do desdobramento, já com a quantidade nova
+        entregue_depois = (date.fromisoformat(eventos[0][0]) - date.fromisoformat(de)).days <= PRAZO_BALANCO
+        if entregue_depois and i and mudou_pelo_que_falta(trechos[i - 1]):
+            continue
+        acertou = next((t[1] for t in trechos[i + 1:] if mudou_pelo_que_falta(t)), None)
+        if acertou is None and entregue_depois and not i:
+            continue            # sem período anterior não dá para saber se a primeira quantidade já era a nova
+        if acertou is None or fim < acertou:
+            return True
+    return False
+
+
 def _acoes(con: sqlite3.Connection, cnpj: str | None, fim: str, desdobramentos: list) -> float | None:
     """Quantidade de ações do próprio balanço (a de outra data não serve), na quantidade de hoje."""
+    if quantidade_atrasada(con, cnpj, desdobramentos, fim):
+        return None
     linhas = con.execute("SELECT fim, quantidade FROM lp_acoes WHERE cnpj = ? AND fim <= ? AND "
                          "(quantidade > 0 OR fim = ?) ORDER BY fim DESC LIMIT 2", (cnpj, fim, fim)).fetchall()
     if not linhas or linhas[0]["fim"] != fim or not linhas[0]["quantidade"] or linhas[0]["quantidade"] < 0:
@@ -351,6 +408,7 @@ def _contas_da_acao(con: sqlite3.Connection, papel: Papel, balancos: _Balancos, 
         "bazin": preco_bazin, "graham": preco_graham,
         "preco_justo": media_dos_que_existem(preco_bazin, preco_graham) if completo else None,
         "data_balanco": balancos.fim,
+        "acoes_atrasadas": bool(novo) and quantidade_atrasada(con, papel.cnpj, pagamentos.desdobramentos, novo["fim"]),
         **_dividendo_que_fica(pagamentos, papel.preco, limites["dividendo_dias_a_frente"])}
     if papel.tipo == "comum":
         ebitda, divida = balancos.em_12_meses(_ebitda), _divida_liquida(novo) if novo else None

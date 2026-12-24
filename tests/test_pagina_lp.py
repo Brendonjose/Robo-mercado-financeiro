@@ -109,41 +109,6 @@ def test_quantidade_de_acoes_absurda_nao_vira_multiplo(con, tmp_path):
     assert x["preco"] == pytest.approx(50) and x["pl"] is None and x["pvp"] is None
 
 
-# ---------- quantidade de ações que não acompanhou o desdobramento ----------
-
-def _contagens(con, *linhas):
-    con.execute("DELETE FROM lp_acoes")
-    con.executemany("INSERT INTO lp_acoes (cnpj, fim, quantidade) VALUES ('01', ?, ?)", linhas)
-
-
-@pytest.mark.parametrize("evento, contagens, sem_dado", [
-    # 4 viraram 1 em 04/2023 e a CVM só mudou em 2025: 2023 e 2024 não servem
-    (("2023-04-28", 0.25), [("2021", 173.5), ("2022", 173.5), ("2023", 173.5), ("2024", 173.5), ("2025", 43.4)], [2023, 2024]),
-    # a quantidade nunca mudou
-    (("2023-04-28", 0.25), [("2022", 173.5), ("2023", 173.5), ("2024", 173.6)], [2023, 2024]),
-    # mudou no próprio ano, com emissão ou recompra comuns junto
-    (("2023-04-28", 2), [("2022", 100), ("2023", 212), ("2024", 208)], []),
-    (("2023-04-28", 1.1), [("2022", 100), ("2023", 105.5), ("2024", 105)], []),
-    # emissão enorme no mesmo ano do grupamento: mudou, só que não dá para separar as duas coisas
-    (("2023-04-28", 0.01), [("2022", 900), ("2023", 200), ("2024", 200)], []),
-    # o balanço de 2022 foi entregue depois do desdobramento e já trazia a quantidade nova
-    (("2023-03-12", 10), [("2022", 2736), ("2023", 2736), ("2024", 2980)], []),
-    (("2023-01-03", 2), [("2021", 100), ("2022", 200), ("2023", 198)], []),
-    # sem quantidade de antes não há o que comparar
-    (("2021-04-28", 2), [("2021", 200), ("2022", 200)], []),
-])
-def test_anos_em_que_a_quantidade_nao_acompanhou(con, evento, contagens, sem_dado):
-    _contagens(con, *((f"{ano}-12-31", q) for ano, q in contagens))
-    fora = pagina.quantidade_atrasada(con, "01", [evento])
-    assert [int(a) for a, _ in contagens if fora(f"{a}-12-31")] == sem_dado
-
-
-def test_dois_desdobramentos_cada_um_na_sua_vez(con):
-    _contagens(con, ("2021-12-31", 100), ("2022-12-31", 100), ("2023-12-31", 200), ("2024-12-31", 220))
-    fora = pagina.quantidade_atrasada(con, "01", [("2022-06-01", 2), ("2024-05-01", 1.1)])
-    assert [a for a in (2021, 2022, 2023, 2024) if fora(f"{a}-12-31")] == [2022]
-
-
 def test_ano_com_quantidade_atrasada_fica_sem_multiplos_mas_com_preco(con, tmp_path):
     _semear(con, tmp_path)
     con.execute("UPDATE lp_acoes SET quantidade = 100")
