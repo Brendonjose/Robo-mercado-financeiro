@@ -19,7 +19,7 @@ def selo(ticker, nivel="aprovada", nota=0.9, tipo="comum", setor="Alimentos", dy
          preco=10.0, itens=(), **indicadores):
     if tipo == "fii":
         pl, roe = None, None
-    return {"ticker": ticker, "nome": ticker, "tipo": tipo, "setor": setor, "data": "2026-12-18", "nivel": nivel,
+    return {"ticker": ticker, "nome": ticker, "tipo": tipo, "setor": setor, "data": "2027-01-19", "nivel": nivel,
             "nota": nota, "itens": list(itens), "alertas": [],
             "indicadores": {"dy_12m": dy, "pl": pl, "roe": roe, "preco": preco, **indicadores}}
 

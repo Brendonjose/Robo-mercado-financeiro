@@ -114,6 +114,15 @@ def resposta_da_decisao(rel: dict, ticker: str, decisao: str, repetida: bool) ->
             f"preço que pagou{exemplo}")
 
 
+def dados_parados(desde: str) -> str:
+    return f"dados parados desde {data_br(desde)[:5]}. Com selo ou preço velho, não sugiro compra."
+
+
+def espere(rel: dict) -> tuple[str, str]:
+    """O título e o motivo de não haver sugestão, iguais no Telegram, no PDF e no site."""
+    return f"Este mês, espere{':' if rel.get('parado_desde') else '.'}", rel["espere"]
+
+
 def link_do_site(mes: str) -> str | None:
     dominio = env("PAINEL_DOMINIO")
     return f"https://{dominio}/longo-prazo/relatorio/{mes}" if dominio else None
@@ -132,7 +141,7 @@ def _cabeca(rel: dict, n: int) -> list[str]:
               "🎯 Seu pedido: " + _cortar("; ".join(f"{a}: {b}" for a, b in linhas_do_pedido(o)), 2 * n)]
     linhas += [origem_do_pedido(o)] if origem_do_pedido(o) else []
     if not rel["compras"]:
-        return [*linhas, "", f"🛒 Este mês, espere. {rel['espere']}"]
+        return [*linhas, "", f"🛒 {' '.join(espere(rel))}"]
     linhas += ["", "🛒 Sugestão de compra"]
     for c in rel["compras"]:
         ressalva = ressalvas.get(c["ticker"])

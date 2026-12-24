@@ -351,6 +351,7 @@ class Servidor:
 
     def __init__(self, relogio: Relogio, mundo: Mundo, telegram: Telegram):
         self.relogio, self.mundo, self.telegram = relogio, mundo, telegram
+        self.pode_falhar = False                # o teste estragou alguma coisa de propósito
 
     def _coletar(self) -> None:
         """A coleta das 21h30, só na parte que o longo prazo usa: preços das ações e dos FIIs."""
@@ -385,7 +386,7 @@ class Servidor:
         for quando, tarefa in sorted(tarefas + acoes, key=lambda x: x[0]):
             self.relogio.agora = quando
             saiu = tarefa()
-            assert not saiu or not isinstance(saiu, int), f"{quando}: {tarefa} devolveu {saiu}"
+            assert self.pode_falhar or not saiu or not isinstance(saiu, int), f"{quando}: {tarefa} devolveu {saiu}"
 
     def pessoal(self, ler):
         con = pessoal_db.conectar()

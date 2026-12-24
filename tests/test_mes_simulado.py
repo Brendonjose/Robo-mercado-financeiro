@@ -9,12 +9,13 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from cerebro.longo_prazo import ciclo, objetivo, textos
+from cerebro.longo_prazo import ciclo, objetivo, rotina, textos
 from cerebro.longo_prazo.selo import carregar_limites
 from tests import mes_inventado
+from tests.test_vigia import limites_em
 
 LIGOU, FIM = "2026-12-28", "2027-02-01"
-ESPERE = "🛒 Este mês, espere."
+ESPERE = "🛒 Este mês, espere"
 
 
 def simular(pasta, com_ia=False, preparar=lambda s: None, acoes=lambda s: {}, ligou=LIGOU, **resto):
@@ -217,7 +218,11 @@ def test_fonte_fora_do_ar_nao_para_o_mes(tmp_path, fonte, nome, avisa_no_dia):
     assert f"{nome}: sem atualizar há 3 dias. Uso os últimos dados que tenho" in avisos[avisa_no_dia]
     assert sum(f"{nome}: sem atualizar" in a for a in avisos.values()) == 1
     texto = s.telegram.do_robo("📬 Relatório")[0]
-    assert horas([texto]) == ["20/01 19h"] and s.relatorio["compras"]
+    assert horas([texto]) == ["20/01 19h"]
+    if fonte == "b3":               # os selos continuam novos, mas o preço é do dia 8
+        assert f"{ESPERE}: dados parados desde 08/01." in texto.texto and not s.relatorio["compras"]
+    else:
+        assert s.relatorio["compras"]
     assert f"{nome}: " in texto.texto and "(fora do ar há" in texto.texto.split("Dados até:")[1]
     # o fato publicado enquanto a CVM estava fora chega quando ela volta
     assert "Troca de diretor" in avisos[25 if fonte in ("cvm", "fatos") else 12]
@@ -232,13 +237,41 @@ def test_nenhuma_fonte_desde_o_primeiro_dia(tmp_path):
     s.telegram.avisos()
 
 
+# ---------- rotina da noite que morre ----------
+
+@pytest.mark.parametrize("defeito", ["rotina", "limites"])
+def test_rotina_morta_avisa_uma_vez_e_o_relatorio_manda_esperar(tmp_path, defeito):
+    """Morre no dia 8 (sexta), antes de rodar, e volta no dia 25 (segunda)."""
+    with pytest.MonkeyPatch.context() as mp:
+        def quebra(s):
+            s.pode_falhar = True
+
+            def estraga():
+                if defeito == "rotina":
+                    mp.setattr(rotina, "rodar", lambda *a, **k: 1 / 0)
+                else:
+                    limites_em(mp, tmp_path, lambda t: t.replace("roe_min: 0.12", "roe_min: doze"))
+            return {"2027-01-08T21:00": estraga, "2027-01-25T21:00": mp.undo}
+        s = simular(tmp_path, acoes=quebra)
+    (aviso,) = s.telegram.do_robo("⚠️")
+    if defeito == "limites":                    # percebe na hora seguinte; sem os limites, o relatório espera o conserto
+        assert horas([aviso]) == ["11/01 09h"] and "config/longo_prazo.yaml" in aviso.texto
+        (texto,) = s.telegram.do_robo("📬 Relatório")
+        assert horas([texto]) == ["26/01 09h"] and s.relatorio["compras"]
+        return
+    assert horas([aviso]) == ["13/01 09h"] and "não termina desde 07/01/2027" in aviso.texto        # noites de 8, 11 e 12
+    (texto,) = s.telegram.do_robo("📬 Relatório")
+    assert horas([texto]) == ["20/01 19h"] and f"{ESPERE}: dados parados desde 07/01." in texto.texto
+    assert "/compra" not in texto.texto and not s.relatorio["compras"]
+
+
 # ---------- mês ruim e servidor desligado ----------
 
 def test_tudo_ruim_diz_espere(tmp_path):
     caros = {t: ("2026-01-01", 3) for t in (*mes_inventado.EMPRESAS, *mes_inventado.FUNDOS)}
     s = simular(tmp_path, preparar=lambda s: s.mundo.vezes.update(caros))
     texto = s.telegram.do_robo("📬 Relatório")[0].texto
-    assert f"{ESPERE} Nenhum dos que atendem ao pedido tem o selo Aprovada." in texto
+    assert f"{ESPERE}. Nenhum dos que atendem ao pedido tem o selo Aprovada." in texto
     assert "🛒 Sugestão" not in texto and "/compra" not in texto and s.relatorio["compras"] == []
 
 

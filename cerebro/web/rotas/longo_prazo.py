@@ -6,23 +6,51 @@ cerebro/web/longo_prazo.py. Pedido recusado volta com o que foi digitado e a men
 
 from __future__ import annotations
 
+import logging
 import threading
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 
 from cerebro.financas import banco as fin
 from cerebro.investimentos.banco import ErroCampo
-from cerebro.longo_prazo import ciclo, objetivo
+from cerebro.longo_prazo import ciclo, objetivo, vigia
 from cerebro.web import filtros, formularios, longo_prazo as tela
 from cerebro.web.base import templates
 from cerebro.web.formularios import Campos
 from cerebro.web.rotas import dados
 from comum.datas import mes_e_ano
 
-router = APIRouter()
 PAGINA = "/longo-prazo"
+log = logging.getLogger("longo_prazo.site")
+
+
+class _Explica(APIRoute):
+    """Limites ou banco estragado: a página diz qual arquivo é e onde está o conserto, em vez do erro 500."""
+
+    def get_route_handler(self):
+        atender = super().get_route_handler()
+
+        async def com_explicacao(request: Request):
+            try:
+                return await atender(request)
+            except HTTPException:
+                raise
+            except Exception:
+                ruim = await run_in_threadpool(vigia.problema)
+                if not ruim:
+                    raise
+                log.exception("Longo prazo parado")
+                if request.url.path.startswith("/dados/"):
+                    return JSONResponse({"detail": ruim.texto}, 503)
+                return templates.TemplateResponse(request, "longo_prazo/parado.html", {"texto": ruim.texto}, status_code=503)
+        return com_explicacao
+
+
+router = APIRouter(route_class=_Explica)
 
 
 def _mostrar(request: Request, nome: str, ctx: dict, status: int = 200):

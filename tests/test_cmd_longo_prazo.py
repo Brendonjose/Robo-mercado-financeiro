@@ -18,6 +18,7 @@ from tests.test_ciclo import JANEIRO, con, con_m, selos  # noqa: F401  (fixtures
 def janeiro(monkeypatch, con, con_m, selos):  # noqa: F811
     relogio = {"agora": datetime(2027, 1, 4, 10, tzinfo=FUSO)}
     monkeypatch.setattr(cmd, "_agora", lambda: relogio["agora"])
+    monkeypatch.setattr(objetivo, "agora", lambda: relogio["agora"].isoformat())       # o pedido também é gravado em janeiro
     return relogio
 
 
@@ -444,3 +445,22 @@ def test_muitos_setores_cabem_na_mensagem(selos):  # noqa: F811
     cmd.comecar()
     r = cmd.responder_texto("energia")
     assert len(r.texto) < 4000 and len(r.botoes) <= 12 and dado(r, "Todos")
+
+
+# ---------- dados parados e arquivos estragados ----------
+
+def test_longoprazo_diz_espere_com_dados_parados(janeiro):
+    assert "espere" not in cmd.texto_resumo()
+    janeiro["agora"] = datetime(2027, 1, 28, 10, tzinfo=FUSO)
+    assert "Este mês, espere: dados parados desde 19/01." in cmd.texto_resumo()
+
+
+@pytest.mark.parametrize("acao", [cmd.comecar, cmd.texto_resumo])
+@pytest.mark.parametrize("arquivo", ["config/longo_prazo.yaml", "data/longo_prazo.db"])
+def test_arquivo_estragado_responde_qual_e(tmp_path, monkeypatch, acao, arquivo):
+    from tests.test_vigia import estragar
+    monkeypatch.undo()
+    monkeypatch.setattr(cmd.pessoal_db, "CAMINHO_PADRAO", tmp_path / "p.db")
+    estragar(monkeypatch, tmp_path, arquivo)
+    r = acao()
+    assert isinstance(r, cmd.Resposta) and arquivo in r.texto and "guia 15" in r.texto and "Traceback" not in r.texto

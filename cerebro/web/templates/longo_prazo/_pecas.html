@@ -84,7 +84,7 @@
 <p class="compras-total">Total: {{ rel.total_compras|dinheiro }} de {{ rel.objetivo.valor|dinheiro }}</p>
 <p class="nota">O robô não compra nada{{ ': os botões só anotam a sua decisão' if decisao }}. A compra é com você, na corretora.</p>
 {% else %}
-<div class="vazio"><p><b>Este mês, espere.</b> {{ rel.espere }}</p></div>
+<div class="vazio"><p><b>{{ rel.espere_titulo }}</b> {{ rel.espere }}</p></div>
 {% endif %}
 {% endmacro %}
 

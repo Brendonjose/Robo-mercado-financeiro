@@ -279,7 +279,7 @@ def _arrumar(rel: dict, nada_piorou: str = "Nenhum selo piorou em 30 dias.") -> 
     texto_dividendo, texto_meta = _dividendo_e_meta(dividendo, alvo["dividendo_mes"])
     return rel | {
         "lista": [_selo(s, limites, dia) for s in rel["lista"]], "proximos": [_selo(s, limites, dia) for s in rel["proximos"]],
-        "por_que_difere": textos.por_que_difere(o), "pedido": textos.linhas_do_pedido(o), "origem": textos.origem_do_pedido(o),
+        "por_que_difere": textos.por_que_difere(o), "espere_titulo": textos.espere(rel)[0], "pedido": textos.linhas_do_pedido(o), "origem": textos.origem_do_pedido(o),
         "total_compras": sum(c["total"] for c in rel["compras"]),
         "faltam": list(dict.fromkeys([*m["faltam"], *a["faltam"]])),
         "grupos": [("O que falta", a["falta"], "Nada a apontar."), ("O que passou do limite", a["passou"], "Nada passou do limite."),
@@ -341,8 +341,8 @@ def relatorio(con, con_m, mes: str) -> dict | None:
     aberta = decisao_aberta(con)
     anotadas = ciclo.decisoes(con, mes)
     datas = {"carteira": {"texto": f"Como estava em {data_br(rel['feito_em'])}", "velho": False}}
-    if rel["data_selos"]:
-        datas["selos"] = {"texto": f"Selos de {data_br(rel['data_selos'])}", "velho": False}
+    if rel["data_selos"]:                   # velho para o dia do relatório, e não para hoje
+        datas["selos"] = _datado(f"Selos de {data_br(rel['data_selos'])}", rel["data_selos"], date.fromisoformat(rel["feito_em"]))
     return {"rel": _arrumar(rel, _nada_piorou(con_m, rel)), "tem_selos": bool(rel["data_selos"]), "datas": datas,
             "relatorios": meses_com_relatorio(con),
             "decisao": aberta if aberta["mes"] == mes else {"mes": None, "papeis": [], "anotadas": anotadas}}

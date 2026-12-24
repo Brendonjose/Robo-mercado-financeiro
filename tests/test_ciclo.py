@@ -358,7 +358,7 @@ def test_relatorio_completo(con, con_m, selos):
     assert 1 <= len(rel["compras"]) <= 3 and rel["espere"] is None
     taee = next(c for c in rel["compras"] if c["ticker"] == "TAEE11")
     assert taee["data_preco"] == "2027-01-19"
-    assert next(c for c in rel["compras"] if c["ticker"] == "BBAS3")["data_preco"] == "2026-12-18"  # sem ela, a do selo
+    assert next(c for c in rel["compras"] if c["ticker"] == "BBAS3")["data_preco"] == "2027-01-19"  # sem ela, a do selo
     assert "R$ 35,10" in texto and "19/01/2027" in texto and f"{taee['cotas']} " in texto
     assert "Preço: R$ 35,00 (abaixo de R$ 30,00)" in texto          # por que CARA3 não é verde
     assert "0,8% ao mês" in texto and "8% a 15%" in texto           # as metas
@@ -661,3 +661,58 @@ def test_agenda_instalada_e_ativada():
 def test_hora_do_dia_e_time(con):
     ligar(con)
     assert ciclo.o_que_fazer(date(2027, 1, 4), time(9), con) == "perguntar"
+
+
+# ---------- dados parados ----------
+
+def envelhecer(selos, dia, so=lambda s: True):
+    """Selo e preço deste dia."""
+    selos[:] = [{**s, "data": dia, "indicadores": {**s["indicadores"], "data_preco": dia}} if so(s) else s for s in selos]
+
+
+@pytest.mark.parametrize("campo", ["selo", "preco"])
+def test_dado_de_7_dias_ainda_serve_e_de_8_nao(con, con_m, selos, campo):
+    pedir(con, JANEIRO, "2027-01-04T10:00")
+    for dia, serve in (("2027-01-13", True), ("2027-01-12", False)):
+        envelhecer(selos, "2027-01-20")
+        for s in selos:
+            if campo == "selo":
+                s["data"] = dia
+            else:
+                s["indicadores"]["data_preco"] = dia
+        rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
+        assert bool(rel["compras"]) is serve and rel["parado_desde"] == (None if serve else dia)
+
+
+def test_dados_parados_dizem_espere_no_telegram_e_no_pdf(con, con_m, selos):
+    from tests.test_longo_prazo_pdf import _texto as ler_pdf
+    pedir(con, JANEIRO, "2027-01-04T10:00")
+    envelhecer(selos, "2026-12-24")
+    rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
+    texto = textos.texto_telegram(rel)
+    assert "Este mês, espere: dados parados desde 24/12." in texto and "/compra" not in texto and "🛒 Sugestão" not in texto
+    pdf, _ = ler_pdf(rel)
+    assert "Este mês, espere: dados parados desde 24/12." in pdf and "Sugestão de compra" not in pdf
+
+
+def test_so_o_preco_dos_fiis_parado_nao_sugere_fii(con, con_m, selos):
+    envelhecer(selos, "2027-01-02", lambda s: s["tipo"] == "fii")
+    pedir(con, JANEIRO, "2027-01-04T10:00")
+    rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
+    assert rel["compras"] and "FUNA11" not in {c["ticker"] for c in rel["compras"]} and rel["parado_desde"] is None
+    pedir(con, replace(JANEIRO, tipo="fiis"), "2027-01-04T11:00")
+    rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
+    assert not rel["compras"] and "dados parados desde 02/01" in rel["espere"]
+
+
+def test_nenhum_feriado_normal_para_a_sugestao():
+    """Carnaval, Semana Santa e fim de ano até 2040, de manhã, antes da coleta do dia."""
+    from comum.calendario import tem_pregao
+    limites, dia, ultimo, maior = ciclo.carregar_limites(), date(2026, 1, 5), date(2026, 1, 2), 0
+    while dia.year < 2040:
+        maior = max(maior, (dia - ultimo).days)
+        papel = {"data": ultimo.isoformat(), "indicadores": {"data_preco": ultimo.isoformat()}}
+        assert ciclo.parados_desde([papel], dia, limites) is None, dia
+        ultimo = dia if tem_pregao(dia) else ultimo
+        dia += timedelta(days=1)
+    assert maior == 5

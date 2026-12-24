@@ -19,12 +19,12 @@ import zlib
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from functools import cached_property
+from functools import cached_property, wraps
 
 from cerebro.investimentos import banco as inv
 from cerebro.investimentos.banco import sem_acento
 from cerebro.longo_prazo import analise as regras
-from cerebro.longo_prazo import busca, ciclo, mercado, metas, objetivo, textos
+from cerebro.longo_prazo import busca, ciclo, mercado, metas, objetivo, textos, vigia
 from cerebro.longo_prazo.objetivo import Objetivo
 from cerebro.longo_prazo.selo import carregar_limites
 from cerebro.telegram import comandos
@@ -154,6 +154,8 @@ class _Dados:
                 selos = ciclo.ler_selos(self.con, con_m)
                 return selos, ciclo.analisar_carteira(self.con, con_m, selos, carregar_limites(), _agora().date())
         except Exception:
+            if vigia.problema():
+                raise
             log.exception("Os selos não puderam ser lidos")
             return [], regras.analisar(self.con, [], carregar_limites(), _agora().date())
 
@@ -501,6 +503,22 @@ def _con():
     return closing(con)
 
 
+def _explica(acao):
+    """Arquivo dos limites ou banco estragado: a resposta diz qual é e onde está o conserto."""
+    @wraps(acao)
+    def com_explicacao(*args):
+        try:
+            return acao(*args)
+        except Exception:
+            ruim = vigia.problema()
+            if not ruim:
+                raise
+            log.exception("Longo prazo parado")
+            return Resposta(f"⚠️ {ruim.texto}")
+    return com_explicacao
+
+
+@_explica
 def comecar() -> Resposta:
     """/objetivo: começa as perguntas do mês de novo. O pedido que já existe vale até o Confirmar."""
     with _con() as con:
@@ -511,6 +529,7 @@ def comecar() -> Resposta:
     return Resposta(f"{comeco}\n\n{r.texto}", r.botoes)
 
 
+@_explica
 def responder_texto(texto: str) -> Resposta | None:
     """Texto digitado. None = não há conversa aberta neste mês: o bot fica quieto, como sempre."""
     with _con() as con:
@@ -545,6 +564,7 @@ def _botao_da_conversa(con: sqlite3.Connection, mes: str, vez: int, passo: str, 
         return _de_novo(c, erro, dados)
 
 
+@_explica
 def responder_botao(dado: str) -> Resposta:
     """Toque num botão: "lp|mês|vez|pergunta|valor" na conversa e "lpd|mês|código|decisão" no relatório."""
     antigo = Resposta("Este botão é antigo e não vale mais. Nada mudou.")
@@ -560,7 +580,8 @@ def responder_botao(dado: str) -> Resposta:
     return antigo
 
 
-def texto_resumo() -> str:
+@_explica
+def texto_resumo() -> Resposta | str:
     """/longoprazo: o pedido que vale, como a carteira está frente às metas e quem passa hoje."""
     with _con() as con:
         mes, dados, limites = _mes(), _Dados(con), carregar_limites()
@@ -572,6 +593,8 @@ def texto_resumo() -> str:
                                      textos.linhas_das_metas(metas.medir(con, _agora().date()), limites["metas"]))]
         hoje = f"Hoje: {textos.contagem(**busca.contar(passaram))}" if passaram else textos.NINGUEM_PASSA
         linhas += ["", f"🏢 {hoje if dados.selos else 'Ainda sem dados do mercado.'}"]
+        parado = ciclo.parados_desde(dados.selos, _agora().date(), limites)
+        linhas += [f"⏳ Este mês, espere: {textos.dados_parados(parado)}"] if parado else []
         linhas += [f"{textos.ICONES[s['nivel']]} {s['ticker']}, {regras.NOME_NIVEL[s['nivel']]}"
                    + textos.ressalva_curta(busca.ressalva_dividendo(s, limites))
                    for s in busca.primeiros(o, passaram, ciclo.MAX_LISTA)]

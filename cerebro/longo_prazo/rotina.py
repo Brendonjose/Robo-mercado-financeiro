@@ -25,7 +25,7 @@ import requests
 from cerebro.coleta import b3_dividendos, cotahist, cvm
 from cerebro.investimentos import carteira
 from cerebro.investimentos.historico import Busca, buscar_yahoo
-from cerebro.longo_prazo import avisos_mes, dividendos, ia, indicadores, mercado, selo, universo
+from cerebro.longo_prazo import avisos_mes, dividendos, ia, indicadores, mercado, selo, universo, vigia
 from comum import avisos, pessoal_db, rede
 from comum.calendario import tem_pregao
 from comum.config import carregar_env
@@ -417,6 +417,7 @@ def _avisar(con: sqlite3.Connection, hoje: date, da_carteira: set[str] | None, d
     con_pessoal = pessoal_db.conectar()
     try:
         avisos_mes.enviar_do_dia(con, con_pessoal, hoje, da_carteira, da_lista, avisos.enviar)
+        vigia.completou(con_pessoal, hoje)
     finally:
         con_pessoal.close()
 
@@ -431,6 +432,9 @@ def main() -> int:
     da_lista = _ler_pessoal("Lista do mês", lambda c: papeis_da_lista(c))
     con = None
     try:
+        if ruim := vigia.config_ruim():     # quem avisa é o ciclo, de dia
+            log.error("A rotina não rodou. %s", ruim)
+            return 1
         con = mercado.conectar()
         resumo = rodar(con, hoje, da_carteira=(da_carteira or set()) | (da_lista or set()))
         log.info("Rotina: %d selos; falhou: %s", resumo["selos"], ", ".join(resumo["erros"]) or "nada")

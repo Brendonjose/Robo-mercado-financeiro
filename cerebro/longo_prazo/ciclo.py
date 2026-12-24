@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from cerebro.longo_prazo import analise as regras
-from cerebro.longo_prazo import busca, ia, mercado, metas, objetivo, rotina, textos
+from cerebro.longo_prazo import busca, ia, mercado, metas, objetivo, rotina, textos, vigia
 from cerebro.longo_prazo.selo import _pct, carregar_limites
 from comum import avisos, pessoal_db
 from comum.calendario import tem_pregao
@@ -221,12 +221,28 @@ def analisar_carteira(con: sqlite3.Connection, con_m: sqlite3.Connection, selos:
     return regras.analisar(con, selos, limites, hoje, selos_antes=rotina.selos_de(con_m, DIAS_COMPARAR, hoje))
 
 
-CAUSAS = ("dividendo", "valor", "preco", "setor", "limite")
+def _dia_do_dado(s: dict) -> str:
+    """O mais velho entre o selo e o preço usado nele."""
+    return min(s["data"], s["indicadores"].get("data_preco") or s["data"])
 
 
-def _causa(s: dict, o: objetivo.Objetivo, limites: dict) -> str:
+def parados_desde(selos: list[dict], hoje: date, limites: dict) -> str | None:
+    """O dia do dado mais novo destes papéis, se já é velho demais para sugerir compra (config: dias_dados_max).
+
+    Dias corridos: a maior parada normal da bolsa, o Carnaval, deixa o preço com 5."""
+    ultimo = max(map(_dia_do_dado, selos), default=None)
+    limite = (hoje - timedelta(days=limites["objetivo"]["dias_dados_max"])).isoformat()
+    return ultimo if ultimo and ultimo < limite else None
+
+
+CAUSAS = ("parado", "dividendo", "valor", "preco", "setor", "limite")
+
+
+def _causa(s: dict, o: objetivo.Objetivo, limites: dict, hoje: date) -> str:
     """Por que este aprovado não foi sugerido, quando nenhum foi. O que não é das outras causas é limite da carteira."""
     preco = round((s["indicadores"].get("preco") or 0) * 100)
+    if parados_desde([s], hoje, limites):
+        return "parado"
     if preco <= 0:
         return "preco"
     if busca.cai_do_minimo(s, limites):
@@ -239,6 +255,7 @@ def _causa(s: dict, o: objetivo.Objetivo, limites: dict) -> str:
 def frase_das_causas(quantos: dict[str, int], valor: int, limites: dict) -> str:
     lim, dias = limites["carteira"], limites["indicadores"]["dividendo_dias_a_frente"]
     frases = {
+        "parado": f"com selo ou preço de mais de {limites['objetivo']['dias_dados_max']} dias",
         "dividendo": f"com o dividendo de 12 meses para cair do mínimo do selo em {dias} dias, se não vier outro pagamento",
         "valor": f"com a cota acima do valor do mês ({brl(valor)})",
         "preco": "sem preço", "setor": "sem setor conhecido para conferir o limite",
@@ -248,15 +265,18 @@ def frase_das_causas(quantos: dict[str, int], valor: int, limites: dict) -> str:
     return f"Nenhum ativo de selo Aprovada pode ser sugerido agora: {'; '.join(partes)}."
 
 
-def _por_que_esperar(o: objetivo.Objetivo, selos: list[dict], passaram: list[dict], limites: dict) -> str:
+def _por_que_esperar(o: objetivo.Objetivo, selos: list[dict], passaram: list[dict], limites: dict, hoje: date,
+                     parado: str | None) -> str:
     aprovadas = [s for s in passaram if s["nivel"] == "aprovada"]
     if not selos:
         return "Ainda sem dados do mercado."
+    if parado:
+        return textos.dados_parados(parado)
     if not passaram:
         return "Nenhum ativo atende ao seu pedido."
     if not aprovadas:
         return "Nenhum dos que atendem ao pedido tem o selo Aprovada."
-    return frase_das_causas(Counter(_causa(s, o, limites) for s in aprovadas), o.valor, limites)
+    return frase_das_causas(Counter(_causa(s, o, limites, hoje) for s in aprovadas), o.valor, limites)
 
 
 def _fontes(con_m: sqlite3.Connection) -> list[dict]:
@@ -276,8 +296,10 @@ def montar_relatorio(con_p: sqlite3.Connection, con_m: sqlite3.Connection, hoje:
     lista = busca.primeiros(o, passaram, MAX_LISTA)
     proximos = [] if passaram else busca.mais_proximos(o, selos, MAX_PROXIMOS, analise, limites)
     por_ticker = {s["ticker"]: s for s in passaram}
+    parado = parados_desde(selos, hoje, limites) or parados_desde([s for s in passaram if s["nivel"] == "aprovada"], hoje, limites)
+    com_dado_novo = [s for s in passaram if not parados_desde([s], hoje, limites)]
     compras = []
-    for c in busca.sugerir(o, passaram, analise, limites, medidas["valor"]):
+    for c in busca.sugerir(o, com_dado_novo, analise, limites, medidas["valor"]):
         s = por_ticker[c.ticker]
         compras.append({**asdict(c), "nome": s["nome"], "data_preco": s["indicadores"].get("data_preco") or s["data"]})
     papeis = list(dict.fromkeys(s["ticker"] for s in [*lista, *proximos, *compras]))
@@ -288,7 +310,8 @@ def montar_relatorio(con_p: sqlite3.Connection, con_m: sqlite3.Connection, hoje:
            "lista": lista, **busca.contar(passaram), "proximos": proximos, "ressalvas": ressalvas,
            # os papéis que a rotina da noite acompanha durante o mês
            "papeis": papeis,
-           "compras": compras, "espere": None if compras else _por_que_esperar(o, selos, passaram, limites),
+           "compras": compras, "espere": None if compras else _por_que_esperar(o, selos, passaram, limites, hoje, parado),
+           "parado_desde": parado,
            "analise": analise, "metas": limites["metas"], "medidas": medidas, "fontes": _fontes(con_m),
            "data_selos": max((s["data"] for s in selos), default=None)}
     return json.loads(json.dumps(rel))              # o mesmo formato de quando é lido do banco
@@ -464,12 +487,25 @@ def rodar(con: sqlite3.Connection, con_m: sqlite3.Connection, momento: datetime,
     return int(bool(_pendencias(con, momento)))
 
 
+def _vigiar(con: sqlite3.Connection, momento: datetime) -> bool:
+    try:
+        return vigia.vigiar(con, momento, avisos.enviar)
+    except Exception:                       # defeito no vigia não pode segurar o relatório
+        con.rollback()
+        log.exception("O vigia falhou")
+        return False
+
+
 def main() -> int:
     configurar_logs("longo_prazo.log")
     carregar_env()
     try:
-        with closing(pessoal_db.conectar()) as con, closing(mercado.conectar()) as con_m:
-            return rodar(con, con_m, datetime.now(FUSO), avisos.enviar)
+        momento = datetime.now(FUSO)
+        with closing(pessoal_db.conectar()) as con:
+            if _vigiar(con, momento):
+                return 1                    # sem os limites ou sem o banco, nada daqui funciona
+            with closing(mercado.conectar()) as con_m:
+                return rodar(con, con_m, momento, avisos.enviar)
     except Exception:
         log.exception("O ciclo do mês falhou")
         return 1

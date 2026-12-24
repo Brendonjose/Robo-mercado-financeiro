@@ -48,7 +48,7 @@ def _capa(pdf: _Pdf, rel: dict) -> None:
         pdf.dinheiro(MARGEM, 50, sum(c["total"] for c in rel["compras"]), 40, UTIL)
         pdf.escrever(MARGEM, 67, f"De {brl(rel['objetivo']['valor'])} para investir no mês", 11, cor=AZUL_APOIO)
     else:
-        pdf.escrever(MARGEM, 43, "Este mês, espere", 28, "B", BRANCO)
+        pdf.escrever(MARGEM, 43, textos.espere(rel)[0].rstrip("."), 28, "B", BRANCO)
         tamanho, passo = (12, 5.8) if len(pdf.quebrar(rel["espere"], UTIL, 12)) <= 3 else (10, 4.6)
         for n, linha in enumerate(pdf.quebrar(rel["espere"], UTIL, tamanho, maximo=4)):
             pdf.escrever(MARGEM, 56 + passo * n, linha, tamanho, cor=AZUL_APOIO, limpo=True)

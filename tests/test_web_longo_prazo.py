@@ -728,3 +728,35 @@ def test_relatorio_guardado_mostra_os_textos_dele(site, relatorio, cheio, con_m)
     assert blocos["lista"].count(FEITO_POR_IA) == 1 and "https://mau.com" in blocos["lista"]
     assert f"{FEITO_POR_IA} Texto da carteira." in blocos["carteira"]
     assert "<script>alert" not in html and not re.search(r"<[^>]*mau\.com", html) and "telephone=no" in html
+
+
+# ---------------------------------------------------------------- dados parados e arquivos estragados
+def test_dados_parados_dizem_espere_na_tela_e_no_relatorio(site, cheio, con_m, monkeypatch):  # noqa: F811
+    con_m.execute("DELETE FROM lp_selos WHERE data > '2026-12-01'")
+    con_m.commit()
+    ciclo.guardar_relatorio(cheio, ciclo.montar_relatorio(cheio, con_m, HOJE))
+    for endereco in ("/longo-prazo", "/longo-prazo/relatorio/2026-12"):
+        t = _texto(_bloco(site.get(endereco).text, "compras"))
+        assert "Este mês, espere: dados parados desde 20/11." in t, endereco
+
+
+@pytest.mark.parametrize("arquivo", ["config/longo_prazo.yaml", "data/longo_prazo.db"])
+def test_arquivo_estragado_mostra_pagina_que_explica(site, cheio, tmp_path, monkeypatch, arquivo):  # noqa: F811
+    from tests.test_vigia import estragar
+    estragar(monkeypatch, tmp_path, arquivo)
+    for endereco in ("/longo-prazo", "/longo-prazo/empresa/ALFA3"):
+        r = site.get(endereco)
+        t = _texto(r.text)
+        assert r.status_code == 503 and arquivo in t and "guia 15" in t, endereco
+        assert "Traceback" not in t and str(tmp_path) not in t
+    r = site.get("/dados/longo-prazo/busca?q=ALFA3")
+    assert r.status_code == 503 and arquivo in r.json()["detail"]
+    assert site.get("/investimentos").status_code == 200
+
+
+def test_outro_erro_continua_sendo_erro(site, monkeypatch):  # noqa: F811
+    def quebra(*a):
+        raise RuntimeError("defeito do programa")
+    monkeypatch.setattr(tela, "inicio", quebra)
+    with pytest.raises(RuntimeError):
+        site.get("/longo-prazo")

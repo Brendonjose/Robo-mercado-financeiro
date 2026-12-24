@@ -73,7 +73,11 @@ Na primeira noite não chega novidade no Telegram: o robô só aprende o que já
   que travaram; **Manter** guarda o pedido assim mesmo.
 - O aviso da noite só fala de: problema grave novo ou selo que caiu por 3 pregões, em papel da sua carteira ou da lista do mês; comunicado
   importante (**fato relevante**) de empresa da sua carteira; e fonte de dados parada há 3 dias ou mais.
-- Servidor desligado no dia 20? O relatório sai quando ele voltar, avisando que está atrasado.
+- Servidor desligado no dia 20? O relatório sai quando ele voltar, avisando que está atrasado. Se ele só voltar depois do último dia útil do
+  mês, o relatório não sai mais: chega o aviso `não foi enviado`, e o próximo é o do mês seguinte.
+- Se o selo ou o preço tiver mais de 7 dias, ele não sugere compra: `Este mês, espere: dados parados desde ...`. Feriado prolongado, Carnaval e
+  fim de ano não causam isso.
+- Se a rotina da noite não terminar por 3 dias úteis, ou se um arquivo do robô estragar, chega um aviso de dia, uma vez só. Veja o passo 9.
 
 **Os botões do relatório** só anotam a sua decisão:
 
@@ -232,6 +236,10 @@ cd ~/robo-trader && sed -i 's/^ANTHROPIC_API_KEY=.*/ANTHROPIC_API_KEY=/' .env &&
 | --- | --- |
 | A pergunta do mês não chegou | Mande `/objetivo`: dá no mesmo. Se o robô foi ligado depois do 1º dia útil, ela só chega no mês seguinte |
 | "Este mês, espere" | Não é defeito: nenhuma Aprovada serve ao seu pedido e à carteira. Guarde o dinheiro ou mude o pedido com `/objetivo` antes do dia 20 |
+| "Este mês, espere: dados parados desde ..." | Faz mais de 7 dias que não chega selo ou preço novo. Não compre com esses números. Siga **A rotina da noite parou**, logo abaixo |
+| "A rotina da noite ... não termina ..." | Siga **A rotina da noite parou**, logo abaixo |
+| "... há um erro no arquivo config/longo_prazo.yaml" | Um limite ficou mal escrito; a mensagem diz qual. Corrija ou devolva a cópia, no passo 6 |
+| "... o arquivo data/longo_prazo.db está estragado" | Siga **O banco de dados estragou**, logo abaixo |
 | "... sem atualizar há 3 dias" | A CVM, a B3 ou o Yahoo está fora do ar. Ele usa os últimos dados e mostra a data. Passou de uma semana? Me avise |
 | Muitos papéis **Sem dados** | Normal antes da primeira carga. Se continuar no dia seguinte, me mande o print do passo 2, item 3 |
 | "conversa antiga" ou "já foi encerrado" | Você tocou num botão velho. Nada mudou. Mande `/objetivo` |
@@ -239,3 +247,29 @@ cd ~/robo-trader && sed -i 's/^ANTHROPIC_API_KEY=.*/ANTHROPIC_API_KEY=/' .env &&
 | O relatório não chegou no dia 20 | Este comando mostra os últimos registros: `sudo journalctl -u robo-ciclo-mes -n 50`. Me mande o print |
 | "Os textos escritos por IA pararam" | A mensagem diz o motivo: chave recusada, falta de crédito ou limite do mês. O resto continua igual |
 | Colei a chave no lugar errado | Apague a chave na página da Anthropic, crie outra e repita o passo 7 |
+
+### A rotina da noite parou
+
+1. Este comando roda a rotina agora (alguns minutos):
+   ```
+   sudo systemctl start robo-longo-prazo
+   ```
+2. Este comando mostra como terminou:
+   ```
+   cd ~/robo-trader && tail -n 30 logs/longo_prazo.log
+   ```
+   ✅ Uma das últimas linhas diz `Rotina: ... selos; falhou: nada`. Se não aparecer, me mande o print.
+
+### O banco de dados estragou
+
+O `data/longo_prazo.db` só tem dados públicos, os selos e os textos da IA. Os seus investimentos, pedidos e decisões ficam em outro arquivo e não
+são tocados.
+
+1. Este comando guarda o arquivo estragado com outro nome e refaz a carga (alguns minutos):
+   ```
+   cd ~/robo-trader && for f in data/longo_prazo.db*; do mv "$f" "data/estragado-$(basename "$f")"; done && sudo systemctl start robo-longo-prazo
+   ```
+2. No site, abra **Longo prazo**. ✅ A lista de papéis volta a aparecer.
+
+O histórico dos selos recomeça do zero, e por um mês a comparação "o que piorou" fica vazia. A conta do gasto da IA no mês também recomeça.
+Prefere recuperar os selos antigos? Me chame antes do item 1: há uma cópia no backup de cada noite.

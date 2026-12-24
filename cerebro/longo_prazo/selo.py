@@ -30,7 +30,7 @@ SECOES = {"metas": ("dividendo_mes", "crescimento_min", "crescimento_max", "infl
           "objetivo": ("dy_min", "dy_max")}
 # campos das mesmas seções em reais ou em quantidade
 SECOES_OUTROS = {"carteira": ("patrimonio_min_limites",),
-                 "objetivo": ("valor_padrao", "compra_min", "compras_max")}
+                 "objetivo": ("valor_padrao", "compra_min", "compras_max", "dias_dados_max")}
 
 NOMES = {
     "dividendos": ("Dividendos em 12 meses", "Quanto o papel pagou em relação ao último preço."),
@@ -82,6 +82,9 @@ def _problemas_secoes(dados: dict) -> list[str]:
         problemas.append("objetivo.dy_min precisa ser menor que objetivo.dy_max")
     if type(dados["objetivo"]["compras_max"]) is not int:
         problemas.append("objetivo.compras_max precisa ser um número inteiro")
+    dias = dados["objetivo"]["dias_dados_max"]
+    if type(dias) is not int or dias < 6:           # no Carnaval, o último preço chega a ter 5 dias
+        problemas.append("objetivo.dias_dados_max precisa ser um número inteiro, no mínimo 6")
     setores = dados["carteira"].get("setores_classicos")
     if not (isinstance(setores, dict) and setores and all(
             isinstance(trechos, list) and trechos and all(isinstance(t, str) and t.strip() for t in trechos)

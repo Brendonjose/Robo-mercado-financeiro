@@ -62,6 +62,7 @@ objetivo:
   valor_padrao: 500              # em reais, enquanto não houver pedido
   compras_max: 3                 # compras sugeridas por mês
   compra_min: 100                # em reais: só divide o dinheiro se cada compra tiver pelo menos isso
+  dias_dados_max: 7              # selo ou preço mais velho que isso (dias corridos): nada é sugerido. Mínimo 6, por causa do Carnaval
 
 # O que o Brendon costuma digitar -> trechos do nome do setor na CVM (sem acento), além dos setores clássicos.
 # Só servem para entender o pedido do mês; não mudam a análise da carteira.
