@@ -1,5 +1,6 @@
 """Telas Investimentos e Dividendos: mesmos números dos cálculos, filtros, avisos e formulários."""
 
+import asyncio
 import re
 from datetime import timedelta
 
@@ -526,7 +527,30 @@ def test_compra_parecida_depois_do_entendi(site, con):  # noqa: F811
     con.commit()
     assert 'id="automaticos"' not in site.get("/investimentos").text
     site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "100", "preco": "10,00", "data": "2026-05-14"})
-    assert "uma compra de 100 em 14/05" in _texto(site.get("/investimentos").text) and carteira.calcular(con)[0].quantidade == 300
+    html = site.get("/investimentos").text
+    assert "uma compra de 100 em 14/05" in _texto(html) and carteira.calcular(con)[0].quantidade == 300
+    assert 'id="automaticos"' not in html and "Desfazer o automático</button>" in html      # sem "Entendi"
+    a = carteira.automaticos(con)[0]
+    site.post("/investimentos/desdobramento/visto", data={"ids": str(a["ajuste"])})
+    for tela in ("/", "/dividendos", "/longo-prazo", "/relatorios"):
+        assert "ALFA3 pode estar errada" in _texto(site.get(tela).text), tela
+    campos = dict(re.findall(r'name="(id|ate)" value="([^"]+)"', html))
+    assert "são outras cotas" in _texto(site.post("/investimentos/desdobramento/outras", data=campos).text)
+    assert "uma compra de 100" not in _texto(site.get("/investimentos").text) and "errada" not in _texto(site.get("/").text)
+    assert "já tinha mudado" in _texto(site.post("/investimentos/desdobramento/outras", data=campos).text)
+
+
+def test_importacao_nao_segura_o_site(site, con, monkeypatch):  # noqa: F811
+    def importar(con, caminho):
+        with pytest.raises(RuntimeError):               # nesta linha não corre a que atende o site
+            asyncio.get_running_loop()
+        lidos.append(1)
+        raise ValueError("chega")
+    lidos = []
+    monkeypatch.setattr(rota, "importar_planilha", importar)
+    with pytest.raises(ValueError, match="chega"):
+        site.post("/investimentos/importar/planilha", files={"arquivo": ("x.xlsx", b"x")})
+    assert lidos
 
 
 def test_preco_que_saltou_ganha_uma_linha(site, con):  # noqa: F811

@@ -266,6 +266,16 @@ def desfeitos(con) -> list[dict]:
     return saida
 
 
+def sao_outras_cotas(con, id_: int, ate: int) -> dict | None:
+    """A pessoa respondeu que as compras parecidas com o evento (até a de número `ate`, a última que a tela mostrou) são
+    outras cotas. Não pergunta mais delas. None se a pergunta já não estava aberta."""
+    with transacao(con):
+        a = next((a for a in carteira.automaticos(con) if a["ajuste"] == id_ and any(o["id"] == ate for o in a["parecidas"])), None)
+        if a is not None:
+            con.execute("UPDATE inv_desdobramentos SET confirmado_ate = ?, visto_em = ? WHERE id = ?", (ate, banco.agora(), id_))
+    return a
+
+
 def marcar_vistos(con, ids: list[int]) -> None:
     """O "Entendi" do site."""
     with transacao(con):
@@ -300,7 +310,7 @@ def compras_parecidas(a: dict) -> str:
     if not a["parecidas"]:
         return ""
     lista = " e ".join(f"uma compra de {quantidade_br(o['quantidade'])} em {_br(o['data'])}" for o in a["parecidas"])
-    return f"Você também tem {lista}: se {MESMA_COISA.get(a['especie'], 'for o mesmo evento')}, toque em Desfazer em Investimentos."
+    return f"Você também tem {lista}: se {MESMA_COISA.get(a['especie'], 'for o mesmo evento')}, toque em Desfazer o automático em Investimentos; se não, em São outras cotas."
 
 
 def texto(a: dict) -> str:
@@ -379,8 +389,10 @@ def avisar(con) -> int:
 
 
 def em_aberto(con, ticker: str | None = None, ate: str = "9999") -> str:
-    """Uma frase para as telas que mostram números da carteira, se há evento pendente ou em dúvida. Vazio se não há."""
-    nomes = sorted({d["ticker"] for d in carteira.desdobramentos_pendentes(con) if ticker in (None, d["ticker"]) and d["data"] <= ate})
+    """Uma frase para as telas que mostram números da carteira, se há evento pendente, em dúvida ou com uma compra parecida
+    sem resposta. Vazio se não há."""
+    abertos = carteira.desdobramentos_pendentes(con) + [a for a in carteira.automaticos(con) if a["parecidas"]]
+    nomes = sorted({d["ticker"] for d in abertos if ticker in (None, d["ticker"]) and d["data"] <= ate})
     if not nomes:
         return ""
     lista = ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
@@ -427,7 +439,8 @@ def conferir_agora(con, so: set[str] | None = None) -> None:
 
 def rever(con, ticker: str | None = None, espera: float = ESPERA) -> None:
     """Uma operação mudou: se deixou um evento em aberto, busca agora o que falta (o preço da época, a lista da B3). Roda
-    à parte e espera um pouco, para quem responde já mostrar a quantidade certa; se demorar, termina sozinho."""
+    à parte e espera um pouco, para quem responde já mostrar a quantidade certa; se demorar, termina sozinho. No Telegram a
+    espera é zero: um comando de cada vez, e o /parar não pode ficar atrás do Yahoo."""
     so = {d["ticker"] for d in carteira.desdobramentos_pendentes(con) if ticker in (None, d["ticker"])}
     if not so:
         return

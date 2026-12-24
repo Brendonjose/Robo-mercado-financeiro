@@ -35,7 +35,7 @@ def _frase(e: ValueError) -> str:
 def _linha_quantidade(con, ticker: str | None = None, compra: int | None = None) -> str:
     """O que pode estar errado na quantidade: um evento em aberto, ou a compra recém-lançada parecer as cotas de um já lançado."""
     frases = [desdobramentos.compras_parecidas(a) for a in carteira.automaticos(con, ticker)
-              if compra and any(o["id"] == compra for o in a["parecidas"])] + [desdobramentos.em_aberto(con, ticker)]
+              if compra and any(o["id"] == compra for o in a["parecidas"])] or [desdobramentos.em_aberto(con, ticker)]
     return "".join(f"\n⚠️ {f}" for f in frases if f)
 
 
@@ -84,7 +84,7 @@ def _operacao(args: list[str], operacao: str) -> str:
         except ValueError as e:
             return f"Não gravei: {str(e).rstrip('.')}."
         t = banco.codigo_do_ativo(con, ticker)
-        desdobramentos.rever(con, t)
+        desdobramentos.rever(con, t, espera=0)
         saldo = _linha_saldo(con, conta_id)
         pos = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
         em_duvida = _linha_quantidade(con, t, id_)
@@ -190,7 +190,7 @@ def texto_desfazer(args: list[str]) -> str:
             r = None if provento else con.execute("SELECT ticker FROM inv_operacoes WHERE id = ?", (int(alvo),)).fetchone()
             ok = (banco.apagar_provento if provento else banco.apagar_operacao)(con, int(alvo))
             if r is not None:
-                desdobramentos.rever(con, r["ticker"])
+                desdobramentos.rever(con, r["ticker"], espera=0)
             em_duvida = _linha_quantidade(con, r["ticker"]) if r is not None else ""
     except ValueError as e:
         return str(e)

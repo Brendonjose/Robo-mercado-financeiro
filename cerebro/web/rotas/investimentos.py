@@ -14,6 +14,7 @@ from typing import Annotated
 from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 
 from cerebro.financas import banco as fin
@@ -177,8 +178,9 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         posicoes = [x for x in todas if x.quantidade > 0]
         escolhido = next((x for x in todas if x.ticker == ativo.strip().upper()), None)
         pendentes = carteira.desdobramentos_pendentes(con)
-        automaticos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con)
-                       if not a["visto_em"] or a["novidade_em"] > a["visto_em"]]
+        todos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con)]
+        perguntas = [a for a in todos if a["parecidas"]]        # só somem com a resposta
+        automaticos = [a for a in todos if not a["parecidas"] and (not a["visto_em"] or a["novidade_em"] > a["visto_em"])]
         ctx = {
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
@@ -188,7 +190,7 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         }
     return templates.TemplateResponse(request, "investimentos/index.html", {
         **_base(request), **ctx, "hoje": hoje.isoformat(), "ano": hoje.year, "posicoes": posicoes,
-        "tem_operacao": bool(todas), "desdobramentos": pendentes, "automaticos": automaticos,
+        "tem_operacao": bool(todas), "desdobramentos": pendentes, "automaticos": automaticos, "perguntas": perguntas,
         "registrar": next((d for d in pendentes if d["cotas_novas"] and (d["ticker"], d["data"]) == (q.get("registrar"), q.get("dia"))), None),
         "forms": forms or {}, "volta": urlencode({k: v for k, v in q.items() if v and k in FILTROS + COTAS_NOVAS}),
         "ativos": sorted((x.ticker, x.ticker if x.quantidade > 0 else f"{x.ticker} (vendido)") for x in todas),
@@ -333,6 +335,17 @@ def lancar_desdobramento(campos: Campos):
                     "Se estiver errado, use Desfazer em Compras e vendas.")
 
 
+@router.post("/investimentos/desdobramento/outras")
+def outras_cotas(campos: Campos):
+    """O "São outras cotas"."""
+    numeros = _numeros(f"{campos.get('id', '')},{campos.get('ate', '')}")
+    with _con() as con:
+        a = desdobramentos.sao_outras_cotas(con, *numeros) if len(numeros) == 2 else None
+    if a is None:
+        return _gravado(campos, "Isso já tinha mudado. Confira os avisos.", erro=True)
+    return _gravado(campos, f"Certo, são outras cotas. A quantidade de {a['ticker']} não mudou.")
+
+
 @router.post("/investimentos/desdobramento/visto")
 def desdobramento_visto(campos: Campos):
     with _con() as con:
@@ -426,6 +439,24 @@ async def _salvar_temporario(arquivo: UploadFile) -> Path:
     return Path(tmp.name)
 
 
+def _importar(fonte: str, caminho: Path) -> tuple[str, int]:
+    """O que dizer e quantas linhas foram lidas."""
+    with _con() as con:
+        if fonte == "planilha":
+            rel = importar_planilha(con, caminho)
+            texto = texto_planilha(rel)
+            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+        else:
+            rel = importar_b3(con, caminho)
+            texto = texto_b3(rel)
+            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+        desdobramentos.rever(con)
+        texto += "".join(f" {frase}" for a in carteira.automaticos(con) if (frase := desdobramentos.compras_parecidas(a)))
+        if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
+            texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
+    return texto, houve
+
+
 @router.post("/investimentos/importar/{fonte}")
 async def importar(fonte: str, arquivo: UploadFile = File(...)):
     if fonte not in ("planilha", "b3"):
@@ -434,20 +465,8 @@ async def importar(fonte: str, arquivo: UploadFile = File(...)):
         caminho = await _salvar_temporario(arquivo)
     except ValueError as e:
         return _volta("/investimentos/importar", str(e), erro=True)
-    try:
-        with _con() as con:
-            if fonte == "planilha":
-                rel = importar_planilha(con, caminho)
-                texto = texto_planilha(rel)
-                houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
-            else:
-                rel = importar_b3(con, caminho)
-                texto = texto_b3(rel)
-                houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
-            desdobramentos.rever(con)
-            texto += "".join(f" {frase}" for a in carteira.automaticos(con) if (frase := desdobramentos.compras_parecidas(a)) and a["visto_em"])
-            if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
-                texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
+    try:                        # fora da linha que atende o site: ler o arquivo e conferir demora
+        texto, houve = await run_in_threadpool(_importar, fonte, caminho)
     finally:
         caminho.unlink(missing_ok=True)
     if houve:

@@ -2,13 +2,17 @@
 
 Empresas, preços e quantidades inventados. Nada sai para a internet."""
 
+import asyncio
 import base64
 import json
 import threading
+import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import openpyxl
 import pytest
+from telegram.ext import CommandHandler
 
 from cerebro import rotina_pessoal
 from cerebro.coleta import b3_dividendos, cotahist
@@ -19,8 +23,9 @@ from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
 from cerebro.longo_prazo import metas
 from cerebro.relatorios import pessoal
-from cerebro.telegram import cmd_investimentos as cmd
+from cerebro.telegram import bot, cmd_investimentos as cmd
 from comum import pessoal_db
+from comum.estado import EstadoRobo
 from comum.rede import ErroDownload
 
 CONFERIR = desdobramentos.conferir_agora        # a de verdade: nos testes ela é trocada por uma que não faz nada
@@ -884,9 +889,15 @@ def test_telegram_avisa_da_quantidade(con, monkeypatch):
     assert "pode estar errada" not in cmd.texto_carteira() and revistos == []
     t = cmd.texto_compra(["ABCD3", "100", "20"])
     assert "Posição: 300 cotas" in t and "uma compra de 100 em" in t and "Desfazer" in t
-    assert "pode estar errada" not in cmd.texto_compra(["ABCD3", "7", "20"]) and revistos == []
+    assert "ABCD3 pode estar errada" in cmd.texto_compra(["ABCD3", "7", "20"]) and revistos == []      # ainda sem resposta
+    (a,) = carteira.automaticos(con)
+    assert desdobramentos.sao_outras_cotas(con, a["ajuste"], a["parecidas"][0]["id"])
+    assert "pode estar errada" not in cmd.texto_carteira()
     _op(con, "2025-02-10", "compra", 50, no_dia=False)  # sem preço da época
     t = cmd.texto_compra(["ABCD3", "1", "20"])
+    limite = time.monotonic() + 5
+    while not revistos and time.monotonic() < limite:           # a conferência corre à parte
+        time.sleep(.01)
     assert "ABCD3 pode estar errada" in t and revistos == [{"ABCD3"}]
     antiga = max(o["id"] for o in banco.operacoes(con) if o["data"] == "2025-02-10")
     assert "pode estar errada" not in cmd.texto_desfazer([str(antiga)])
@@ -916,6 +927,77 @@ def test_dispensar_tem_volta(con):
     assert desdobramentos.refazer(con, d["ajuste"])["suspenso"] and _suspenso(con)      # o aviso volta
     banco.apagar_operacao(con, antiga)
     assert _cotas(con) == 200
+
+
+@pytest.mark.parametrize("outra", [False, True])
+def test_bonificacao_digitada_em_duas_partes(con, outra):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    _precos(con, ("2025-12-12", 36.0), ("2025-12-15", 36.0))
+    partes = [_op(con, d, "compra", 5, 3200) for d in ("2025-12-12", "2025-12-15")]
+    if outra:                                           # uma compra comum no meio não esconde as duas
+        _op(con, "2025-12-15", "compra", 40, 3600)
+    (a,) = carteira.automaticos(con)
+    assert [o["id"] for o in a["parecidas"]] == partes and "uma compra de 5 em 12/12" in desdobramentos.texto(a)
+    assert "ABCD3 pode estar errada" in desdobramentos.em_aberto(con)
+    assert desdobramentos.sao_outras_cotas(con, a["ajuste"], partes[0]) and desdobramentos.em_aberto(con) == ""
+
+
+def test_duas_partes_antes_de_lancar_seguram(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _precos(con, ("2025-12-12", 36.0))
+    for _ in range(2):
+        _op(con, "2025-12-12", "compra", 5, 3200)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 110 and "lançada com preço" in _motivos(con)[0]
+
+
+def test_so_a_resposta_encerra_a_pergunta(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    _op(con, "2025-12-12", "compra", 100, 1000)
+    (a,) = carteira.automaticos(con)
+    desdobramentos.marcar_vistos(con, [a["ajuste"]])
+    assert desdobramentos.em_aberto(con)
+    nova = _op(con, "2025-12-15", "compra", 100, 1000)          # chegou depois de a tela abrir
+    desdobramentos.sao_outras_cotas(con, a["ajuste"], a["parecidas"][0]["id"])
+    assert [o["id"] for o in carteira.automaticos(con)[0]["parecidas"]] == [nova]
+    assert desdobramentos.sao_outras_cotas(con, a["ajuste"], a["parecidas"][0]["id"]) is None
+    desdobramentos.sao_outras_cotas(con, a["ajuste"], nova)
+    _lancar(con, _b3(2))
+    assert desdobramentos.em_aberto(con) == "" and _cotas(con) == 400
+
+
+def test_parar_responde_na_hora_com_o_yahoo_travado(con, monkeypatch):
+    """O bot atende um comando de cada vez: o /parar vem logo atrás da /compra."""
+    solta, buscando = threading.Event(), threading.Event()
+    monkeypatch.setattr(desdobramentos, "conferir_agora", CONFERIR)
+    monkeypatch.setattr(historico, "buscar_yahoo", lambda t, d: (buscando.set(), solta.wait(20)) and {"precos": []})
+    monkeypatch.setattr(b3_dividendos, "eventos_de_cotas", _sem_b3)
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 2)
+    app, respostas = bot.criar_app("1:x", "7"), []
+    acoes = {c: h.callback for h in app.handlers[0] if isinstance(h, CommandHandler) for c in h.commands}
+
+    async def responder(texto, **_):
+        respostas.append(texto)
+
+    async def conversa():
+        for texto in ("/compra ABCD3 1 20", "/desfazerinv 2", "/carteira", "/parar"):
+            comando, *args = texto.split()
+            mensagem = SimpleNamespace(text=texto, reply_text=responder)
+            await acoes[comando[1:]](SimpleNamespace(effective_chat=SimpleNamespace(id=7), message=mensagem), SimpleNamespace(args=args))
+    antes = time.monotonic()
+    try:
+        asyncio.run(conversa())
+        demorou = time.monotonic() - antes
+        assert buscando.wait(5) and not solta.is_set()          # o Yahoo continua travado
+        assert demorou < 2 and len(respostas) == 4 and not EstadoRobo().ligado()
+    finally:
+        solta.set()
 
 
 # ---------------------------------------------------------------- aviso

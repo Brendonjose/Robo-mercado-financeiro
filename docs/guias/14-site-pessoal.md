@@ -162,8 +162,8 @@ Não precisa fazer nada. Logo depois de importar a planilha, o site busca os pre
   Telegram também lembram que a quantidade pode estar errada. A quantidade só muda de novo quando a dúvida acaba ou quando você toca em **Lançar**.
 - Se o preço de um ativo mudar demais de um dia para o outro e ninguém confirmar o motivo, aparece uma linha dizendo que
   pode ser um desdobramento.
-- Uma compra comum feita depois do evento não tira nada da conta. Se ela tiver a mesma quantidade das cotas novas, o aviso
-  cita a compra: se for a própria bonificação, toque em **Desfazer**.
+- Uma compra comum feita depois do evento não tira nada da conta. Se ela tiver a mesma quantidade das cotas novas, o site
+  pergunta: toque em **São outras cotas** ou, se for a própria bonificação, em **Desfazer o automático**. O aviso fica até você responder.
 - Tocou em **Dispensar** sem querer? Em **Ver compras e vendas**, toque em **Mostrar o aviso** ou em **Refazer**.
 - As fotos do patrimônio tiradas antes de um lançamento continuam como estavam.
 - Se você lançar as cotas à mão, ou se a sua planilha trouxer a mesma bonificação, vale o seu lançamento, sem contar duas vezes.

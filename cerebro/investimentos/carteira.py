@@ -423,7 +423,7 @@ def _conferir_lancados(ops: list, eventos: list[dict]) -> list[dict]:
 
     Depois que a pessoa confirma, só as operações que chegarem mais tarde (`confirmado_ate`) trazem dúvida de novo.
     O que já está lançado não fica em dúvida por uma compra comum de depois do evento: se ela tem a quantidade dele, vem em
-    `parecidas`, para o aviso citar.
+    `parecidas`, e o site pergunta se é outra coisa até a pessoa responder.
     Venda não substitui grupamento: vender cotas é comum."""
     gratis = [op for op in ops if op["operacao"] == "compra" and op["valor"] == 0]
     janela = {e["data"]: (_mais_dias(e["data"], -DIAS_ANTES), _mais_dias(e["data"], DIAS_JUNTAS)) for e in eventos}
@@ -469,8 +469,13 @@ def _conferir_lancados(ops: list, eventos: list[dict]) -> list[dict]:
             no_lugar = {o["id"] for o in com_custo
                         if serve(o["quantidade"], (antes - o["quantidade"] * (o["data"] < e["data"])) * (fator - 1))
                         or (len(partes) > 1 and any(serve(o["quantidade"], q * (fator - 1)) for q in partes.values()))}
+            digitadas = [o for o in com_custo if o["origem"] != "b3"]
+            for grupo in (digitadas, [o for o in digitadas if _pode_ser_bonus(o, True)]):       # lançada em partes
+                de_antes = sum(o["quantidade"] for o in grupo if o["data"] < e["data"])
+                if serve(sum(o["quantidade"] for o in grupo), (antes - de_antes) * (fator - 1)):
+                    no_lugar |= {o["id"] for o in grupo}
             suspeitas = [o for o in com_custo if _pode_ser_bonus(o, o["id"] in no_lugar)]
-            parecidas = [o for o in com_custo if o["origem"] != "b3" and (o["id"] in no_lugar or o in suspeitas)]
+            parecidas = [o for o in digitadas if o["id"] in no_lugar or o in suspeitas]
             if any(not e["lancado"] or o["data"] < e["data"] or o["preco"] <= 1 for o in suspeitas):
                 duvida = COM_CUSTO
             elif juntas and (somadas > PARTE_DO_EVENTO * esperado or (
@@ -490,7 +495,7 @@ def _conferir_lancados(ops: list, eventos: list[dict]) -> list[dict]:
             valem.append({"operacao": "ajuste", **e})
         saida.append({**e, "lancamento": lancamento, "duvida": duvida, "suspenso": e["lancado"] and lancamento == "duvida",
                       "parecidas": [{"quantidade": o["quantidade"], "data": o["data"], "id": o["id"]} for o in parecidas],
-                      "novidade_em": max((o["criado_em"] for o in [*parecidas, *juntas]), default=""),
+                      "novidade_em": max((g["criado_em"] for g in juntas), default=""),
                       "avulsas": 0 if usadas else sum(g["quantidade"] for g in juntas), "antes": antes, "depois": p.quantidade})
     return saida
 

@@ -36,6 +36,11 @@
   {% if automaticos|length == 1 %}{{ desfazer(automaticos[0]) }}{% endif %}
 </div>
 {% endif %}
+{% for a in perguntas %}
+<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{{ a.texto }}</span>
+  <form method="post" action="/investimentos/desdobramento/outras">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="id" value="{{ a.ajuste }}"><input type="hidden" name="ate" value="{{ a.parecidas|map(attribute='id')|max }}"><button class="botao-texto" aria-label="São outras cotas de {{ a.ticker }}">São outras cotas</button></form>
+  <form method="post" action="/investimentos/desdobramento/desfazer">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="id" value="{{ a.ajuste }}"><button class="botao-texto" aria-label="Desfazer o automático de {{ a.ticker }}">Desfazer o automático</button></form></div>
+{% endfor %}
 {% for s in saltos %}<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{{ s }}</span></div>
 {% endfor %}
 {% macro depois(d) %}{% if d.ficaria %} Hoje você tem {{ d.hoje|cotas }}; se tocar em Lançar, fica com {{ d.ficaria|cotas }}. Dispensar deixa em {{ d.hoje|cotas }}. Confira na corretora antes.{% endif %}{% endmacro %}
