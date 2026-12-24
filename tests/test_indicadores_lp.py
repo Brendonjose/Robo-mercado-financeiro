@@ -42,7 +42,7 @@ def acoes(con, quantidade, fim="2025-12-31"):
 
 def dividendos(con, pagamentos=(), ticker="AAAA3", buscado="2026-12-23"):
     con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, buscado))
-    con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)", [(ticker, d, v) for d, v in pagamentos])
+    con.executemany("INSERT INTO lp_dividendos (ticker, data, valor) VALUES (?, ?, ?)", [(ticker, d, v) for d, v in pagamentos])
 
 
 def todo_ano(valor=1.2):

@@ -22,10 +22,10 @@ from typing import Callable, Collection
 
 import requests
 
-from cerebro.coleta import cotahist, cvm
+from cerebro.coleta import b3_dividendos, cotahist, cvm
 from cerebro.investimentos import carteira
 from cerebro.investimentos.historico import Busca, buscar_yahoo
-from cerebro.longo_prazo import avisos_mes, ia, indicadores, mercado, selo, universo
+from cerebro.longo_prazo import avisos_mes, dividendos, ia, indicadores, mercado, selo, universo
 from comum import avisos, pessoal_db, rede
 from comum.calendario import tem_pregao
 from comum.config import carregar_env
@@ -43,7 +43,8 @@ VERSAO_LEITURA = 1
 
 CADASTRO, BALANCOS = "CVM (cadastro)", "CVM (balanços)"
 INFORMES, FATOS = "CVM (informes de FII)", avisos_mes.FONTE_FATOS
-PRECOS, DIVIDENDOS, SELOS = "Preços guardados", "Yahoo (dividendos)", "Cálculo dos selos"
+PRECOS, SELOS = "Preços guardados", "Cálculo dos selos"
+DIVIDENDOS, DIVIDENDOS_B3 = "Yahoo (dividendos)", "B3 (dividendos)"
 
 Etapa = Callable[[], str]       # devolve até que dia vão os dados
 
@@ -77,9 +78,10 @@ class Rede:
     marca: Callable[[str], str | None] = _marca
     baixar: cvm.Baixar = _baixar
     buscar: Busca = buscar_yahoo
+    baixar_b3: b3_dividendos.Baixar | None = None       # None = sem a lista de dividendos da B3
 
 
-REDE = Rede()
+REDE = Rede(baixar_b3=b3_dividendos.baixar)
 
 
 # ---------- arquivos da CVM ----------
@@ -186,6 +188,13 @@ def _dividendos(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str
     return hoje.isoformat()
 
 
+def _dividendos_b3(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str], baixar: b3_dividendos.Baixar) -> str:
+    """Só ações: os fundos não estão nessa lista."""
+    acoes = [p.ticker for p in universo.papeis(con, da_carteira) if p.tipo != "fii"]
+    dividendos.atualizar_da_b3(con, acoes, da_carteira, hoje, baixar)
+    return hoje.isoformat()
+
+
 def etapas_da_noite(con: sqlite3.Connection, hoje: date, da_carteira: Collection[str], internet: Rede) -> dict[str, Etapa]:
     recentes = (hoje.year - 1, hoje.year)
 
@@ -206,8 +215,11 @@ def etapas_da_noite(con: sqlite3.Connection, hoje: date, da_carteira: Collection
         _carregar(con, hoje, {a: ("ipe",) for a in recentes}, lambda a, b: cvm.atualizar_fatos(con, a, b), internet)
         return _maior(con, "SELECT MAX(data) FROM lp_fatos WHERE data <= ?", hoje)
 
-    return {PRECOS: lambda: _precos(con, hoje), CADASTRO: cadastro, BALANCOS: balancos, INFORMES: informes,
-            FATOS: fatos, DIVIDENDOS: lambda: _dividendos(con, hoje, da_carteira, internet.buscar)}
+    etapas = {PRECOS: lambda: _precos(con, hoje), CADASTRO: cadastro, BALANCOS: balancos, INFORMES: informes,
+              FATOS: fatos, DIVIDENDOS: lambda: _dividendos(con, hoje, da_carteira, internet.buscar)}
+    if internet.baixar_b3:
+        etapas[DIVIDENDOS_B3] = lambda: _dividendos_b3(con, hoje, da_carteira, internet.baixar_b3)
+    return etapas
 
 
 def _tentar(con: sqlite3.Connection, nome: str, etapa: Etapa, hoje: date) -> str | None:
