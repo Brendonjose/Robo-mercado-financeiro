@@ -7,6 +7,7 @@ def test_uma_etapa_falhando_nao_para_as_outras(monkeypatch):
     chamadas = []
     monkeypatch.setattr(atualizar.cotahist, "atualizar", lambda: chamadas.append("b3") or
                         {"dias_baixados": ["2026-12-04"], "anos_baixados": [], "ultima_data": "2026-12-04"})
+    monkeypatch.setattr(atualizar.cotahist, "atualizar_especial", lambda: chamadas.append("lista") or {})
     def falha():
         raise RuntimeError("BC fora do ar")
     monkeypatch.setattr(atualizar.bcb, "atualizar", falha)
@@ -17,7 +18,7 @@ def test_uma_etapa_falhando_nao_para_as_outras(monkeypatch):
                         {"ativos": 279, "status": {"ok": 200, "verificar": 79}})
 
     resultados, erros = atualizar.executar()
-    assert chamadas == ["b3", "ibov", "indice", "recentes"]
+    assert chamadas == ["b3", "lista", "ibov", "indice", "recentes"]
     assert list(erros) == ["Banco Central"]
 
     texto = atualizar.montar_resumo(resultados, erros)

@@ -25,6 +25,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from cerebro.dados import precos  # noqa: E402
 from cerebro.dados import variaveis as V  # noqa: E402
 from cerebro.dados.relatorio_qualidade import CSS, _cartao, _estilo, _png, _tabela  # noqa: E402
 from cerebro.modelos import estrategias as E  # noqa: E402
@@ -85,7 +86,8 @@ def rodar() -> dict:
     anos = range(INICIO_TESTE, date.today().year + 1)
     teste = v["data"] >= f"{INICIO_TESTE}-01-01"
     cofre = v["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"
-    mercado = E.mercado(v[teste])
+    lista = precos.carregar_lista_separada()
+    mercado = E.com_lista_separada(E.mercado(v[teste]), lista)
 
     estrategias = {}
     s, p = E.cruzamento_medias(v)
@@ -106,8 +108,8 @@ def rodar() -> dict:
         caro = simular(mercado, s, replace(p, custos=replace(p.custos, slippage_pct=2 * p.custos.slippage_pct)))
         sem_isencao = simular(mercado, s, replace(p, aplicar_isencao=False))
         sem_cdi = simular(mercado, s, replace(p, rendimento_caixa=None))
-        desenv = simular(E.mercado(v[teste & ~cofre]), s, p)
-        no_cofre = simular(E.mercado(v[cofre]), s[s["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], p)
+        desenv = simular(mercado[mercado["data"] <= f"{FIM_DESENVOLVIMENTO}-12-31"], s, p)
+        no_cofre = simular(mercado[mercado["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], s[s["data"] > f"{FIM_DESENVOLVIMENTO}-12-31"], p)
         op = base.operacoes
         cruza = op.apply(lambda o: ((saltos["ativo"] == o["ativo"]) & (saltos["data"] > o["entrada"])
                                     & (saltos["data"] <= o["saida"])).any(), axis=1) if len(op) else pd.Series(dtype=bool)

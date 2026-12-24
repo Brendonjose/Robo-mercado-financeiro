@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from cerebro.dados import variaveis as V
 from cerebro.modelos.backtest import Parametros
 
 COLUNAS_MERCADO = ["data", "ativo", "abertura", "maxima", "minima", "fechamento", "fator", "atr"]
@@ -16,6 +17,21 @@ COLUNAS_MERCADO = ["data", "ativo", "abertura", "maxima", "minima", "fechamento"
 
 def mercado(variaveis: pd.DataFrame) -> pd.DataFrame:
     return variaveis[COLUNAS_MERCADO]
+
+
+def com_lista_separada(m: pd.DataFrame, lista: pd.DataFrame) -> pd.DataFrame:
+    """Acrescenta ao mercado os pregões em que um papel esteve na lista separada da B3
+    (recuperação judicial etc.), para o preço de uma posição aberta não sumir.
+    A coluna 'especial' impede o motor de comprar nesses pregões."""
+    m, dias = m.assign(especial=False), set(m["data"])
+    na_lista = lista[lista["especial"].astype(bool) & lista["data"].isin(dias) & lista["ativo"].isin(set(m["ativo"]))]
+    if na_lista.empty:
+        return m
+    # o papel inteiro vem da série completa: os dois pedaços precisam do mesmo ajuste de proventos
+    trocar = set(na_lista["ativo"])
+    completos = V.calcular(lista[lista["ativo"].isin(trocar)])
+    completos = completos[completos["data"].isin(dias)]
+    return pd.concat([m[~m["ativo"].isin(trocar)], completos[list(m.columns)]], ignore_index=True)
 
 
 def _sinais(v: pd.DataFrame, entrar: pd.Series, sair: pd.Series, pontuacao: pd.Series) -> pd.DataFrame:

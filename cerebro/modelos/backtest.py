@@ -77,6 +77,9 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
     """mercado: data, ativo, abertura, maxima, minima, fechamento (ajustados),
     fator (ajustado = bruto x fator), atr (ajustado, conhecido no fechamento).
 
+    especial (opcional): True no pregão em que o papel está na lista separada da B3
+    (recuperação judicial etc.): o preço vale para quem já tem, mas não se compra.
+
     sinais: data, ativo, entrar (bool), sair (bool), pontuacao (maior = melhor).
     Um sinal na data t vira ordem na abertura de t+1.
     """
@@ -87,6 +90,9 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
     tab = {k: _tabela(mercado, k).reindex(index=datas, columns=ativos).to_numpy(float)
            for k in ["abertura", "maxima", "minima", "fechamento", "fator", "atr"]}
     ab, mx, mn, fe, fat, atr = (tab[k] for k in ["abertura", "maxima", "minima", "fechamento", "fator", "atr"])
+
+    lista = (_tabela(mercado, "especial").reindex(index=datas, columns=ativos).eq(True).to_numpy()
+             if "especial" in mercado else np.zeros(ab.shape, dtype=bool))
 
     pos_data = {d: i for i, d in enumerate(datas)}
     entradas_por_dia: dict[int, list] = {}
@@ -151,6 +157,8 @@ def simular(mercado: pd.DataFrame, sinais: pd.DataFrame, p: Parametros) -> Resul
                 if len(posicoes) >= p.max_posicoes or (p.max_entradas_dia and compras_hoje >= p.max_entradas_dia):
                     break
                 j = col[a]
+                if lista[i, j]:
+                    continue
                 if a in posicoes or np.isnan(ab[i, j]) or np.isnan(atr[i - 1, j]) or atr[i - 1, j] <= 0:
                     continue
                 entrada_adj = ab[i, j] * (1 + slip)

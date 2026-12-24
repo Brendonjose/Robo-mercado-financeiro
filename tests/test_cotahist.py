@@ -179,3 +179,18 @@ def test_primeira_carga_de_fiis_busca_so_os_ultimos_90_pregoes(tmp_path, monkeyp
     r = ch.atualizar_fiis(hoje=date(2026, 12, 4), pasta=tmp_path)
     assert 90 <= len(pedidos) <= 95                 # 90 pregões e folga para feriados
     assert r["dias_baixados"] == [] and len(r["dias_sem_arquivo"]) == len(pedidos) and r["ultima_data"] is None
+
+
+# ---------- lista separada (recuperação judicial etc.) ----------
+
+def test_lista_separada_fica_fora_dos_precos_do_robo(tmp_path, monkeypatch):
+    dia = date(2026, 12, 4)
+    linhas = [linha(data="20261204")] + [
+        linha(data="20261204", ticker=f"AAA{chr(65 + i)}3", codbdi=c, especi="ON")
+        for i, c in enumerate(["05", "06", "07", "08", "09", "11"])] + [
+        linha(data="20261204", ticker="ZZZZ3F", codbdi="96", tpmerc="020", especi="ON")]
+    assert list(ch.ler_linhas(linhas)["ticker"]) == ["PETR4"]
+    pedidos = _internet(monkeypatch, {dia: zipar(*linhas)})
+    r = ch.atualizar_especial(hoje=dia, pasta=tmp_path)
+    assert r["ultima_data"] == "2026-12-04" and len(pedidos) <= 34          # 45 dias corridos
+    assert list(ch.carregar(pasta=tmp_path)["ticker"]) == [f"AAA{x}3" for x in "ABCDEF"]

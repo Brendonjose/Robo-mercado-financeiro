@@ -66,3 +66,36 @@ def test_resumo_do_telegram_mostra_a_ultima_decisao(tmp_path):
     car.gravar("2026-12-04", pd.DataFrame(columns=["ativo", "prob", "regua"]), "logistica_teste", False)
     car.salvar_resumo("2026-12-04", "📈 Swing — decisão de 04/12/2026")
     assert "decisão de 04/12/2026" in comandos.texto_resumo(est)
+
+
+def _some_do_lote_padrao(v, ativo, dia):
+    """O papel sai dos preços do robô no dia e passa a aparecer só na lista separada, em queda livre."""
+    fora = (v["ativo"] == ativo) & (v["data"] >= dia)
+    lista = v[v["ativo"] == ativo][["data", "ativo", "abertura", "maxima", "minima", "fechamento", "fator",
+                                    "volume"]].assign(especial=lambda x: x["data"] >= dia)
+    lista.loc[lista["especial"], ["abertura", "maxima", "minima", "fechamento"]] *= 0.3
+    return v[~fora], lista
+
+
+def test_papel_em_carteira_que_vai_para_a_lista_separada(ambiente):
+    v, car, est, pasta = ambiente
+    est.retomar("teste")
+    dias = sorted(v["data"].unique())
+    n, dec = -60, None
+    while dec is None or dec.carteira.abertas.empty:           # até ter uma posição aberta
+        dec, n = D.decidir(v[v["data"] <= dias[n]], car, est, pasta), n + 1
+    ativo, dia = dec.carteira.abertas.iloc[0]["ativo"], dias[n]
+    v2, lista = _some_do_lote_padrao(v, ativo, dia)
+    v2 = v2[v2["data"] <= dia]
+
+    sem = D.decidir(v2, car, est, pasta, lista=lista.iloc[:0])
+    assert ativo in set(sem.carteira.abertas["ativo"]) and sem.sem_preco == [ativo]     # presa, mas avisada
+    assert "não teve preço" in D.texto_resumo(sem)
+
+    est.salvar_carteira_real(750, 500, [{"ativo": ativo, "qtd": 1}])                    # na conta ainda está
+    com = D.decidir(v2, car, est, pasta, lista=lista)
+    venda = com.carteira.operacoes[com.carteira.operacoes["ativo"] == ativo].iloc[-1]
+    assert venda["motivo"] == "gap no stop" and venda["saida"] == dia and venda["resultado"] < 0
+    assert com.na_lista == [ativo] and com.sem_preco == []
+    assert "lista separada" in D.texto_resumo(com)
+    assert ativo not in set(com.candidatos["ativo"])

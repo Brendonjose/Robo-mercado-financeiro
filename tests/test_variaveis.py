@@ -103,3 +103,22 @@ def test_ifr2_so_compra_acima_da_media_200():
     compras = s[s["entrar"]].merge(df, on=["data", "ativo"])
     assert (compras["fechamento"] > compras["mm200"]).all()
     assert (compras["ifr2"] < 10).all()
+
+
+def test_lista_separada_completa_o_mercado_sem_mexer_nos_outros():
+    p = precos_falsos(60)
+    dias = sorted(p["data"].unique())
+    fora = (p["ativo"] == "AAA") & (p["data"] >= dias[50])
+    m = e.mercado(v.calcular(p[~fora]))
+    lista = p[p["ativo"] == "AAA"].assign(especial=fora)
+    alheio = p[p["ativo"] == "BBB"].assign(ativo="CCC", especial=True)     # nunca esteve no mercado do robô
+    r = e.com_lista_separada(m, pd.concat([lista, alheio]))
+    assert set(r["ativo"]) == {"AAA", "BBB"} and r["especial"].sum() == 10
+    a = r[(r["ativo"] == "AAA") & r["especial"].astype(bool)]
+    assert a["fechamento"].tolist() == p[fora]["fechamento"].tolist() and a["atr"].notna().all()
+    cols = e.COLUNAS_MERCADO
+    antes = m.sort_values(["ativo", "data"])[cols].reset_index(drop=True)
+    depois = r[~r["especial"].astype(bool)].sort_values(["ativo", "data"])[cols].reset_index(drop=True)
+    pd.testing.assert_frame_equal(antes, depois)
+    vazio = e.com_lista_separada(m, lista.iloc[:0])
+    assert not vazio["especial"].any() and len(vazio) == len(m)

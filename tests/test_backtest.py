@@ -163,3 +163,27 @@ def test_posicoes_abertas_no_fim():
     assert (ab["ativo"], ab["qtd"], ab["dias"]) == ("AAA", 7, 1)
     assert ab["stop"] == pytest.approx(8) and ab["alvo"] == pytest.approx(13)
     assert ab["valor_atual"] == pytest.approx(77)
+
+
+# ---------- lista separada da B3 (recuperação judicial etc.) ----------
+
+def _lista(barras_lista, compra_no=0):
+    m = mercado({"AAA": [(10, 10, 10, 10)] * 2 + barras_lista}, atr=1.0)
+    dias = sorted(m["data"])
+    m["especial"] = m["data"] >= dias[2]
+    s = pd.DataFrame([{"data": dias[compra_no], "ativo": "AAA", "entrar": True, "sair": False, "pontuacao": 1}])
+    return m, s, Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, custos=SEM_CUSTO)
+
+
+def test_queda_na_lista_separada_aciona_o_stop_de_quem_ja_tem():
+    m, s, p = _lista([(4, 5, 3, 4)])
+    op = simular(m, s, p).operacoes
+    assert len(op) == 1 and op.iloc[0]["motivo"] == "gap no stop"
+    assert op.iloc[0]["valor_saida"] == pytest.approx(op.iloc[0]["qtd"] * 4)
+
+
+def test_nunca_compra_papel_na_lista_separada():
+    m, s, p = _lista([(10, 10, 10, 10)] * 3, compra_no=1)      # sinal na véspera da mudança
+    r = simular(m, s, p)
+    assert r.operacoes.empty and r.abertas.empty
+    assert len(simular(m.drop(columns="especial"), s, p).abertas) == 1       # sem a marca, compraria

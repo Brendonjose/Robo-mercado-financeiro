@@ -37,6 +37,7 @@ def executar(completo: bool = False) -> tuple[dict, dict]:
     """Roda as etapas. Devolve (resultados, erros)."""
     etapas = [
         ("B3 (preços)", cotahist.atualizar),
+        ("B3 (lista separada)", cotahist.atualizar_especial),
         ("Banco Central", bcb.atualizar),
         ("Composição do Ibovespa", ibovespa.atualizar),
         ("Índice Ibovespa", yahoo.atualizar_ibovespa),

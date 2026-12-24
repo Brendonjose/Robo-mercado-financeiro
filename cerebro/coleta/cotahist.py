@@ -5,6 +5,9 @@
 - Guarda só ações do mercado à vista, lote padrão (código BDI 02, mercado 010),
   dos tipos ON, PN, PNA, PNB... e UNT. BDRs (DRN) e ETFs (CI) ficam de fora.
 - Os FIIs (código BDI 12, tipo CI) vão para outra pasta, que o robô trader não lê.
+- Papéis da LISTA SEPARADA (recuperação judicial/extrajudicial, intervenção...; BDI 05 a 09
+  e 11) também vão para outra pasta: servem só para acompanhar o preço de quem o robô já
+  tem. Não entram no treino, no universo nem nas compras.
 - Preços em reais, SEM ajuste de proventos (preço "cru", o que vale na ordem).
 
 Layout oficial: "SeriesHistoricas_Layout.pdf" da B3.
@@ -31,9 +34,13 @@ log = logging.getLogger("coleta.cotahist")
 URL_BASE = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/"
 PASTA_PRECOS = RAIZ / "data" / "precos" / "b3_bruto"
 PASTA_FIIS = RAIZ / "data" / "precos" / "fii_bruto"
+PASTA_ESPECIAL = RAIZ / "data" / "precos" / "b3_especial"
 PASTA_TEMP = RAIZ / "data" / "temp"
 ANO_INICIAL = 2010
 DIAS_FIIS = 130         # dias corridos na primeira carga: cerca de 90 pregões
+
+DIAS_ESPECIAL = 45      # dias corridos na primeira carga: cobre com folga o prazo de uma operação
+BDI_ESPECIAL = (b"05", b"06", b"07", b"08", b"09", b"11")
 
 # posições (início, fim) no padrão do Python: a coluna 1 do layout é o índice 0
 CAMPOS = {
@@ -68,12 +75,13 @@ def _campo(linha: bytes, nome: str) -> str:
     return linha[i:f].decode("latin-1").strip()
 
 
-def ler_linhas(linhas: Iterable[bytes], fiis: bool = False) -> pd.DataFrame:
-    """Converte linhas do COTAHIST em tabela, só ações (ou só FIIs) à vista em lote padrão."""
-    codbdi, serve = (b"12", eh_cota_fii) if fiis else (b"02", eh_acao)
+def ler_linhas(linhas: Iterable[bytes], fiis: bool = False, especial: bool = False) -> pd.DataFrame:
+    """Converte linhas do COTAHIST em tabela: ações à vista em lote padrão, ou só FIIs,
+    ou só ações da lista separada (recuperação judicial etc.)."""
+    codigos, serve = ((b"12",), eh_cota_fii) if fiis else (BDI_ESPECIAL if especial else (b"02",), eh_acao)
     registros = []
     for linha in linhas:
-        if linha[:2] != b"01" or linha[10:12] != codbdi or linha[24:27] != b"010":
+        if linha[:2] != b"01" or linha[10:12] not in codigos or linha[24:27] != b"010":
             continue
         if not serve(_campo(linha, "especi")):
             continue
@@ -97,11 +105,11 @@ def ler_linhas(linhas: Iterable[bytes], fiis: bool = False) -> pd.DataFrame:
     return df.sort_values(["data", "ticker"]).reset_index(drop=True)
 
 
-def ler_zip(origem: Path | bytes, fiis: bool = False) -> pd.DataFrame:
+def ler_zip(origem: Path | bytes, fiis: bool = False, especial: bool = False) -> pd.DataFrame:
     """Lê um ZIP do COTAHIST linha a linha (sem descompactar tudo na memória)."""
     arquivo = zipfile.ZipFile(io.BytesIO(origem) if isinstance(origem, bytes) else origem)
     with arquivo, arquivo.open(arquivo.namelist()[0]) as txt:
-        return ler_linhas(txt, fiis)
+        return ler_linhas(txt, fiis, especial)
 
 
 # ---------- armazenamento ----------
@@ -178,10 +186,10 @@ def _zip_do_dia(dia: date) -> bytes | None:
     return baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
 
 
-def baixar_dia(dia: date, fiis: bool = False) -> pd.DataFrame | None:
+def baixar_dia(dia: date, fiis: bool = False, especial: bool = False) -> pd.DataFrame | None:
     """Arquivo de um pregão. None se não existir (fim de semana, feriado, ainda não publicado)."""
     conteudo = _zip_do_dia(dia)
-    return None if conteudo is None else ler_zip(conteudo, fiis)
+    return None if conteudo is None else ler_zip(conteudo, fiis, especial)
 
 
 def dias_uteis(inicio: date, fim: date) -> list[date]:
@@ -223,19 +231,28 @@ def atualizar(hoje: date | None = None, ano_inicial: int = ANO_INICIAL,
 
 def atualizar_fiis(hoje: date | None = None, pasta: Path = PASTA_FIIS) -> dict:
     """Pregões que faltam na pasta dos FIIs. Na primeira vez, só os últimos 90, sem baixar anos inteiros."""
+    return _atualizar_por_dia("FIIs", hoje, pasta, DIAS_FIIS, fiis=True)
+
+
+def atualizar_especial(hoje: date | None = None, pasta: Path = PASTA_ESPECIAL) -> dict:
+    """Pregões que faltam na pasta da lista separada. Na primeira vez, só os últimos 45 dias."""
+    return _atualizar_por_dia("Lista separada", hoje, pasta, DIAS_ESPECIAL, especial=True)
+
+
+def _atualizar_por_dia(nome: str, hoje: date | None, pasta: Path, dias_iniciais: int, **filtro) -> dict:
     hoje = hoje or date.today()
-    ultima, inicio = ultima_data(pasta), hoje - timedelta(days=DIAS_FIIS)
+    ultima, inicio = ultima_data(pasta), hoje - timedelta(days=dias_iniciais)
     if ultima is not None:
         inicio = max(inicio, ultima + timedelta(days=1))
     baixados, sem_arquivo = [], []
     for dia in dias_uteis(inicio, hoje):
-        df = baixar_dia(dia, fiis=True)
+        df = baixar_dia(dia, **filtro)
         if df is None or df.empty:
             sem_arquivo.append(dia.isoformat())
             continue
         acrescentar(df, pasta)
         baixados.append(dia.isoformat())
     ultima = ultima_data(pasta)
-    log.info("FIIs: %d pregão(ões) novo(s), dados até %s", len(baixados), ultima)
+    log.info("%s: %d pregão(ões) novo(s), dados até %s", nome, len(baixados), ultima)
     return {"dias_baixados": baixados, "dias_sem_arquivo": sem_arquivo,
             "ultima_data": ultima and ultima.isoformat()}

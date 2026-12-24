@@ -22,7 +22,7 @@ import json
 import logging
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -30,6 +30,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from cerebro.dados import precos
 from cerebro.dados import variaveis as V
 from cerebro.modelos import estrategias as E
 from cerebro.modelos import ml
@@ -161,6 +162,15 @@ class Decisao:
     candidatos: pd.DataFrame        # sinais de hoje com quantidade estimada (compra amanhã na abertura)
     carteira: Resultado
     capital: float
+    na_lista: list[str] = field(default_factory=list)      # papéis em carteira na lista separada da B3
+    sem_preco: list[str] = field(default_factory=list)     # papéis em carteira sem preço no último pregão
+
+
+def conferir_carteira(em_carteira: set[str], com_preco: set[str], lista: pd.DataFrame,
+                      dia: pd.Timestamp) -> tuple[list[str], list[str]]:
+    """(papéis na lista separada, papéis sem preço nenhum) entre os que o robô tem hoje."""
+    hoje = set(lista[(lista["data"] == dia) & lista["especial"].astype(bool)]["ativo"]) if len(lista) else set()
+    return sorted(em_carteira & hoje), sorted(em_carteira - hoje - com_preco)
 
 
 def parametros(capital: float) -> Parametros:
@@ -173,8 +183,10 @@ def parametros(capital: float) -> Parametros:
 
 
 def decidir(v: pd.DataFrame | None = None, carteira: Carteira | None = None,
-            estado: EstadoRobo | None = None, pasta: Path = PASTA_MODELOS) -> Decisao:
+            estado: EstadoRobo | None = None, pasta: Path = PASTA_MODELOS,
+            lista: pd.DataFrame | None = None) -> Decisao:
     v = V.carregar_tudo() if v is None else v
+    lista = precos.carregar_lista_separada() if lista is None else lista
     carteira = carteira or Carteira()
     estado = estado or EstadoRobo()
     dia = v["data"].max()
@@ -198,13 +210,15 @@ def decidir(v: pd.DataFrame | None = None, carteira: Carteira | None = None,
     hist = hist[hist["executavel"] == 1]
     s = pd.DataFrame({"data": hist["data"], "ativo": hist["ativo"], "entrar": True, "sair": False,
                       "pontuacao": hist["prob"]})
-    mercado = E.mercado(v[v["data"] >= inicio])
+    mercado = E.com_lista_separada(E.mercado(v[v["data"] >= inicio]), lista)
     r = simular(mercado, s, p)
 
     # quantidade estimada para amanhã (o preço de verdade é o da abertura)
     pat = float(r.patrimonio.iloc[-1])
     vagas = max(0, p.max_posicoes - len(r.abertas))
     ja = set(r.abertas["ativo"]) if len(r.abertas) else set()
+    reais = {p["ativo"] for p in (estado.carteira_real() or {}).get("posicoes", [])}
+    na_lista, sem_preco = conferir_carteira(ja | reais, set(v[v["data"] == dia]["ativo"]), lista, dia)
     cand = sinais[~sinais["ativo"].isin(ja)].head(vagas).copy()
     if len(cand):
         bruto = cand["fechamento"] / cand["fator"]
@@ -215,7 +229,8 @@ def decidir(v: pd.DataFrame | None = None, carteira: Carteira | None = None,
         cand["stop_ref"] = bruto - risco_acao
         cand["alvo_ref"] = bruto + p.alvo_atr * cand["atr"] / cand["fator"]
         cand = cand[cand["qtd"] >= 1]
-    return Decisao(dia=dia, modelo=meta, treinou=treinou, ligado=ligado, candidatos=cand, carteira=r, capital=capital)
+    return Decisao(dia=dia, modelo=meta, treinou=treinou, ligado=ligado, candidatos=cand, carteira=r, capital=capital,
+                   na_lista=na_lista, sem_preco=sem_preco)
 
 
 def _rs(x: float) -> str:
@@ -228,6 +243,13 @@ def texto_resumo(d: Decisao) -> str:
     linhas = [f"📈 Swing — decisão de {d.dia:%d/%m/%Y} (carteira SIMULADA)"]
     if not d.ligado:
         linhas.append("🔴 Robô PARADO: os sinais foram registrados, mas não entram na carteira. Use /retomar para liberar.")
+    for a in d.na_lista:
+        linhas.append(f"🚨 {a} está em carteira e foi para a lista separada da B3 (recuperação judicial ou "
+                      "situação parecida). O robô não compra mais. O stop continua registrado, mas o preço pode "
+                      "pular por cima dele: confira no MT5 se quer vender já.")
+    for a in d.sem_preco:
+        linhas.append(f"⚠️ {a} está em carteira e não teve preço neste pregão (suspensa, mudou de código ou saiu "
+                      "da bolsa?). Confira no MT5.")
     if d.treinou:
         linhas.append(f"🧠 Modelo novo do trimestre: {d.modelo['versao']}")
     variacao = f"{100 * (pat / d.capital - 1):+.1f}".replace(".", ",")
