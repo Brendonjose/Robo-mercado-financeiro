@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from collections import defaultdict
+from contextlib import closing
 from datetime import date, timedelta
 from fractions import Fraction
 from typing import Callable
@@ -29,7 +31,7 @@ from cerebro.coleta.b3_dividendos import ErroB3, EventoCotas
 from cerebro.financas.banco import transacao
 from cerebro.investimentos import banco, carteira
 from cerebro.investimentos.carteira import dias_entre, mesmo_fator
-from comum import avisos
+from comum import avisos, pessoal_db
 from comum.calendario import tem_pregao
 from comum.dinheiro import brl, quantidade_br
 from comum.rede import ErroDownload
@@ -39,6 +41,7 @@ log = logging.getLogger("investimentos.desdobramentos")
 FOLGA_PRECO = 0.10          # quanto a ação pode subir ou cair por conta própria no dia do evento
 DIAS_PREGAO = 10            # mais que isso entre dois fechamentos, o salto pode ser de outra coisa
 MAXIMO_NO_RESUMO = 30
+ESPERA = 6                  # segundos que a resposta aguarda a conferência
 SALTO = 1.4                 # preço 1,4 vez maior ou menor de um pregão para o outro pede explicação
 CLASSES = {"3": "ACNOR", "4": "ACNPR", "5": "ACNPA", "6": "ACNPB", "7": "ACNPC", "8": "ACNPD", "11": ("CDA", "CTF")}    # o resto é BDR
 
@@ -141,13 +144,15 @@ def _gravar(con, evento: dict, r: dict | str) -> bool:
     return True
 
 
-def lancar(con, buscar_b3: BuscarB3 | None = None, fechamentos: Fechamentos | None = None) -> dict:
-    """Confere e lança o que está pendente. Devolve {"lancados": n, "pendentes": n}."""
+def lancar(con, buscar_b3: BuscarB3 | None = None, fechamentos: Fechamentos | None = None, so: set[str] | None = None) -> dict:
+    """Confere e lança o que está pendente (`so`: só destes ativos). Devolve {"lancados": n, "pendentes": n}."""
     banco.criar_tabelas(con)
     buscar_b3, fechamentos = buscar_b3 or b3_dividendos.eventos_de_cotas, fechamentos or cotahist.fechamentos
     listas: dict[str, list[EventoCotas] | None] = {}
     fora_do_ar, lancados = False, 0
     for evento in _abertos(con):
+        if so is not None and evento["ticker"] not in so:
+            continue
         raiz = evento["ticker"][:4]
         if raiz not in listas:
             listas[raiz] = None
@@ -166,6 +171,13 @@ def lancar(con, buscar_b3: BuscarB3 | None = None, fechamentos: Fechamentos | No
     return {"lancados": lancados, "pendentes": len(carteira.desdobramentos_pendentes(con))}
 
 
+REFEITO = {"lancado": True, "situacao": "lancado", "confirmado_ate": None}
+
+
+def _especie(fator: float) -> str:
+    return "grupamento" if fator < 1 else "bonificacao" if fator < 1.5 else "desdobramento"
+
+
 def _ultima_operacao(con) -> int:
     return con.execute("SELECT COALESCE(MAX(id), 0) FROM inv_operacoes").fetchone()[0]
 
@@ -180,39 +192,54 @@ def _sem_faltar_cotas(con, ticker: str, dia: str, campos: dict, comeco: str) -> 
 def desfazer(con, id_: int):
     """A quantidade volta a ser a de antes, e o site não lança esse evento de novo. None se ele não estava lançado.
     ValueError se faltariam cotas para uma venda."""
-    return _mudar_situacao(con, id_, "lancado", {"lancado": False}, "Não desfiz")
-
-
-def refazer(con, id_: int):
-    """Volta a valer, com a palavra da pessoa. None e ValueError como em `desfazer`."""
-    banco.criar_tabelas(con)
-    return _mudar_situacao(con, id_, "desfeito", {"lancado": True, "confirmado_ate": _ultima_operacao(con)}, "Não lancei de novo")
-
-
-def _mudar_situacao(con, id_: int, de: str, campos: dict, comeco: str):
     banco.criar_tabelas(con)
     with transacao(con):
-        r = con.execute("SELECT * FROM inv_desdobramentos WHERE id = ? AND situacao = ?", (id_, de)).fetchone()
-        if r is None:
-            return None
-        _sem_faltar_cotas(con, r["ticker"], r["data"], campos, comeco)
-        con.execute("UPDATE inv_desdobramentos SET situacao = ?, visto_em = ?, confirmado_ate = ? WHERE id = ?",
-                    ("lancado" if campos["lancado"] else "desfeito", banco.agora(), campos.get("confirmado_ate"), id_))
+        r = con.execute("SELECT * FROM inv_desdobramentos WHERE id = ? AND situacao = 'lancado'", (id_,)).fetchone()
+        if r is not None:
+            _sem_faltar_cotas(con, r["ticker"], r["data"], {"lancado": False}, "Não desfiz")
+            con.execute("UPDATE inv_desdobramentos SET situacao = 'desfeito', visto_em = ? WHERE id = ?", (banco.agora(), id_))
     return r
 
 
-def confirmar(con, ticker: str, dia: str) -> dict | None:
+def _conferir_visto(visto: tuple[str, str] | None, hoje: float, ficaria: float) -> None:
+    """`visto`: as quantidades que estavam na tela quando a pessoa tocou no botão."""
+    if visto is not None and visto != (str(hoje), str(ficaria)):
+        raise ValueError(f"Não lancei: as quantidades mudaram desde que a página foi aberta. Agora seria de {quantidade_br(hoje)} para "
+                         f"{quantidade_br(ficaria)}. Confira e toque de novo.")
+
+
+def refazer(con, id_: int, visto: tuple[str, str] | None = None) -> dict | None:
+    """Volta a valer o que a pessoa desfez, com `hoje` e `ficaria`. Se nesse meio tempo ela lançou as cotas, recusa; se há
+    dúvida, o evento fica suspenso e o aviso volta (`suspenso`). None e ValueError como em `desfazer`."""
+    banco.criar_tabelas(con)
+    with transacao(con):
+        r = next((d for d in desfeitos(con) if d["ajuste"] == id_), None)
+        if r is None:
+            return None
+        if r["na_lista"]:
+            raise ValueError("Não lancei de novo: as cotas novas já estão na sua lista, sem custo, e contariam duas vezes.")
+        _conferir_visto(visto, r["hoje"], r["ficaria"])
+        _sem_faltar_cotas(con, r["ticker"], r["data"], REFEITO, "Não lancei de novo")
+        con.execute("UPDATE inv_desdobramentos SET situacao = 'lancado', visto_em = ?, confirmado_ate = NULL WHERE id = ?", (banco.agora(), id_))
+        # senão o aviso ficaria escondido se surgisse uma dúvida
+        con.execute("DELETE FROM inv_avisos_dispensados WHERE ticker = ? AND data IN (?, ?)", (r["ticker"], r["data"], r["data_yahoo"]))
+    return r
+
+
+def confirmar(con, ticker: str, dia: str, visto: tuple[str, str] | None = None) -> dict | None:
     """Lança um evento pendente ou suspenso porque a pessoa conferiu e mandou. Devolve o aviso que estava na tela, ou
-    None se ele já não estava aberto. ValueError se faltariam cotas para uma venda."""
+    None se ele já não estava aberto. ValueError se faltariam cotas para uma venda ou se as quantidades não são mais as que
+    ela viu."""
     banco.criar_tabelas(con)
     with transacao(con):
         evento = next((d for d in carteira.desdobramentos_pendentes(con) if d["ticker"] == ticker and dia in d["datas"]), None)
         if evento is None:
             return None
+        _conferir_visto(visto, evento["hoje"], evento["ficaria"])
         fator, agora = _exato(evento["fator"]), banco.agora()
         campos = {"lancado": True, "confirmado_ate": _ultima_operacao(con)}
         _sem_faltar_cotas(con, ticker, dia, campos, "Não lancei")
-        especie = evento.get("especie") or ("grupamento" if fator < 1 else "bonificacao" if fator < 1.5 else "desdobramento")
+        especie = evento.get("especie") or _especie(fator)
         # quem mandou lançar já sabe: não precisa de mensagem nem do aviso na tela
         con.execute(
             "INSERT INTO inv_desdobramentos (ticker, data_yahoo, data, fator, situacao, especie, prova, criado_em, avisado_em, visto_em, "
@@ -224,9 +251,19 @@ def confirmar(con, ticker: str, dia: str) -> dict | None:
 
 
 def desfeitos(con) -> list[dict]:
-    """No mesmo formato de uma operação sem dinheiro, para a lista de compras e vendas."""
-    return [{**dict(r), "id": None, "ajuste": r["id"], "operacao": "ajuste", "corretora": None, "quantidade": 0.0, "preco": 0, "valor": 0,
-             "taxas": 0} for r in con.execute("SELECT * FROM inv_desdobramentos WHERE situacao = 'desfeito'")]
+    """Os desfeitos e os de aviso dispensado, no formato de uma operação sem dinheiro, para a lista de compras e vendas.
+
+    Nos desfeitos: `hoje` e `ficaria` (cotas, se refizer), `suspenso` (refazer só traria o aviso de volta) e `na_lista` (a
+    pessoa já lançou as cotas)."""
+    vazio = {"id": None, "operacao": "ajuste", "corretora": None, "quantidade": 0.0, "preco": 0, "valor": 0, "taxas": 0}
+    saida = [{**d, **vazio, "ajuste": None, "situacao": "dispensado", "especie": _especie(d["fator"])} for d in carteira.dispensados(con)]
+    linhas = con.execute("SELECT * FROM inv_desdobramentos WHERE situacao = 'desfeito'").fetchall()
+    cotas = {p.ticker: p.quantidade for p in carteira.calcular(con)} if linhas else {}
+    for r in linhas:
+        e, ficaria = carteira.simular(con, r["ticker"], r["data"], REFEITO)
+        saida.append({**dict(r), **vazio, "ajuste": r["id"], "hoje": cotas.get(r["ticker"], 0.0), "ficaria": ficaria,
+                      "suspenso": bool(e and e["suspenso"]), "na_lista": bool(e and e["lancamento"] == "pessoa")})
+    return saida
 
 
 def marcar_vistos(con, ids: list[int]) -> None:
@@ -255,6 +292,17 @@ SEM_CORRETORA = "Parte das cotas está sem corretora anotada e foi arredondada �
 IMPOSTO = "Para o imposto de renda o custo pode ser outro, porque a empresa informa um valor por cota."
 
 
+MESMA_COISA = {"desdobramento": "for o desdobramento", "bonificacao": "for a bonificação"}
+
+
+def compras_parecidas(a: dict) -> str:
+    """Pelo preço são compras comuns, mas têm a quantidade do evento: só a pessoa sabe."""
+    if not a["parecidas"]:
+        return ""
+    lista = " e ".join(f"uma compra de {quantidade_br(o['quantidade'])} em {_br(o['data'])}" for o in a["parecidas"])
+    return f"Você também tem {lista}: se {MESMA_COISA.get(a['especie'], 'for o mesmo evento')}, toque em Desfazer em Investimentos."
+
+
 def texto(a: dict) -> str:
     """O que foi feito com um dos itens de `carteira.automaticos`."""
     partes = [f"{carteira.NOMES_ESPECIE[a['especie']]} de {a['ticker']} em {_br(a['data'])}: {muda(a['fator'])}.",
@@ -270,6 +318,8 @@ def texto(a: dict) -> str:
     if a["avulsas"]:
         partes.append(f"Perto dessa data há também {quantidade_br(a['avulsas'])} sem custo na sua lista, que continuam somando. Se já eram "
                       "deste evento, apague essas ou desfaça este lançamento.")
+    if a["parecidas"]:
+        partes.append(compras_parecidas(a))
     if a["antigo"]:
         partes.append(COMPARE)
     return " ".join(partes)
@@ -289,6 +339,7 @@ def _mensagem(itens: list[dict]) -> str:
         fim.append(f"As bonificações entraram com custo zero. {IMPOSTO}")
     if any(a["a_parte"] for a in itens):
         fim.append("Onde há cotas sem corretora anotada, elas foram arredondadas à parte: pode haver diferença de uma cota.")
+    fim += [f"{a['ticker']}: {compras_parecidas(a)}" for a in itens if a["parecidas"]][:5]
     if any(a["antigo"] for a in itens):
         fim.append(COMPARE)
     fim.append("Se algum estiver errado, desfaça em Investimentos, no site.")
@@ -327,6 +378,15 @@ def avisar(con) -> int:
     return _mandar(con, valem, "avisado_em", _mensagem) + _mandar(con, suspensos, "suspenso_em", _mensagem_suspensos)
 
 
+def em_aberto(con, ticker: str | None = None, ate: str = "9999") -> str:
+    """Uma frase para as telas que mostram números da carteira, se há evento pendente ou em dúvida. Vazio se não há."""
+    nomes = sorted({d["ticker"] for d in carteira.desdobramentos_pendentes(con) if ticker in (None, d["ticker"]) and d["data"] <= ate})
+    if not nomes:
+        return ""
+    lista = ", ".join(nomes[:3]) + (f" e mais {len(nomes) - 3}" if len(nomes) > 3 else "")
+    return f"A quantidade de {lista} pode estar errada: falta conferir um desdobramento, bonificação ou grupamento em Investimentos."
+
+
 # ---------------------------------------------------------------- no dia do evento
 def saltos(con) -> list[dict]:
     """Ativos da carteira cujo preço mudou demais de um pregão para o outro sem nenhum evento conhecido que explique.
@@ -352,12 +412,33 @@ def texto_salto(s: dict) -> str:
             f"aparece {'menor' if caiu else 'maior'} que o real até a confirmação chegar. O site confere sozinho.")
 
 
-def conferir_agora(con) -> None:
-    """Busca os eventos, lança o que se confirma e avisa. É a parte da rotina da noite que o site também faz."""
+def conferir_agora(con, so: set[str] | None = None) -> None:
+    """Busca os eventos e preços, lança o que se confirma e avisa. É a parte da rotina da noite que o site e o Telegram
+    também fazem. `so`: só destes ativos."""
     from cerebro.investimentos import historico
-    for etapa in (historico.atualizar, lancar, avisar):
+    for nome, etapa in (("histórico", lambda: historico.atualizar(con, so=so)), ("lançamento", lambda: lancar(con, so=so)),
+                        ("aviso", lambda: avisar(con))):
         try:
-            log.info("%s: %s", etapa.__name__, etapa(con))
+            log.info("%s: %s", nome, etapa())
         except Exception:
             con.rollback()
-            log.exception("%s falhou", etapa.__name__)
+            log.exception("Desdobramentos, %s: falhou", nome)
+
+
+def rever(con, ticker: str | None = None, espera: float = ESPERA) -> None:
+    """Uma operação mudou: se deixou um evento em aberto, busca agora o que falta (o preço da época, a lista da B3). Roda
+    à parte e espera um pouco, para quem responde já mostrar a quantidade certa; se demorar, termina sozinho."""
+    so = {d["ticker"] for d in carteira.desdobramentos_pendentes(con) if ticker in (None, d["ticker"])}
+    if not so:
+        return
+    caminho = pessoal_db.CAMINHO_PADRAO
+
+    def rodar() -> None:
+        try:
+            with closing(pessoal_db.conectar(caminho)) as outra:
+                conferir_agora(outra, so)
+        except Exception:
+            log.exception("A conferência depois de uma operação falhou")
+    linha = threading.Thread(target=rodar, daemon=True)
+    linha.start()
+    linha.join(espera)

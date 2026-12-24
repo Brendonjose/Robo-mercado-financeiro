@@ -443,6 +443,14 @@ def dispensar_desdobramento(con, ticker: str, data: str) -> None:
     con.commit()
 
 
+def mostrar_desdobramento(con, ticker: str, datas) -> bool:
+    """Desfaz o "Dispensar". `datas`: todas as que o evento já teve."""
+    criar_tabelas(con)
+    n = sum(con.execute("DELETE FROM inv_avisos_dispensados WHERE ticker = ? AND data = ?", (ticker, d)).rowcount for d in datas)
+    con.commit()
+    return n > 0
+
+
 def apagar_operacao(con, id_: int) -> bool:
     """Apaga a operação e devolve o dinheiro à conta, se ela tinha mexido no saldo.
     ValueError se é uma compra e, sem ela, faltariam cotas para uma venda já lançada."""

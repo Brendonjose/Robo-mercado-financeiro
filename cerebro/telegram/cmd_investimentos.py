@@ -14,7 +14,7 @@ from __future__ import annotations
 from contextlib import closing
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira
+from cerebro.investimentos import banco, carteira, desdobramentos
 from comum import pessoal_db
 from comum.dinheiro import brl, centavos, quantidade, quantidade_br
 
@@ -30,6 +30,13 @@ def _con():
 
 def _frase(e: ValueError) -> str:
     return f"{str(e).rstrip('.')[:1].upper()}{str(e).rstrip('.')[1:]}."
+
+
+def _linha_quantidade(con, ticker: str | None = None, compra: int | None = None) -> str:
+    """O que pode estar errado na quantidade: um evento em aberto, ou a compra recém-lançada parecer as cotas de um já lançado."""
+    frases = [desdobramentos.compras_parecidas(a) for a in carteira.automaticos(con, ticker)
+              if compra and any(o["id"] == compra for o in a["parecidas"])] + [desdobramentos.em_aberto(con, ticker)]
+    return "".join(f"\n⚠️ {f}" for f in frases if f)
 
 
 def _separar_ativo(con, args: list[str]) -> list[str]:
@@ -76,9 +83,11 @@ def _operacao(args: list[str], operacao: str) -> str:
                                            corretora=corretora, origem="telegram", conta_id=conta_id)
         except ValueError as e:
             return f"Não gravei: {str(e).rstrip('.')}."
+        t = banco.codigo_do_ativo(con, ticker)
+        desdobramentos.rever(con, t)
         saldo = _linha_saldo(con, conta_id)
         pos = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
-        t = banco.codigo_do_ativo(con, ticker)
+        em_duvida = _linha_quantidade(con, t, id_)
     p = pos.get(t)
     linha_pos = ""
     if p is not None:
@@ -87,7 +96,7 @@ def _operacao(args: list[str], operacao: str) -> str:
         if operacao == "venda":
             linha_pos += f"\nLucro realizado no ativo: {brl(p.lucro_realizado, sinal=True)}"
     return (f"✅ {operacao.capitalize()} nº {id_}: {quantidade_br(q)} {t} a {brl(preco)} = {brl(round(q * preco))}"
-            f"{' (' + corretora + ')' if corretora else ''}{linha_pos}{saldo}\nPara apagar: /desfazerinv {id_}")
+            f"{' (' + corretora + ')' if corretora else ''}{linha_pos}{em_duvida}{saldo}\nPara apagar: /desfazerinv {id_}")
 
 
 def texto_compra(args: list[str]) -> str:
@@ -134,7 +143,7 @@ def texto_provento(args: list[str]) -> str:
 def texto_carteira(args: list[str] | None = None) -> str:
     with _con() as con:
         pos = carteira.calcular(con)
-        p12 = carteira.proventos_12m(con)
+        p12, em_duvida = carteira.proventos_12m(con), _linha_quantidade(con)
     if not pos:
         return "Carteira vazia. Lance com /compra BBAS3 10 25,50 ou importe a planilha no site."
     tot = carteira.totais(pos)
@@ -151,7 +160,7 @@ def texto_carteira(args: list[str] | None = None) -> str:
     datas = sorted(p.data_cotacao for p in pos if p.data_cotacao)
     if datas:
         linhas.append(f"Cotação mais antiga: {datas[0][8:10]}/{datas[0][5:7]}")
-    return "\n".join(linhas)
+    return "\n".join(linhas) + em_duvida
 
 
 def texto_proventos(args: list[str] | None = None) -> str:
@@ -178,11 +187,15 @@ def texto_desfazer(args: list[str]) -> str:
         return "Número inválido. Use: /desfazerinv 12 (operação) ou /desfazerinv p7 (provento)"
     try:
         with _con() as con:
+            r = None if provento else con.execute("SELECT ticker FROM inv_operacoes WHERE id = ?", (int(alvo),)).fetchone()
             ok = (banco.apagar_provento if provento else banco.apagar_operacao)(con, int(alvo))
+            if r is not None:
+                desdobramentos.rever(con, r["ticker"])
+            em_duvida = _linha_quantidade(con, r["ticker"]) if r is not None else ""
     except ValueError as e:
         return str(e)
     nome = "Provento" if provento else "Operação"
-    return f"🗑️ {nome} nº {alvo} apagado(a)." if ok else f"{nome} nº {alvo} não existe."
+    return f"🗑️ {nome} nº {alvo} apagado(a).{em_duvida}" if ok else f"{nome} nº {alvo} não existe."
 
 
 def registrar(app, protegido) -> None:

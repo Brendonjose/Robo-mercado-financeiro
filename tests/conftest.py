@@ -57,7 +57,7 @@ def _barrar(evento: str, dados: tuple) -> None:
 sys.addaudithook(_barrar)
 
 from cerebro.coleta import cotahist
-from cerebro.investimentos import cotacoes
+from cerebro.investimentos import cotacoes, desdobramentos
 from cerebro.longo_prazo import ia, selo
 
 
@@ -114,6 +114,7 @@ def linhas_encerradas(acabou: threading.Event, segundos: float = 10):
 def sem_yahoo(monkeypatch, sem_dados_de_verdade):
     """As linhas acabam antes de o monkeypatch desfazer as trocas e antes da conferência das pastas de verdade."""
     monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda tickers: {})
+    monkeypatch.setattr(desdobramentos, "conferir_agora", lambda con, so=None: None)     # histórico e lista da B3
     atualizador = AtualizadorDeTeste()
     monkeypatch.setattr(cotacoes, "atualizador", atualizador)
     with linhas_encerradas(atualizador.acabou):

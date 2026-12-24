@@ -177,7 +177,8 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         posicoes = [x for x in todas if x.quantidade > 0]
         escolhido = next((x for x in todas if x.ticker == ativo.strip().upper()), None)
         pendentes = carteira.desdobramentos_pendentes(con)
-        automaticos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con) if not a["visto_em"]]
+        automaticos = [{**a, "texto": com_valores(desdobramentos.texto(a))} for a in carteira.automaticos(con)
+                       if not a["visto_em"] or a["novidade_em"] > a["visto_em"]]
         ctx = {
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
@@ -200,12 +201,6 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         "a_vista": LINHAS_A_VISTA, "tipos_ativo": banco.TIPOS_ATIVO, "tipos_provento": banco.TIPOS_PROVENTO,
         "corretoras": banco.CORRETORAS, "nota_previsto": dados.NOTA_PREVISTO,
         "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]}, status_code=422 if forms else 200)
-
-
-def _conferir_de_novo(con, ticker: str) -> None:
-    """A operação pode ter tirado ou criado a dúvida sobre um desdobramento. Em segundo plano: a resposta não espera."""
-    if any(d["ticker"] == ticker for d in carteira.desdobramentos_pendentes(con)):
-        cotacoes.atualizador.garantir()
 
 
 def _sobre_o_saldo(conta: dict | None) -> str:
@@ -235,7 +230,7 @@ def nova_operacao(request: Request, campos: Campos):
                                            corretora=campos.get("corretora"), origem="site",
                                            tipo=filtros.escolha(campos.get("tipo"), banco.TIPOS_ATIVO, ""),
                                            conta_id=conta["id"] if conta else None)
-            _conferir_de_novo(con, banco.codigo_do_ativo(con, ticker))
+            desdobramentos.rever(con, banco.codigo_do_ativo(con, ticker))
     except ErroCampo as e:
         return _recusado(request, "operacao", campos, e)
     return _gravado(campos, f"{operacao.capitalize()} de {ticker.strip().upper()} gravada (nº {id_}).{_sobre_o_saldo(conta)}")
@@ -296,14 +291,32 @@ def cotacao_manual(request: Request, campos: Campos):
 def dispensar_desdobramento(campos: Campos):
     ticker, dia = campos.get("ticker", ""), campos.get("data", "")
     with _con() as con:
-        if not any(d["ticker"] == ticker and dia in d["datas"] for d in carteira.desdobramentos_pendentes(con)):
+        d = next((d for d in carteira.desdobramentos_pendentes(con) if d["ticker"] == ticker and dia in d["datas"]), None)
+        if d is None:
             return _gravado(campos, "Esse aviso já não estava mais aberto.")
-        banco.dispensar_desdobramento(con, ticker, dia)
-    return _gravado(campos, f"Aviso de {ticker} dispensado. A carteira não mudou.")
+        banco.dispensar_desdobramento(con, ticker, d["data"])
+    return _gravado(campos, f"Aviso dispensado. O evento fica fora da conta, e {ticker} continua com {cotas(d['hoje'])}. Para voltar atrás, "
+                    f"toque em {'Refazer' if d['suspenso'] else 'Mostrar o aviso'} em Compras e vendas.")
+
+
+@router.post("/investimentos/desdobramento/mostrar")
+def mostrar_desdobramento(campos: Campos):
+    """Desfaz o "Dispensar"."""
+    ticker, dia = campos.get("ticker", ""), campos.get("data", "")
+    with _con() as con:
+        d = next((d for d in carteira.dispensados(con) if d["ticker"] == ticker and dia in d["datas"]), None)
+        if d is None or not banco.mostrar_desdobramento(con, ticker, d["datas"]):
+            return _volta("/investimentos/lancamentos", "Esse aviso já não estava dispensado.", erro=True)
+    return _volta("/investimentos", f"O aviso de {ticker} voltou.")
 
 
 def _numeros(texto: str) -> list[int]:
     return [int(x) for x in texto.split(",") if x.isascii() and x.isdigit() and len(x) < 10]
+
+
+def _visto(campos: Campos) -> tuple[str, str]:
+    """As quantidades que a tela mostrava ao lado do botão."""
+    return campos.get("hoje", ""), campos.get("ficaria", "")
 
 
 @router.post("/investimentos/desdobramento/lancar")
@@ -311,7 +324,7 @@ def lancar_desdobramento(campos: Campos):
     """O "Lançar" do aviso: a pessoa conferiu e confirma."""
     try:
         with _con() as con:
-            d = desdobramentos.confirmar(con, campos.get("ticker", ""), campos.get("data", ""))
+            d = desdobramentos.confirmar(con, campos.get("ticker", ""), campos.get("data", ""), _visto(campos))
     except ValueError as e:
         return _gravado(campos, str(e), erro=True)
     if d is None:
@@ -332,7 +345,7 @@ def mudar_desdobramento(acao: str, campos: Campos):
     """Desfazer ou refazer um lançamento automático. Volta para a tela de onde veio."""
     volta = (lambda aviso, erro=False: _volta("/investimentos/lancamentos", aviso, erro)) if campos.get("tela") == "lancamentos" \
         else (lambda aviso, erro=False: _gravado(campos, aviso, erro))
-    funcao = {"desfazer": desdobramentos.desfazer, "refazer": desdobramentos.refazer}.get(acao)
+    funcao = {"desfazer": desdobramentos.desfazer, "refazer": lambda con, n: desdobramentos.refazer(con, n, _visto(campos))}.get(acao)
     numeros = _numeros(campos.get("id", ""))
     try:
         with _con() as con:
@@ -341,8 +354,10 @@ def mudar_desdobramento(acao: str, campos: Campos):
         return volta(str(e), True)
     if r is None:
         return volta("Esse lançamento automático já tinha mudado. Confira a lista.", True)
+    if acao == "refazer" and r["suspenso"]:
+        return volta(f"Há uma dúvida sobre este evento, e {r['ticker']} continua com {cotas(r['hoje'])}. Veja o aviso em Investimentos.")
     if acao == "refazer":
-        return volta(f"{carteira.NOMES_ESPECIE[r['especie']]} de {r['ticker']} lançado de novo.")
+        return volta(f"Lançado de novo. {r['ticker']} foi de {cotas(r['hoje'])} para {cotas(r['ficaria'])}.")
     return volta(f"Desfeito. A quantidade de {r['ticker']} voltou a ser a de antes, e o site não lança esse evento de novo. "
                  "Se mudar de ideia, use Refazer em Compras e vendas.")
 
@@ -377,7 +392,7 @@ def apagar_operacao(id_: int):
             r = con.execute("SELECT ticker FROM inv_operacoes WHERE id = ?", (id_,)).fetchone()
             ok = banco.apagar_operacao(con, id_)
             if ok:
-                _conferir_de_novo(con, r["ticker"])
+                desdobramentos.rever(con, r["ticker"])
     except ValueError as e:
         return _volta("/investimentos/lancamentos", str(e), erro=True)
     return _volta("/investimentos/lancamentos", f"Operação nº {id_} apagada." if ok
@@ -429,6 +444,8 @@ async def importar(fonte: str, arquivo: UploadFile = File(...)):
                 rel = importar_b3(con, caminho)
                 texto = texto_b3(rel)
                 houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+            desdobramentos.rever(con)
+            texto += "".join(f" {frase}" for a in carteira.automaticos(con) if (frase := desdobramentos.compras_parecidas(a)) and a["visto_em"])
             if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
                 texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
     finally:

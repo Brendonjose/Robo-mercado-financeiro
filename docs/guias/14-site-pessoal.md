@@ -158,9 +158,13 @@ Não precisa fazer nada. Logo depois de importar a planilha, o site busca os pre
   aqui, porque a B3 só mostra a mais recente. O aviso mostra
   quantas cotas você tem e com quantas ficaria. Confira na corretora e toque em **Lançar**, ou em **Dispensar**.
 - Se depois você importar ou lançar algo que traga dúvida, o site tira da conta o que tinha lançado, mostra o aviso
-  amarelo e manda uma mensagem. A quantidade só muda de novo quando a dúvida acaba ou quando você toca em **Lançar**.
+  amarelo e manda uma mensagem. Enquanto houver um aviso desses, o Início, os Dividendos, os Relatórios, o Longo prazo e o
+  Telegram também lembram que a quantidade pode estar errada. A quantidade só muda de novo quando a dúvida acaba ou quando você toca em **Lançar**.
 - Se o preço de um ativo mudar demais de um dia para o outro e ninguém confirmar o motivo, aparece uma linha dizendo que
   pode ser um desdobramento.
+- Uma compra comum feita depois do evento não tira nada da conta. Se ela tiver a mesma quantidade das cotas novas, o aviso
+  cita a compra: se for a própria bonificação, toque em **Desfazer**.
+- Tocou em **Dispensar** sem querer? Em **Ver compras e vendas**, toque em **Mostrar o aviso** ou em **Refazer**.
 - As fotos do patrimônio tiradas antes de um lançamento continuam como estavam.
 - Se você lançar as cotas à mão, ou se a sua planilha trouxer a mesma bonificação, vale o seu lançamento, sem contar duas vezes.
 - A fração de cota que sobra costuma ser paga em dinheiro semanas depois. O site avisa, mas não lança esse valor.

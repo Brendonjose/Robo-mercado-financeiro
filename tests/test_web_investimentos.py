@@ -441,7 +441,7 @@ def test_automatico_aparece_uma_vez_e_da_para_desfazer(site, con):  # noqa: F811
     assert carteira.calcular(con)[0].quantidade == 100
     assert "Desdobramento de" not in _texto(site.get("/investimentos").text)
     assert "já tinha mudado" in _texto(site.post("/investimentos/desdobramento/desfazer", data={"id": str(numero)}).text)
-    site.post("/investimentos/desdobramento/refazer", data={"id": str(numero), "tela": "lancamentos"})
+    site.post("/investimentos/desdobramento/refazer", data={"id": str(numero), "tela": "lancamentos", "hoje": "100.0", "ficaria": "200.0"})
     assert carteira.calcular(con)[0].quantidade == 200
 
 
@@ -482,7 +482,10 @@ def test_lancar_pelo_aviso_com_um_toque(site, con):  # noqa: F811
     _evento(con, "ALFA3", "2026-05-12", 0.1, "desdobramento")
     html = site.get("/investimentos?p=30d").text
     assert "Hoje você tem 100; se tocar em Lançar, fica com 10." in _texto(html) and "Lançar ALFA3, de 100 para 10" in html
-    r = site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12", "volta": "p=30d"})
+    r = site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12", "volta": "p=30d", "hoje": "9.0", "ficaria": "1.0"})
+    assert "mudaram desde que a página foi aberta" in _texto(r.text) and carteira.calcular(con)[0].quantidade == 100
+    campos = dict(re.findall(r'name="(hoje|ficaria)" value="([^"]+)"', html))
+    r = site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12", "volta": "p=30d", **campos})
     assert "ALFA3 foi de 100 para 10" in _texto(r.text) and "Grupamento de" not in _texto(r.text) and 'id="automaticos"' not in r.text
     assert "Confirmado por você" in site.get("/investimentos/lancamentos?p=tudo").text
     assert "já não estava" in _texto(site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12"}).text)
@@ -491,13 +494,39 @@ def test_lancar_pelo_aviso_com_um_toque(site, con):  # noqa: F811
 
 def test_aviso_do_que_saiu_da_conta(site, con, monkeypatch):  # noqa: F811
     pedidos = []
-    monkeypatch.setattr(cotacoes.atualizador, "garantir", lambda: pedidos.append(1))
+    monkeypatch.setattr(desdobramentos, "rever", lambda con, ticker=None: pedidos.append(ticker))
     _investir(con)
     _automatico(con)
-    site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "100", "preco": "0,01", "data": "2026-05-13"})
-    t = _texto(site.get("/investimentos").text)
-    assert "tirou da conta, porque surgiu uma dúvida" in t and "fica com 300" in t and "Faltam" not in t and carteira.calcular(con)[0].quantidade == 200
-    assert pedidos == [1]               # confere de novo em segundo plano
+    site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "50", "preco": "20,00", "data": "2026-02-13"})
+    html = site.get("/investimentos").text
+    t = _texto(html)
+    assert "tirou da conta, porque surgiu uma dúvida" in t and "fica com 300" in t and "Faltam" not in t and "Dispensar deixa em 150" in t
+    assert pedidos == ["ALFA3"]
+    for tela in ("/", "/dividendos", "/longo-prazo", "/relatorios"):
+        assert "A quantidade de ALFA3 pode estar errada" in _texto(site.get(tela).text), tela
+    r = site.post("/investimentos/desdobramento/dispensar", data={"ticker": "ALFA3", "data": "2026-05-12"})
+    assert "ALFA3 continua com 150" in _texto(r.text) and "Refazer" in _texto(r.text)
+    assert "pode estar errada" not in _texto(site.get("/").text)
+
+
+def test_dispensado_pode_voltar(site, con):  # noqa: F811
+    _investir(con)
+    _evento(con, "ALFA3", "2026-05-12", 2, "desdobramento")
+    dados = {"ticker": "ALFA3", "data": "2026-05-12"}
+    assert "Mostrar o aviso" in _texto(site.post("/investimentos/desdobramento/dispensar", data=dados).text)
+    assert "Aviso dispensado" in _texto(_bloco(site.get("/investimentos/lancamentos?p=tudo").text, "operacoes"))
+    assert "Desdobramento de ALFA3" in _texto(site.post("/investimentos/desdobramento/mostrar", data=dados).text)
+    assert site.post("/investimentos/desdobramento/mostrar", data={}).status_code == 200
+
+
+def test_compra_parecida_depois_do_entendi(site, con):  # noqa: F811
+    _investir(con)
+    _automatico(con)
+    con.execute("UPDATE inv_desdobramentos SET visto_em = '2026-05-13T10:00:00'")
+    con.commit()
+    assert 'id="automaticos"' not in site.get("/investimentos").text
+    site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "100", "preco": "10,00", "data": "2026-05-14"})
+    assert "uma compra de 100 em 14/05" in _texto(site.get("/investimentos").text) and carteira.calcular(con)[0].quantidade == 300
 
 
 def test_preco_que_saltou_ganha_uma_linha(site, con):  # noqa: F811

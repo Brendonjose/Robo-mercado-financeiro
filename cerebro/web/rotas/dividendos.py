@@ -9,7 +9,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira, dividendos
+from cerebro.investimentos import banco, carteira, desdobramentos, dividendos
 from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.web import filtros
 from cerebro.web.base import templates
@@ -55,7 +55,8 @@ def pagina(request: Request, ano: str = "", mes: str = "", tipo: str = "", ativo
         itens = dados.itens_do_mes(con, escolhido, hoje, filtro)
         anos = [int(a["ano"]) for a in dividendos.por_ano(con, hoje)]
         ctx = {"este_ano": dividendos.ano(con, hoje.year, hoje), "proximo_ano": dividendos.ano(con, hoje.year + 1, hoje),
-               "em_12m": carteira.proventos_12m(con, hoje), "provento_antigo": provento_antigo(con, hoje)}
+               "em_12m": carteira.proventos_12m(con, hoje), "provento_antigo": provento_antigo(con, hoje),
+               "em_aberto": desdobramentos.em_aberto(con)}
     tipos_presentes = {*lancados.values(), *(x.tipo for x in posicoes)}
     antes, depois = fin.somar_meses(escolhido, -1), fin.somar_meses(escolhido, 1)
     return templates.TemplateResponse(request, "dividendos.html", {

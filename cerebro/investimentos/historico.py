@@ -89,15 +89,17 @@ def _atualizar_ativo(con, ticker: str, primeira_compra: str, buscar: Busca) -> N
             + [(ticker, d, "desdobramento", v) for d, v in r["desdobramentos"]])
 
 
-def atualizar(con, buscar: Busca | None = None) -> dict:
+def atualizar(con, buscar: Busca | None = None, so: set[str] | None = None) -> dict:
     """Atualiza o histórico de todos os ativos já comprados (inclusive os vendidos, que entram
-    na evolução); renda fixa não tem preço na bolsa. Devolve {"ok": n, "falhas": [tickers]}."""
+    na evolução); renda fixa não tem preço na bolsa. `so`: apenas estes. Devolve {"ok": n, "falhas": [tickers]}."""
     banco.criar_tabelas(con)
     ativos = con.execute(
         "SELECT o.ticker, MIN(o.data) FROM inv_operacoes o LEFT JOIN inv_ativos a USING (ticker) "
         "WHERE COALESCE(a.tipo, '') <> 'Renda fixa' GROUP BY o.ticker ORDER BY o.ticker").fetchall()
     ok, falhas = 0, []
     for ticker, primeira_compra in ativos:
+        if so is not None and ticker not in so:
+            continue
         try:
             _atualizar_ativo(con, ticker, primeira_compra, buscar or buscar_yahoo)
             ok += 1

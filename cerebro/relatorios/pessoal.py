@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from cerebro.financas import apagar, banco as fin, gastos
 from cerebro.financas import resumo as res_fin
 from cerebro.investimentos import banco as inv
-from cerebro.investimentos import carteira, dividendos, evolucao
+from cerebro.investimentos import carteira, desdobramentos, dividendos, evolucao
 from comum.datas import data_br, mes_e_ano
 from comum.dinheiro import brl
 
@@ -104,6 +104,8 @@ def _notas(con, p: dict, r: dict, posicoes, previstos) -> list[str]:
         primeira = next(iter(evolucao.total(con, None, None)), None)
         desde = f": o site guarda esses números desde {data_br(primeira['data'])}" if primeira and primeira["data"] > p["ate"] else ""
         notas.append(f"{' e '.join(faltam).capitalize()} não {'têm' if len(faltam) > 1 else 'tem'} registro em {dia}{desde}.")
+    if em_aberto := desdobramentos.em_aberto(con, ate=p["data_carteira"]):
+        notas.append(em_aberto)
     sem_preco = _sem_preco(posicoes)
     if sem_preco:
         notas.append(f"Sem preço de mercado em {dia}, vale o preço pago: {', '.join(sem_preco)}.")
