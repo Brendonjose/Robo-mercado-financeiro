@@ -197,7 +197,9 @@ def frase_da_entrega(con: sqlite3.Connection, mes: str, momento: datetime) -> st
     """Quando o relatório do mês sai, ou por que não sai mais."""
     sai = entrega(con, mes)
     if _feito(con, mes, "relatorio"):
-        return f"O relatório de {mes_e_ano(mes)} já foi enviado; o pedido novo fica guardado."
+        rel, pedido = ler_relatorio(con, mes), objetivo.atual(con, mes)
+        novo = rel and pedido and asdict(pedido) != rel["objetivo"]
+        return f"O relatório de {mes_e_ano(mes)} já foi enviado{'; o pedido novo fica guardado' if novo else ''}."
     if sai is None:
         return "Neste mês o relatório só sai se você fizer um pedido com /objetivo."
     if momento.date() > _prazo_final(mes, sai):

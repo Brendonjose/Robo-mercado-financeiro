@@ -637,6 +637,11 @@ def test_fato_com_resumo_e_peso(site, cheio, con_m, peso, palavra, classe):  # n
     com, sem = re.findall(r"<li>.*?</li>", _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "fatos"), re.S)
     assert all(x in _texto(com) for x in ("A empresa comprou uma usina. A dívida deve subir.", palavra, FEITO_POR_IA))
     assert re.search(rf'<span class="situacao {classe}"><svg', com)
+    assert "Texto escrito por IA em 19/12/2026" in _texto(com)
+    con_m.execute("DELETE FROM lp_ia_textos WHERE chave = 'fato:p1'")
+    con_m.commit()
+    com = re.search(r"<li>.*?</li>", _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "fatos"), re.S)[0]
+    assert FEITO_POR_IA in _texto(com) and "IA em" not in _texto(com)
     assert "Aumento de capital" in sem and FEITO_POR_IA not in sem and "situacao" not in sem
 
 
@@ -665,7 +670,7 @@ def test_gasto_e_situacao_da_ia(site, cheio, con_m, monkeypatch, preparar, diz):
     if preparar == "limite":
         ia._anotar_estado(con_m, "limite", ia._mes_atual())
     t = _texto(re.search(r'<div class="rodape-lp">.*?</div>', site.get("/longo-prazo").text, re.S)[0])
-    assert "De onde vêm os dados" in t and "US$ 1,11" in t and "US$ 8 por mês" in t and "5,00" not in t
+    assert "De onde vêm os dados" in t and "Gasto, no máximo, US$ 1,11 em dezembro de 2026" in t and "US$ 8 por mês" in t and "5,00" not in t
     assert all(x in t for x in diz), t
 
 
@@ -705,3 +710,21 @@ def test_texto_da_ia_sai_escapado_e_sem_link(site, cheio, con_m):  # noqa: F811
         assert html.count("&lt;script&gt;alert(1)") == vezes and "<script>alert" not in html, url
         assert not re.search(r'<[^>]*mau\.com', html), url
         assert '<meta name="format-detection" content="telephone=no">' in html, url      # o iPhone faria link de número
+
+
+def test_relatorio_guardado_mostra_os_textos_dele(site, relatorio, cheio, con_m):  # noqa: F811
+    def textos_da_tela():
+        html = site.get("/longo-prazo/relatorio/2026-12").text
+        return html, {b: _texto(_bloco(html, b)) for b in ("compras", "lista", "carteira")}
+    assert FEITO_POR_IA not in _texto(textos_da_tela()[0])
+    semear_ia(con_m)                                            # os de agora não entram no relatório guardado
+    assert FEITO_POR_IA not in _texto(textos_da_tela()[0])
+    comprado = relatorio["compras"][0]["ticker"]
+    outro = next(t for t in relatorio["papeis"] if t != comprado)
+    sujo = '<script>alert(1)</script> https://mau.com'
+    ciclo.guardar_relatorio(cheio, relatorio | {"textos_ia": {comprado: "Texto da comprada.", outro: sujo, "carteira": "Texto da carteira."}})
+    html, blocos = textos_da_tela()
+    assert f"{FEITO_POR_IA} Texto da comprada." in blocos["compras"] and "Texto da comprada." not in blocos["lista"]
+    assert blocos["lista"].count(FEITO_POR_IA) == 1 and "https://mau.com" in blocos["lista"]
+    assert f"{FEITO_POR_IA} Texto da carteira." in blocos["carteira"]
+    assert "<script>alert" not in html and not re.search(r"<[^>]*mau\.com", html) and "telephone=no" in html

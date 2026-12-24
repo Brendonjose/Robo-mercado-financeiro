@@ -103,7 +103,7 @@
   {% call p.bloco('Fatos relevantes', '', 'larga-7 ao-alto', 'fatos') %}
   {% if fatos %}<ul class="acontecimentos">{% for x in fatos %}<li><time datetime="{{ x.data }}">{{ x.data|data }}</time>{% if x.link %}<a href="{{ x.link }}" rel="noopener noreferrer" target="_blank">{{ x.assunto }}<span class="so-leitor"> (abre o documento da CVM)</span></a>{% else %}<b>{{ x.assunto }}</b>{% endif %}{% if x.ia %}{% set cor, icone_, palavra = pesos[x.ia.peso] %}
     <p class="texto-ia">{{ x.ia.resumo }}</p>
-    <p class="fato-peso"><span class="situacao sit-{{ cor }}">{{ icone(icone_) }}{{ palavra }}</span><small>{{ feito_por_ia }}</small></p>{% endif %}</li>{% endfor %}</ul>
+    <p class="fato-peso"><span class="situacao sit-{{ cor }}">{{ icone(icone_) }}{{ palavra }}</span><small>{{ x.ia.rotulo }}</small></p>{% endif %}</li>{% endfor %}</ul>
   {% else %}<p class="frase">Nenhum fato relevante guardado{% if fii %}. Os avisos de fundos imobiliários ainda não são lidos{% endif %}.</p>{% endif %}
   {{ lp.datado(datas.fatos) }}
   {% endcall %}

@@ -3,6 +3,7 @@
 {% import "_campos.html" as f with context %}
 {% import "longo_prazo/_pecas.html" as lp with context %}
 {% block titulo %}Relatório de {{ rel.mes|mes_longo }}{% endblock %}
+{% block cabeca %}<meta name="format-detection" content="telephone=no">{% endblock %}
 {% block conteudo %}
 {{ f.titulo('Relatório de ' ~ rel.mes|mes_longo, '/longo-prazo', 'Longo prazo', 'Como estava em ' ~ rel.feito_em|data ~ '. Os números não mudam depois.') }}
 <p class="acoes acoes-relatorio"><a class="botao" href="/longo-prazo/relatorio/{{ rel.mes }}/pdf">Baixar em PDF</a></p>
@@ -22,7 +23,7 @@
   {% endcall %}
   {% call p.bloco('Quem atendia ao pedido', '', 'larga-7 ao-alto', 'lista') %}{{ lp.lista(rel, decisao, 'relatorio') }}{{ lp.datado(datas.selos) }}{% endcall %}
   {% call p.bloco('Sugestão de compra', '', 'larga-5 ao-alto', 'compras') %}{{ lp.compras(rel, decisao, 'relatorio') }}{% endcall %}
-  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{{ lp.datado(datas.carteira) }}{% endcall %}
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{{ lp.texto_ia(rel, "carteira") }}{{ lp.datado(datas.carteira) }}{% endcall %}
 </div>
 <div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel) }}</div>
 {% endblock %}

@@ -151,14 +151,22 @@ def _motivo(i: dict) -> str:
     return f"{i['nome']}: não está abaixo do preço justo"
 
 
+def so_alertas_novos(antes: dict, agora: dict) -> list[str]:
+    """Os alertas novos, se só eles explicam a queda; vazio se há também uma regra que piorou."""
+    return [] if _regras_que_pioraram(antes, agora) else [a for a in agora["alertas"] if a not in antes["alertas"]]
+
+
+def _regras_que_pioraram(antes: dict, agora: dict) -> list[str]:
+    era = {i["chave"]: i["situacao"] for i in antes["itens"]}
+    return [_motivo(i) for i in agora["itens"]
+            if (i["situacao"] == "reprovou" and era.get(i["chave"]) != "reprovou")
+            or (i["situacao"] == "sem_dado" and era.get(i["chave"]) == "passou")]
+
+
 def _motivos(antes: dict, agora: dict) -> str:
     """O que passou a reprovar, o que passava e ficou sem dado, e os alertas novos.
     Se nada disso explica a queda, tudo o que não passa hoje."""
-    era = {i["chave"]: i["situacao"] for i in antes["itens"]}
-    novos = [_motivo(i) for i in agora["itens"]
-             if (i["situacao"] == "reprovou" and era.get(i["chave"]) != "reprovou")
-             or (i["situacao"] == "sem_dado" and era.get(i["chave"]) == "passou")]
-    novos += [a for a in agora["alertas"] if a not in antes["alertas"]]
+    novos = _regras_que_pioraram(antes, agora) + [a for a in agora["alertas"] if a not in antes["alertas"]]
     if novos:
         return "Motivo: " + "; ".join(novos)
     hoje = [_motivo(i) for i in agora["itens"] if i["situacao"] != "passou"] + list(agora["alertas"])

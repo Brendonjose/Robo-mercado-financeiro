@@ -156,7 +156,7 @@ def test_avisos_da_noite_sao_so_estes(mes):
     assert "Troca de diretor" in avisos[12]
     assert "o selo caiu de Aprovada para" in avisos[14] and "Venda de um terreno" in avisos[14]     # dois num só
     assert "PAPE3: alerta grave novo. Empresa em recuperação judicial" in avisos[22] and "SANE3" not in avisos[22]
-    assert "Assunto de depois da compra" in avisos[26]
+    assert "Assunto de depois da compra" in avisos[26] and "PAPE3" not in avisos[26]     # o selo caiu só pelo alerta do dia 22
     tudo = "\n".join(avisos.values())
     assert "Fechamento de lojas" not in tudo and "Assunto de antes" not in tudo
 

@@ -500,7 +500,7 @@ def _resumir(con: sqlite3.Connection, fato: dict, cliente, baixar: Baixar | None
     protocolo = fato["protocolo"]
     chave = f"fato:{protocolo}"
     if pronto := resumo_do_fato(con, protocolo):
-        return pronto
+        return {"resumo": pronto["resumo"], "peso": pronto["peso"]}
     antes = con.execute("SELECT ciclos, volta, documento FROM lp_ia_tentativas WHERE protocolo = ?", (protocolo,)).fetchone()
     parado = antes and (antes["ciclos"] >= CICLOS_MAX or (antes["volta"] or "") > dia.isoformat())
     if parado or con.execute("SELECT 1 FROM lp_ia_textos WHERE chave = ? AND texto = ''", (chave,)).fetchone():
@@ -738,6 +738,7 @@ def texto_guardado(con: sqlite3.Connection, chave: str) -> dict | None:
 
 
 def resumo_do_fato(con: sqlite3.Connection, protocolo: str) -> dict | None:
-    """{"resumo", "peso": favor | contra | neutro} já guardado, ou None."""
-    linha = con.execute("SELECT resumo, peso FROM lp_fatos WHERE protocolo = ? AND resumo IS NOT NULL", (protocolo,)).fetchone()
+    """{"resumo", "peso": favor | contra | neutro, "criado_em": None se não se sabe} já guardado, ou None."""
+    linha = con.execute("SELECT resumo, peso, criado_em FROM lp_fatos LEFT JOIN lp_ia_textos ON chave = 'fato:' || protocolo "
+                        "WHERE protocolo = ? AND resumo IS NOT NULL", (protocolo,)).fetchone()
     return dict(linha) if linha else None

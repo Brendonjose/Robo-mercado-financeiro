@@ -1,7 +1,7 @@
 """Avisos do meio do mês: no máximo um por dia, e só do que importa (desenho, seção 3.4).
 
 - alerta grave novo em papel da carteira ou da lista do mês;
-- selo que caiu e ficou assim por 3 pregões seguidos (carteira e lista);
+- selo que caiu e ficou assim por 3 pregões seguidos (carteira e lista), menos quando o único motivo é um alerta já avisado;
 - fato relevante novo de empresa da carteira;
 - fonte de dados que falha há 3 dias (config/longo_prazo.yaml, seção rotina).
 
@@ -39,6 +39,7 @@ class Novidade:
     chave: str
     quem: str
     texto: str
+    causas: tuple[str, ...] = ()        # chaves dos alertas, quando só eles explicam a queda do selo
 
 
 def criar_tabelas(con_pessoal: sqlite3.Connection) -> None:
@@ -107,7 +108,8 @@ def _queda(ticker: str, historia: list[dict], desde: str) -> list[Novidade]:
     nomes = analise.NOME_NIVEL
     return [Novidade(f"selo:{ticker}:{agora['nivel']}", ticker,
                      f"{ticker}: o selo caiu de {nomes[antes['nivel']]} para {nomes[agora['nivel']]} e ficou {assim} "
-                     f"por {PREGOES_CAIDO} pregões. {analise._motivos(antes, agora)}.")]
+                     f"por {PREGOES_CAIDO} pregões. {analise._motivos(antes, agora)}.",
+                     tuple(f"alerta:{ticker}:{a}" for a in analise.so_alertas_novos(antes, agora)))]
 
 
 # ---------- fatos e fontes ----------
@@ -150,7 +152,11 @@ def _novidades(con: sqlite3.Connection, con_pessoal: sqlite3.Connection, hoje: d
         historia = _historia(con, ticker, hoje)
         alertas += _alertas_novos(ticker, historia, desde)
         quedas += _queda(ticker, historia, desde)
-    novas = [n for n in alertas + quedas if ditos.get(n.chave, "") < repetir_antes]
+
+    def recente(chave: str) -> bool:
+        return ditos.get(chave, "") >= repetir_antes
+    novas = [n for n in alertas + quedas
+             if not recente(n.chave) and not (n.causas and all(map(recente, n.causas)))]
     if FATOS_CONHECIDOS in ditos:                   # na primeira noite, todos são antigos
         desde = _dias_antes(hoje, periodos["dias_fato_novo"])
         novas += [n for n in _fatos(con, desde, hoje, da_carteira or ()) if n.chave not in ditos]

@@ -335,6 +335,17 @@ def test_objetivo_depois_do_relatorio_diz_que_ja_saiu(con, janeiro):  # noqa: F8
     assert "já foi enviado" in tocar(ate("fim"), "Confirmar").texto
 
 
+def test_resumo_depois_do_relatorio_so_fala_de_pedido_novo_se_houver(con, con_m, janeiro):  # noqa: F811
+    objetivo.gravar(con, JANEIRO)
+    ciclo.guardar_relatorio(con, ciclo.montar_relatorio(con, con_m, janeiro["agora"].date(), "2027-01"))
+    ciclo.anotar(con, "2027-01", "relatorio", datetime(2027, 1, 20, 19, tzinfo=FUSO))
+    janeiro["agora"] = datetime(2027, 1, 21, 10, tzinfo=FUSO)
+    texto = cmd.texto_resumo()
+    assert "O relatório de janeiro de 2027 já foi enviado." in texto and "pedido novo" not in texto
+    objetivo.gravar(con, replace(JANEIRO, pl_max=9.0))
+    assert "já foi enviado; o pedido novo fica guardado." in cmd.texto_resumo()
+
+
 def test_resumo_longoprazo(con):  # noqa: F811
     texto = cmd.texto_resumo()
     assert "/objetivo" in texto and "0,8% ao mês" in texto and "TAEE11" in texto and len(texto) <= 4000

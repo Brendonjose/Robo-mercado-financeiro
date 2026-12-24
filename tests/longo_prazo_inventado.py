@@ -112,6 +112,7 @@ def semear_ia(con) -> None:
     gravar_texto_ia(con, "empresa:ALFA3", TEXTO_IA, selo="aprovada")
     gravar_texto_ia(con, "carteira", {"texto": CARTEIRA_IA})
     con.execute("UPDATE lp_fatos SET resumo = 'A empresa comprou uma usina. A dívida deve subir.', peso = 'contra' WHERE protocolo = 'p1'")
+    gravar_texto_ia(con, "fato:p1", {"resumo": "A empresa comprou uma usina. A dívida deve subir.", "peso": "contra"}, dia="2026-12-19")
     con.executemany("INSERT INTO lp_ia_uso (quando, mes, assunto, lidos, escritos, custo) VALUES (?, ?, 'carteira', 1, 1, ?)",
                     [("2026-12-20", "2026-12", 1.0), ("2026-12-21", "2026-12", 0.114), ("2026-11-20", "2026-11", 5.0)])
     con.commit()

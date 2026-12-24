@@ -665,7 +665,10 @@ def test_leitura_para_o_site_nunca_chama_a_ia(con):
     ia.resumir_fato(con, f, Cliente(resposta(FATO)), lambda u: PDF)
     ia.explicar_empresa(con, ENERGIA, Cliente(resposta({**EMPRESA, "pontos_fortes": ["Paga bem."]})))
     ia.explicar_carteira(con, analise(), Cliente(resposta({"texto": "Está concentrada."})))
-    assert ia.resumo_do_fato(con, "1") == FATO
+    lido = ia.resumo_do_fato(con, "1")
+    assert {c: lido[c] for c in FATO} == FATO and len(lido["criado_em"]) >= 19
+    con.execute("DELETE FROM lp_ia_textos WHERE chave = 'fato:1'")                      # resumo sem data guardada
+    assert ia.resumo_do_fato(con, "1") == {**FATO, "criado_em": None}
     lido = ia.texto_guardado(con, "empresa:AAAA3")
     assert lido["texto"]["empresa"] == EMPRESA["empresa"] and len(lido["criado_em"]) >= 19
     assert ia.texto_guardado(con, "carteira")["texto"] == "Está concentrada."

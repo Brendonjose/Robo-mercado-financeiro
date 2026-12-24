@@ -105,10 +105,18 @@ def _texto_da_ia(con_m, chave: str, hoje: date) -> dict | None:
     return {"texto": guardado["texto"], "data": _datado(f"{textos.FEITO_POR_IA} em {data_br(dia)}", dia, hoje)}
 
 
+def _resumo_da_ia(con_m, protocolo: str) -> dict | None:
+    resumo = ia.resumo_do_fato(con_m, protocolo)
+    if not resumo:
+        return None
+    quando = f" em {data_br(resumo['criado_em'][:10])}" if resumo["criado_em"] else ""
+    return resumo | {"rotulo": textos.FEITO_POR_IA + quando}
+
+
 def _uso_da_ia(con_m, hoje: date) -> str:
     gasto, limite = ia.gasto_do_mes(con_m, hoje.isoformat()[:7]), carregar_limites()["ia"]["gasto_mes_max"]
-    return (f"Os textos escritos por IA {SITUACOES_IA[ia.estado(con_m)]}. Gasto em {mes_e_ano(hoje.isoformat()[:7])}: "
-            f"US$ {_numero(gasto)}, com limite de US$ {_curto(limite)} por mês.")
+    return (f"Os textos escritos por IA {SITUACOES_IA[ia.estado(con_m)]}. Gasto, no máximo, US$ {_numero(gasto)} em "
+            f"{mes_e_ano(hoje.isoformat()[:7])}. O limite é de US$ {_curto(limite)} por mês.")
 
 
 # ---------------------------------------------------------------- selo
@@ -424,7 +432,7 @@ def _fatos(con_m, cnpj: str | None) -> list[dict]:
     if not cnpj:
         return []
     return [{"data": f["data"], "assunto": f["assunto"] or "Sem assunto informado", "link": link_da_cvm(f["link"]),
-             "ia": ia.resumo_do_fato(con_m, f["protocolo"])}
+             "ia": _resumo_da_ia(con_m, f["protocolo"])}
             for f in con_m.execute("SELECT protocolo, data, assunto, link FROM lp_fatos WHERE cnpj = ? ORDER BY data DESC, protocolo DESC "
                                    "LIMIT ?", (cnpj, MAX_FATOS))]
 

@@ -439,6 +439,33 @@ def test_alerta_novo_avisa_uma_vez(con):
     assert avisar(con, amanha) == []
 
 
+REPROVOU = [{"chave": "roe", "nome": "Rentabilidade (ROE)", "valor": "5%", "limite": "mínimo 12%", "situacao": "reprovou"}]
+
+
+@pytest.mark.parametrize("itens, dito_ha, avisos", [
+    ((), 2, 0),                     # só o alerta, que ele já leu
+    (REPROVOU, 2, 1),               # há outro motivo
+    ((), 31, 1),                    # o alerta foi dito há mais de 30 dias
+    ((), None, 1)])                 # o alerta não foi dito
+def test_selo_que_caiu_so_pelo_alerta_ja_avisado_nao_repete(con, itens, dito_ha, avisos):
+    alerta = "Empresa em recuperação judicial"
+    serie(con, "AAAA3", "aprovada", "aprovada", fim=HOJE - timedelta(days=3))
+    for n in range(3):
+        gravar_selo(con, "AAAA3", (HOJE - timedelta(days=n)).isoformat(), "atencao", [alerta], itens=itens)
+    p = pessoal_db.conectar()
+    avisos_mes.criar_tabelas(p)
+    with p:                         # o próprio alerta não sai de novo hoje
+        p.execute("INSERT INTO lp_avisos VALUES ('outro', '2026-12-01')")
+        if dito_ha:
+            p.execute("INSERT INTO lp_avisos VALUES (?, ?)", (f"alerta:AAAA3:{alerta}", (HOJE - timedelta(days=dito_ha)).isoformat()))
+    p.close()
+    assert "".join(avisar(con)).count("o selo caiu de Aprovada para Atenção") == avisos
+    if not avisos:                  # e não volta nas noites seguintes, enquanto nada mais mudar
+        amanha = HOJE + timedelta(days=1)
+        gravar_selo(con, "AAAA3", amanha.isoformat(), "atencao", [alerta])
+        assert avisar(con, amanha) == []
+
+
 def test_alerta_da_lista_avisa_e_de_fora_nao(con):
     for t in ("AAAA3", "BBBB3", "CCCC3"):
         gravar_selo(con, t, "2026-12-22", "quase")
@@ -671,7 +698,7 @@ def _periodos(tmp_path, **troca):
     return mercado.carregar_periodos(tmp_path)
 
 
-def test_periodos_do_arquivo_de_verdade():
+def test_periodos_do_arquivo():
     assert mercado.carregar_periodos() == PADRAO
 
 
