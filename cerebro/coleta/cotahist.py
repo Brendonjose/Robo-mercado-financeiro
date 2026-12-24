@@ -18,16 +18,16 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 import zipfile
 from datetime import date, timedelta
-from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
 
 from comum.config import RAIZ
-from comum.rede import baixar, baixar_para_arquivo
+from comum.rede import ErroDownload, baixar, baixar_para_arquivo
 
 log = logging.getLogger("coleta.cotahist")
 
@@ -39,7 +39,8 @@ PASTA_TEMP = RAIZ / "data" / "temp"
 ANO_INICIAL = 2010
 DIAS_FIIS = 130         # dias corridos na primeira carga: cerca de 90 pregões
 
-DIAS_ESPECIAL = 45      # dias corridos na primeira carga: cobre com folga o prazo de uma operação
+DIAS_ESPECIAL = 45      # dias corridos: cobre com folga o prazo de uma operação
+ESPERA_COM_PRESSA = 20  # segundos sem resposta da B3 até desistir de um arquivo
 BDI_ESPECIAL = (b"05", b"06", b"07", b"08", b"09", b"11")
 
 # posições (início, fim) no padrão do Python: a coluna 1 do layout é o índice 0
@@ -180,16 +181,23 @@ def baixar_ano(ano: int, pasta: Path = PASTA_PRECOS) -> int:
     return len(df)
 
 
-@lru_cache(maxsize=10)
-def _zip_do_dia(dia: date) -> bytes | None:
-    """Fica na memória para ações e FIIs usarem o mesmo arquivo sem baixar duas vezes."""
-    return baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True)
+_ZIPS: dict[date, bytes | None] = {}      # últimos arquivos baixados
 
 
-def baixar_dia(dia: date, fiis: bool = False, especial: bool = False) -> pd.DataFrame | None:
+def _zip_do_dia(dia: date, **opcoes) -> bytes | None:
+    """Fica na memória para ações, lista separada e FIIs usarem o mesmo arquivo sem baixar de novo."""
+    if dia not in _ZIPS:
+        conteudo = baixar(f"{URL_BASE}COTAHIST_D{dia:%d%m%Y}.ZIP", aceitar_404=True, **opcoes)
+        while len(_ZIPS) >= 10:
+            del _ZIPS[next(iter(_ZIPS))]
+        _ZIPS[dia] = conteudo
+    return _ZIPS[dia]
+
+
+def baixar_dia(dia: date, fiis: bool = False) -> pd.DataFrame | None:
     """Arquivo de um pregão. None se não existir (fim de semana, feriado, ainda não publicado)."""
     conteudo = _zip_do_dia(dia)
-    return None if conteudo is None else ler_zip(conteudo, fiis, especial)
+    return None if conteudo is None else ler_zip(conteudo, fiis)
 
 
 def dias_uteis(inicio: date, fim: date) -> list[date]:
@@ -231,28 +239,52 @@ def atualizar(hoje: date | None = None, ano_inicial: int = ANO_INICIAL,
 
 def atualizar_fiis(hoje: date | None = None, pasta: Path = PASTA_FIIS) -> dict:
     """Pregões que faltam na pasta dos FIIs. Na primeira vez, só os últimos 90, sem baixar anos inteiros."""
-    return _atualizar_por_dia("FIIs", hoje, pasta, DIAS_FIIS, fiis=True)
-
-
-def atualizar_especial(hoje: date | None = None, pasta: Path = PASTA_ESPECIAL) -> dict:
-    """Pregões que faltam na pasta da lista separada. Na primeira vez, só os últimos 45 dias."""
-    return _atualizar_por_dia("Lista separada", hoje, pasta, DIAS_ESPECIAL, especial=True)
-
-
-def _atualizar_por_dia(nome: str, hoje: date | None, pasta: Path, dias_iniciais: int, **filtro) -> dict:
     hoje = hoje or date.today()
-    ultima, inicio = ultima_data(pasta), hoje - timedelta(days=dias_iniciais)
+    ultima, inicio = ultima_data(pasta), hoje - timedelta(days=DIAS_FIIS)
     if ultima is not None:
         inicio = max(inicio, ultima + timedelta(days=1))
     baixados, sem_arquivo = [], []
     for dia in dias_uteis(inicio, hoje):
-        df = baixar_dia(dia, **filtro)
+        df = baixar_dia(dia, fiis=True)
         if df is None or df.empty:
             sem_arquivo.append(dia.isoformat())
             continue
         acrescentar(df, pasta)
         baixados.append(dia.isoformat())
     ultima = ultima_data(pasta)
-    log.info("%s: %d pregão(ões) novo(s), dados até %s", nome, len(baixados), ultima)
+    log.info("FIIs: %d pregão(ões) novo(s), dados até %s", len(baixados), ultima)
     return {"dias_baixados": baixados, "dias_sem_arquivo": sem_arquivo,
             "ultima_data": ultima and ultima.isoformat()}
+
+
+def atualizar_especial(hoje: date | None = None, pasta: Path = PASTA_ESPECIAL, pasta_precos: Path = PASTA_PRECOS,
+                       limite_s: float | None = None) -> dict:
+    """Lista separada dos últimos 45 dias, nos pregões que o robô já tem, do mais recente para o mais antigo.
+    Com limite_s (segundos), tem pressa: cada arquivo tem uma tentativa só, para na primeira falha ou quando o
+    tempo acaba, e devolve quantos pregões ainda faltam, em vez de dar erro."""
+    hoje = hoje or date.today()
+    inicio = hoje - timedelta(days=DIAS_ESPECIAL)
+
+    def dias(p: Path) -> set[date]:
+        df = carregar(range(inicio.year, hoje.year + 1), p)
+        return {d.date() for d in df["data"].unique()} if len(df) else set()
+
+    faltam = sorted((d for d in dias(pasta_precos) - dias(pasta) if inicio <= d <= hoje), reverse=True)
+    fim = None if limite_s is None else time.monotonic() + limite_s
+    baixados = []
+    for dia in faltam:
+        if fim is not None and time.monotonic() >= fim:
+            break
+        try:
+            conteudo = _zip_do_dia(dia) if fim is None else _zip_do_dia(dia, tentativas=1, timeout=ESPERA_COM_PRESSA)
+        except ErroDownload as e:
+            if fim is None:
+                raise
+            log.warning("Lista separada: %s", e)
+            break
+        if conteudo is not None:
+            acrescentar(ler_zip(conteudo, especial=True), pasta)
+            baixados.append(dia.isoformat())
+    restam = len(faltam) - len(baixados)
+    log.info("Lista separada: %d pregão(ões) novo(s), faltam %d", len(baixados), restam)
+    return {"dias_baixados": baixados, "faltam": restam}

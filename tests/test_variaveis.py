@@ -122,3 +122,12 @@ def test_lista_separada_completa_o_mercado_sem_mexer_nos_outros():
     pd.testing.assert_frame_equal(antes, depois)
     vazio = e.com_lista_separada(m, lista.iloc[:0])
     assert not vazio["especial"].any() and len(vazio) == len(m)
+
+
+def test_lista_separada_atrasada_nao_apaga_pregao_do_mercado():
+    p = precos_falsos(60)
+    dias = sorted(p["data"].unique())
+    m = e.mercado(v.calcular(p[~((p["ativo"] == "AAA") & p["data"].isin(dias[40:50]))]))     # saiu e voltou
+    lista = p[(p["ativo"] == "AAA") & (p["data"] < dias[58])].assign(especial=lambda x: x["data"].isin(dias[40:50]))
+    r = e.com_lista_separada(m, lista)
+    assert not r.duplicated(["data", "ativo"]).any() and (r["ativo"] == "AAA").sum() == 60

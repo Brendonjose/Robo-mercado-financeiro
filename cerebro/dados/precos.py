@@ -106,8 +106,15 @@ def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
                "fechamento_bruto", "fator", "negocios", "quantidade", "volume"]
     tabela[colunas].sort_values(["data", "ativo"]).to_parquet(ARQ_AJUSTADOS, index=False)
 
-    lista = montar_lista_separada(bruto, limpar(cotahist.carregar(pasta=cotahist.PASTA_ESPECIAL))[0], trocas, ativos)
-    lista.to_parquet(ARQ_LISTA, index=False)
+    erro_lista = None
+    try:      # a lista separada é só um complemento: um erro aqui nunca pode impedir a decisão do dia
+        especial = limpar(cotahist.carregar(pasta=cotahist.PASTA_ESPECIAL))[0]
+        temporario = ARQ_LISTA.with_suffix(".parcial")
+        montar_lista_separada(bruto, especial, trocas, ativos).to_parquet(temporario, index=False)
+        temporario.replace(ARQ_LISTA)
+    except Exception as e:
+        erro_lista = f"{type(e).__name__}: {e}"
+        log.exception("lista separada falhou; fica valendo a última que deu certo")
 
     diag_df = pd.DataFrame(diagnosticos)
     diag_df["saltos_individuais"] = diag_df["saltos_individuais"].map(", ".join)
@@ -117,7 +124,7 @@ def processar(yahoo_modo: str = "recentes", n_universo: int = 100) -> dict:
             "limpeza": limpeza,
             "status": diag_df["status"].value_counts().to_dict(),
             "fonte_eventos": diag_df["fonte_eventos"].value_counts().to_dict(),
-            "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo}
+            "dias_mercado_extremo": sorted(dias_mercado), "yahoo": resumo_yahoo, "erro_lista": erro_lista}
 
 
 COLUNAS_LISTA = ["data", "ativo", "abertura", "maxima", "minima", "fechamento", "fator", "volume", "especial"]

@@ -7,7 +7,8 @@ def test_uma_etapa_falhando_nao_para_as_outras(monkeypatch):
     chamadas = []
     monkeypatch.setattr(atualizar.cotahist, "atualizar", lambda: chamadas.append("b3") or
                         {"dias_baixados": ["2026-12-04"], "anos_baixados": [], "ultima_data": "2026-12-04"})
-    monkeypatch.setattr(atualizar.cotahist, "atualizar_especial", lambda: chamadas.append("lista") or {})
+    monkeypatch.setattr(atualizar.cotahist, "atualizar_especial", lambda limite_s: chamadas.append("lista") or
+                        {"dias_baixados": [], "faltam": 30})
     def falha():
         raise RuntimeError("BC fora do ar")
     monkeypatch.setattr(atualizar.bcb, "atualizar", falha)
@@ -23,6 +24,7 @@ def test_uma_etapa_falhando_nao_para_as_outras(monkeypatch):
 
     texto = atualizar.montar_resumo(resultados, erros)
     assert texto.startswith("⚠️")
+    assert "faltam 30" in texto
     assert "2026-12-04" in texto and "BC fora do ar" in texto and "76 ações" in texto
 
 
@@ -36,12 +38,12 @@ def _fiis(ultima, baixados=(), sem_arquivo=()):
     return {"ultima_data": ultima, "dias_baixados": list(baixados), "dias_sem_arquivo": list(sem_arquivo)}
 
 
-def _rodar_main(monkeypatch, tmp_path, fiis):
+def _rodar_main(monkeypatch, tmp_path, fiis, lista=None):
     """main() com a coleta do robô trader fingida; devolve (código de saída, avisos, fontes, ordem)."""
     from cerebro.longo_prazo import mercado
     avisos, ordem = [], []
     b3 = {"B3 (preços)": {"dias_baixados": [], "anos_baixados": [], "ultima_data": "2026-12-04"},
-          "Preços ajustados": {"ativos": 1, "status": {}}}
+          "Preços ajustados": {"ativos": 1, "status": {}}, **({"B3 (lista separada)": lista} if lista else {})}
     monkeypatch.setattr("sys.argv", ["atualizar"])
     monkeypatch.setattr(atualizar, "configurar_logs", lambda *_: None)
     monkeypatch.setattr(atualizar, "carregar_env", lambda: None)
@@ -50,6 +52,9 @@ def _rodar_main(monkeypatch, tmp_path, fiis):
     monkeypatch.setattr(atualizar.avisos, "enviar", lambda texto, *_: avisos.append(texto))
     monkeypatch.setattr(mercado, "CAMINHO_PADRAO", tmp_path / "longo_prazo.db")
     monkeypatch.setattr(atualizar.cotahist, "atualizar_fiis", lambda: ordem.append("fiis") or fiis())
+
+    monkeypatch.setattr(atualizar.cotahist, "atualizar_especial", lambda: ordem.append("resto da lista") or
+                        {"dias_baixados": [], "faltam": 0})
 
     class Segunda(atualizar.date):
         @classmethod
@@ -98,3 +103,15 @@ def test_fiis_sem_dado_novo_contam_como_falha_da_fonte(monkeypatch, tmp_path, re
 def test_fiis_em_dia_nao_contam_como_falha(monkeypatch, tmp_path, resultado):
     fontes = _rodar_main(monkeypatch, tmp_path, lambda: resultado)[2]
     assert fontes["FIIs (preços)"]["falhas_seguidas"] == 0
+
+
+def test_resto_da_lista_separada_so_depois_da_decisao(monkeypatch, tmp_path):
+    ok = lambda: _fiis("2026-12-07", ["2026-12-07"])                                       # noqa: E731
+    ordem = _rodar_main(monkeypatch, tmp_path, ok, {"dias_baixados": [], "faltam": 30})[3]
+    assert ordem == ["robô", "decisão", "resto da lista", "fiis"]
+    assert "resto da lista" not in _rodar_main(monkeypatch, tmp_path, ok, {"dias_baixados": [], "faltam": 0})[3]
+
+
+def test_erro_na_lista_separada_aparece_no_resumo():
+    texto = atualizar.montar_resumo({"Preços ajustados": {"ativos": 1, "status": {}, "erro_lista": "OSError: disco"}}, {})
+    assert texto.startswith("⚠️") and "lista separada" in texto and "disco" in texto

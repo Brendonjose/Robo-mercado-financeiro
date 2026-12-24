@@ -124,7 +124,7 @@ def sem_yahoo(monkeypatch, sem_dados_de_verdade):
 @pytest.fixture(autouse=True)
 def sem_arquivo_da_b3_na_memoria():
     """O arquivo de um dia, inventado num teste, não serve para o seguinte."""
-    cotahist._zip_do_dia.cache_clear()
+    cotahist._ZIPS.clear()
 
 
 @pytest.fixture(autouse=True)

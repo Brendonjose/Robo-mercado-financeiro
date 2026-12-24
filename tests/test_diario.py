@@ -99,3 +99,59 @@ def test_papel_em_carteira_que_vai_para_a_lista_separada(ambiente):
     assert com.na_lista == [ativo] and com.sem_preco == []
     assert "lista separada" in D.texto_resumo(com)
     assert ativo not in set(com.candidatos["ativo"])
+
+
+def _ate_ter_posicao(v, car, est, pasta):
+    est.retomar("teste")
+    dias = sorted(v["data"].unique())
+    n, dec = -60, None
+    while dec is None or dec.carteira.abertas.empty:
+        dec, n = D.decidir(v[v["data"] <= dias[n]], car, est, pasta), n + 1
+    return dec.carteira.abertas.iloc[0]["ativo"], dias, n
+
+
+def test_papel_que_sai_da_bolsa_avisa_uma_vez_e_libera_a_vaga(ambiente):
+    v, car, est, pasta = ambiente
+    ativo, dias, n = _ate_ter_posicao(v, car, est, pasta)
+    v = v[~((v["ativo"] == ativo) & (v["data"] >= dias[n]))]
+    est.salvar_carteira_real(750, 500, [{"ativo": ativo, "qtd": 1}])           # na conta real continua lá
+    avisos, na_carteira, textos = [], [], []
+    for k in range(12):
+        d = D.decidir(v[v["data"] <= dias[n + k]], car, est, pasta)
+        avisos.append(d.sem_preco)
+        na_carteira.append(ativo in set(d.carteira.abertas["ativo"]) if len(d.carteira.abertas) else False)
+        textos.append(D.texto_resumo(d))
+    assert avisos == [[ativo]] + [[]] * 11
+    assert na_carteira == [True] * 9 + [False] * 3                             # 10 pregões sem preço
+    assert "saiu da bolsa" in textos[9] and "saiu da bolsa" not in textos[10]
+
+
+def test_rodar_de_novo_no_mesmo_dia_ou_pular_uma_noite_nao_perde_o_aviso(ambiente):
+    v, car, est, pasta = ambiente
+    ativo, dias, n = _ate_ter_posicao(v, car, est, pasta)
+    v = v[~((v["ativo"] == ativo) & (v["data"] >= dias[n]))]
+    hoje = v[v["data"] <= dias[n + 1]]                                         # a noite n falhou
+    assert D.decidir(hoje, car, est, pasta).sem_preco == [ativo]
+    assert D.decidir(hoje, car, est, pasta).sem_preco == [ativo]               # repetiu no mesmo dia
+    assert D.decidir(v[v["data"] <= dias[n + 2]], car, est, pasta).sem_preco == []
+
+
+def test_codigo_antigo_na_conta_real_avisa_uma_vez(ambiente):
+    v, car, est, pasta = ambiente
+    dias = sorted(v["data"].unique())
+    v = v.assign(ticker=v["ativo"].where((v["ativo"] != "A00") | (v["data"] >= dias[-2]), "VELHO3"))
+    est.salvar_carteira_real(750, 500, [{"ativo": "VELHO3", "qtd": 1}])
+    assert [D.decidir(v[v["data"] <= d], car, est, pasta).sem_preco for d in dias[-3:]] == [[], ["VELHO3"], []]
+
+
+def test_erro_na_lista_separada_nao_impede_a_decisao(ambiente, monkeypatch):
+    v, car, est, pasta = ambiente
+
+    def quebrada():
+        raise OSError("arquivo quebrado")
+    monkeypatch.setattr(D.precos, "carregar_lista_separada", quebrada)
+    d = D.decidir(v, car, est, pasta)
+    assert "não consegui ler a lista separada" in D.texto_resumo(d)
+    ruim = pd.DataFrame({"data": [v["data"].max()], "ativo": ["A00"], "especial": [True]})      # faltam colunas
+    d = D.decidir(v, car, est, pasta, lista=ruim)
+    assert "não consegui ler a lista separada" in D.texto_resumo(d)

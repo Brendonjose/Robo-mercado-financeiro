@@ -147,7 +147,7 @@ def test_fii_ci_entra_e_dir_nao():
 
 def _internet(monkeypatch, dias: dict[date, bytes]) -> list[str]:
     """Finge a B3. Devolve a lista dos endereços pedidos."""
-    ch._zip_do_dia.cache_clear()
+    ch._ZIPS.clear()
     pedidos = []
 
     def baixar(url, **_):
@@ -191,6 +191,42 @@ def test_lista_separada_fica_fora_dos_precos_do_robo(tmp_path, monkeypatch):
         linha(data="20261204", ticker="ZZZZ3F", codbdi="96", tpmerc="020", especi="ON")]
     assert list(ch.ler_linhas(linhas)["ticker"]) == ["PETR4"]
     pedidos = _internet(monkeypatch, {dia: zipar(*linhas)})
-    r = ch.atualizar_especial(hoje=dia, pasta=tmp_path)
-    assert r["ultima_data"] == "2026-12-04" and len(pedidos) <= 34          # 45 dias corridos
-    assert list(ch.carregar(pasta=tmp_path)["ticker"]) == [f"AAA{x}3" for x in "ABCDEF"]
+    robo, lista = tmp_path / "robo", tmp_path / "lista"
+    ch.acrescentar(ch.ler_linhas(linhas), robo)
+    r = ch.atualizar_especial(hoje=dia, pasta=lista, pasta_precos=robo)
+    assert r == {"dias_baixados": ["2026-12-04"], "faltam": 0} and len(pedidos) == 1
+    assert list(ch.carregar(pasta=lista)["ticker"]) == [f"AAA{x}3" for x in "ABCDEF"]
+
+
+def _lista_e_robo(tmp_path, monkeypatch, n=5):
+    """Robô com n pregões guardados e a lista separada ainda vazia."""
+    dias = ch.dias_uteis(date(2026, 11, 30), date(2026, 12, 31))[:n]
+    robo = tmp_path / "robo"
+    ch.acrescentar(ch.ler_linhas([linha(data=f"{d:%Y%m%d}") for d in dias]), robo)
+    pedidos = _internet(monkeypatch, {d: zipar(linha(data=f"{d:%Y%m%d}", ticker="AAAA3", codbdi="08")) for d in dias})
+    return dias, robo, pedidos
+
+
+def test_lista_separada_com_pressa_para_no_limite_e_depois_completa(tmp_path, monkeypatch):
+    dias, robo, pedidos = _lista_e_robo(tmp_path, monkeypatch)
+    lista = tmp_path / "lista"
+    relogio = iter(range(0, 1000, 25))                          # cada olhada no relógio: 25 s depois
+    monkeypatch.setattr(ch.time, "monotonic", lambda: next(relogio))
+    r = ch.atualizar_especial(hoje=dias[-1], pasta=lista, pasta_precos=robo, limite_s=60)
+    assert r["dias_baixados"] == [d.isoformat() for d in (dias[-1], dias[-2])] and r["faltam"] == 3   # recentes antes
+    r = ch.atualizar_especial(hoje=dias[-1], pasta=lista, pasta_precos=robo)
+    assert r["faltam"] == 0 and len(pedidos) == 5               # nada baixado duas vezes
+    assert ch.atualizar_especial(hoje=dias[-1], pasta=lista, pasta_precos=robo) == {"dias_baixados": [], "faltam": 0}
+
+
+def test_lista_separada_com_a_b3_fora_desiste_logo(tmp_path, monkeypatch):
+    dias, robo, _ = _lista_e_robo(tmp_path, monkeypatch)
+    tentativas = []
+
+    def fora(url, **opcoes):
+        tentativas.append(opcoes)
+        raise ch.ErroDownload("B3 fora do ar")
+    monkeypatch.setattr(ch, "baixar", fora)
+    r = ch.atualizar_especial(hoje=dias[-1], pasta=tmp_path / "lista", pasta_precos=robo, limite_s=60)
+    assert r == {"dias_baixados": [], "faltam": 5}
+    assert len(tentativas) == 1 and tentativas[0]["tentativas"] == 1 and tentativas[0]["timeout"] <= 20

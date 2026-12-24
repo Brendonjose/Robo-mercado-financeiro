@@ -28,10 +28,11 @@ def com_lista_separada(m: pd.DataFrame, lista: pd.DataFrame) -> pd.DataFrame:
     if na_lista.empty:
         return m
     # o papel inteiro vem da série completa: os dois pedaços precisam do mesmo ajuste de proventos
-    trocar = set(na_lista["ativo"])
-    completos = V.calcular(lista[lista["ativo"].isin(trocar)])
+    completos = V.calcular(lista[lista["ativo"].isin(set(na_lista["ativo"]))])
     completos = completos[completos["data"].isin(dias)]
-    return pd.concat([m[~m["ativo"].isin(trocar)], completos[list(m.columns)]], ignore_index=True)
+    # se a lista guardada estiver atrasada, os pregões que só o mercado tem continuam lá
+    junto = pd.concat([completos[list(m.columns)], m], ignore_index=True)
+    return junto.drop_duplicates(["data", "ativo"], keep="first").reset_index(drop=True)
 
 
 def _sinais(v: pd.DataFrame, entrar: pd.Series, sair: pd.Series, pontuacao: pd.Series) -> pd.DataFrame:

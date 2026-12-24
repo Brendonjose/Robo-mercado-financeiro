@@ -187,3 +187,49 @@ def test_nunca_compra_papel_na_lista_separada():
     r = simular(m, s, p)
     assert r.operacoes.empty and r.abertas.empty
     assert len(simular(m.drop(columns="especial"), s, p).abertas) == 1       # sem a marca, compraria
+
+
+# ---------- papel que saiu da bolsa ----------
+
+def _some(dias_antes, dias_fora, volta=0):
+    """AAA negocia, some por alguns pregões e (se volta > 0) reaparece. BBB negocia sempre."""
+    n = dias_antes + dias_fora + volta
+    m = mercado({"AAA": [(10, 10, 10, 10)] * (dias_antes - 1) + [(11, 11, 11, 11)] + [(11, 11, 11, 11)] * (n - dias_antes),
+                 "BBB": [(20, 20, 20, 20)] * n}, atr=2.0)
+    dias = sorted(m["data"].unique())
+    fora = set(dias[dias_antes:dias_antes + dias_fora])
+    return m[~((m["ativo"] == "AAA") & m["data"].isin(fora))], dias
+
+
+def _sinal(dia, ativo):
+    return {"data": dia, "ativo": ativo, "entrar": True, "sair": False, "pontuacao": 1}
+
+
+def test_papel_sem_preco_por_max_dias_e_encerrado_no_ultimo_preco_e_libera_a_vaga():
+    m, dias = _some(3, 15)
+    # comprada no pregão 1; último preço no pregão 2; 10 pregões sem preço terminam no 12
+    s = pd.DataFrame([_sinal(dias[0], "AAA"), _sinal(dias[11], "BBB"), _sinal(dias[12], "BBB")])
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_posicoes=1, max_dias=10, custos=SEM_CUSTO)
+    r = simular(m, s, p)
+    op = r.operacoes.iloc[0]
+    assert (op["ativo"], op["motivo"], op["saida"]) == ("AAA", "saiu da bolsa", dias[12])
+    assert op["resultado"] == pytest.approx(op["qtd"] * 1.0)                  # 10 -> 11, o último preço
+    assert metricas(r, 1000)["operacoes"] == 1 and metricas(r, 1000)["profit_factor"] == float("inf")
+    assert list(r.abertas["ativo"]) == ["BBB"] and r.abertas.iloc[0]["entrada"] == dias[13]
+
+
+def test_papel_que_volta_antes_do_limite_segue_como_hoje():
+    m, dias = _some(3, 9, volta=3)
+    s = pd.DataFrame([_sinal(dias[0], "AAA")])
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_dias=10, custos=SEM_CUSTO)
+    op = simular(m, s, p).operacoes
+    assert list(op["motivo"]) == ["prazo"] and op.iloc[0]["saida"] == dias[12]    # 1º pregão da volta
+
+
+def test_ausencias_curtas_nao_se_somam():
+    m, dias = _some(3, 16)
+    volta = m[m["ativo"] == "AAA"].iloc[-1:].assign(data=dias[10])                # um negócio solto no meio
+    p = Parametros(capital=1000, risco_pct=5, max_valor_ordem_pct=100, max_dias=10, custos=SEM_CUSTO)
+    m = pd.concat([m, volta])
+    r = simular(m, pd.DataFrame([_sinal(dias[1], "AAA")]), p)
+    assert r.operacoes.empty and list(r.abertas["ativo"]) == ["AAA"]              # 7 fora + 8 fora: nunca 10 seguidos
