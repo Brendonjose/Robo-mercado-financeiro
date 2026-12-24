@@ -303,7 +303,7 @@ def gerar(r: dict, destino: Path | None = None) -> Path:
                 txt += " <b>Porém:</b> " + "; ".join(alertas) + "."
             itens.append(txt + "</li>")
         conclusao = "<ul>" + "".join(itens) + "</ul>"
-        conclusao += ("<p><b>Leitura honesta:</b> a vantagem existe nos dados. O modelo compra principalmente ações que já "
+        conclusao += ("<p><b>Leitura honesta:</b> há sinal de vantagem nos dados, mas ela é pequena e incerta. O modelo compra principalmente ações que já "
                       "estão subindo com volatilidade moderada, e os sinais se acumulam nos dias de forte alta do mercado "
                       "depois de uma queda (ex.: abril/2020, agosto/2022, outubro/2026). As operações feitas com o Ibovespa "
                       "em queda foram poucas e, no total, perderam. Em vários anos o resultado fica perto do CDI, e ele é "
@@ -341,7 +341,8 @@ usados para escolher nenhuma regra.</p>
 <h2>Desenvolvimento × cofre</h2>{_tabela(periodos)}
 <p class="nota">As regras foram ajustadas olhando só {INICIO_TESTE}–{FIM_DESENVOLVIMENTO}. O cofre foi aberto uma única vez, no fim.
 No cofre o capital recomeça em R$ {CAPITAL:.0f}. Duas réguas candidatas, empatadas no desenvolvimento, foram levadas ao cofre:
-os 1% mais confiantes (usada) e 1,5× a taxa média; as duas passaram lá (PF 2,39 e 1,66).</p>
+os 1% mais confiantes (usada) e 1,5× a taxa média; as duas passaram lá. Depois disso o motor foi corrigido (24/12/2026:
+ação que sai da bolsa é encerrada pelo último preço, em vez de ficar presa na carteira) e o cofre foi recalculado, sem mudar nenhuma regra.</p>
 <h2>Curva de capital</h2>
 <img src="data:image/png;base64,{grafico_curvas(r)}" alt="Evolução do capital em cada estratégia, Ibovespa e CDI">
 <h2>Resumo de cada estratégia</h2>{_tabela(tabela_geral)}
