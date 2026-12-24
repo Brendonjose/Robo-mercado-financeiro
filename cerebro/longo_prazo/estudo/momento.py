@@ -30,6 +30,7 @@ PREGOES_LIDOS = 250
 class Opcoes:
     """Tratamentos alternativos. O padrão é o do teste principal."""
     data_da_primeira_versao: bool = False       # usa os números da última versão já na entrega da primeira (vaza futuro)
+    valor_da_b3: bool = False                   # exploratório: na discordância dos dividendos, vale a lista da B3
 
 
 class Historico:
@@ -62,7 +63,8 @@ class Historico:
         self.ativos = dict(con.execute("SELECT ticker, ativo FROM ativos").fetchall())
         self.com_fonte = {r[0] for r in con.execute("SELECT ativo FROM fontes WHERE yahoo OR b3")}
         self.pagamentos, self.desdobramentos = defaultdict(list), defaultdict(list)
-        for r in con.execute("SELECT ativo, data, valor, capital FROM pagamentos ORDER BY data"):
+        for r in con.execute(
+                f"SELECT ativo, data, {'valor_b3' if opcoes.valor_da_b3 else 'valor'} valor, capital FROM pagamentos ORDER BY data"):
             self.pagamentos[r["ativo"]].append((r["data"], r["valor"], r["capital"]))
         for r in con.execute("SELECT ativo, data, fator FROM desdobramentos ORDER BY data"):
             self.desdobramentos[r["ativo"]].append((r["data"], r["fator"]))

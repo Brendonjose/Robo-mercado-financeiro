@@ -125,7 +125,7 @@ aplicado (TIR), pior queda, dinheiro parado, meses em que deu "espere".
 - **Exploratório: selo parcial desde 2001.** Só as duas regras que não usam balanço (dividendo de pelo menos 6% ao ano e pagamento em 4 dos últimos
   5 anos), sem o alerta de dividendo acima de 15%. **Não é o selo do robô**: faltam lucro, dívida, rentabilidade e preço. Mesma simulação, com os
   papéis de boa negociação da época e sem limite por setor, porque não há cadastro de setor antes de 2010. Serve de indício, não decide nada.
-- **FIIs.** Só de quando há 12 meses de dividendos, tirados do informe mensal da CVM (desde novembro/2016; o Yahoo tem um buraco de dezembro de 2017 a março de 2022 e não tem os fundos encerrados), e preço: compras de janeiro/2018 em diante. Rendimento em 12, 24 e 36 meses
+- **FIIs.** Só de quando há 12 meses de dividendos, tirados do informe mensal da CVM (desde novembro/2016; o Yahoo tem um buraco de dezembro de 2017 a março de 2022 e não tem os fundos encerrados), e preço: compras de janeiro/2018 em diante. *(Texto mudado depois do protocolo; ver a seção 16.)* Rendimento em 12, 24 e 36 meses
   por nível de selo, contra a média de todos os FIIs do mês. Não há carteira só de FIIs: o limite de 30% por setor a faria parar.
 
 Qualquer análise que não está aqui e for feita depois aparecerá com o nome **exploratória**.
@@ -141,33 +141,42 @@ diante, mais o teste H2 com os prazos que cabem. Nada do que está acima muda en
 
 ## 10. Resultado do período aberto (até 31/12/2022)
 
+Números refeitos depois da emenda (seção 14). Os de antes estão na seção 15.
+
 ### Em uma frase
 
 **Sem prova.** Nesses dez anos e nove meses a carteira do selo rendeu mais do que as comparações, mas não o bastante para descartar a sorte, pelo
-critério escrito antes de fazer a conta: ficou acima de 91% dos sorteios (precisava de 95%), e a faixa da diferença para "partes iguais" inclui o zero.
+critério escrito antes de fazer a conta: ficou acima de 93% dos sorteios (precisava de 95%), e a faixa da diferença para "partes iguais" inclui o zero.
 
 ### Carteira de R$ 500 por mês, abril/2012 a dezembro/2022 (R$ 64.500 aplicados)
 
-| | Rendimento ao ano | Patrimônio final | Pior queda | Selo a mais, por ano (faixa de 90%) |
-|---|---|---|---|---|
-| **Selo** | **12,5%** | R$ 148.660 | -45% | |
-| Partes iguais | 8,5% | R$ 117.361 | -49% | +3,6 pontos (-3,3 a +11,1) |
-| Sorteio (meio; de 5% a 95%) | 8,0% (2,7% a 13,8%) | R$ 114.041 | -51% | acima de 91% dos sorteios |
-| Ibovespa | 5,9% | R$ 102.261 | -47% | +6,3 (0,0 a +13,0) |
-| CDI, sem imposto | 8,5% | R$ 100.285 | 0% | +3,7 (-6,6 a +15,1) |
+| | Rendimento ao ano | Taxa do dinheiro aplicado (TIR) | Patrimônio final | Pior queda | Selo a mais, por ano (faixa de 90%) |
+|---|---|---|---|---|---|
+| **Selo** | **12,6%** | 15,1% | R$ 150.099 | -45% | |
+| Partes iguais | 8,5% | 10,8% | R$ 117.294 | -49% | +3,7 pontos (-3,4 a +11,4) |
+| Sorteio (meio; de 5% a 95%) | 7,7% (2,6% a 13,5%) | | R$ 112.818 | -52% | acima de 93% dos sorteios |
+| Ibovespa | 5,9% | 8,4% | R$ 102.261 | -47% | +6,3 (+0,1 a +12,9) |
+| CDI, sem imposto | 8,5% | 8,0% | R$ 100.285 | 0% | +3,7 (-6,6 a +15,1) |
+
+- **Por que 12,6 menos 8,5 não dá 3,7:** rendimento se compara dividindo, não subtraindo. R$ 100 viram R$ 112,57 num caso e R$ 108,51 no outro;
+  112,57 ÷ 108,51 = 1,037, ou seja, 3,7% a mais por ano.
+- **TIR e rendimento ao ano medem coisas diferentes.** A TIR pesa cada real pelo tempo em que ficou aplicado, e aqui a maior parte entrou depois da
+  queda de 2014 a 2016. Quem decide é o rendimento ao ano, como estava no protocolo.
 
 ### Os tratamentos do protocolo
 
 | Tratamento | Selo ao ano | Partes iguais | Diferença (faixa de 90%) | Acima de quantos sorteios |
 |---|---|---|---|---|
-| Principal, desde abril/2012 | 12,5% | 8,5% | +3,6 (-3,3 a +11,1) | 91% |
-| Só com balanço da CVM, desde abril/2014 | 14,6% | 11,4% | +2,8 (-5,5 a +12,4) | 86% |
-| Data da primeira versão do balanço (vaza futuro) | 12,8% | 8,5% | +3,9 (-3,1 a +11,4) | 92% |
-| Pessimista 1: quem sai da bolsa perde mais 30% | 11,9% | 7,5% | +4,0 (-3,1 a +11,6) | 92% |
-| Pessimista 1 e 2: papel sem dado neste estudo vira 🟢 | 9,8% | 7,5% | +2,1 (-5,2 a +10,0) | 84% |
-| Dinheiro parado sem render | 12,4% | 8,5% | +3,5 (-3,4 a +10,8) | não sorteado |
+| Principal, desde abril/2012 | 12,6% | 8,5% | +3,7 (-3,4 a +11,4) | 93% |
+| Só com balanço da CVM, desde abril/2014 | 14,6% | 11,4% | +2,9 (-5,6 a +12,6) | 85% |
+| Data da primeira versão do balanço (vaza futuro) | 12,8% | 8,5% | +3,9 (-3,1 a +11,7) | 92% |
+| Pessimista 1: quem sai da bolsa perde mais 30% | 12,1% | 7,6% | +4,1 (-3,1 a +12,0) | 93% |
+| Pessimista 1 e 2: papel sem dado neste estudo vira 🟢 | 10,7% | 7,6% | +2,8 (-4,7 a +10,9) | 87% |
+| Dinheiro parado sem render | 12,4% | 8,5% | +3,5 (-3,5 a +11,1) | não sorteado |
+| *Exploratório: valor oficial da B3 nos dividendos (não decide a H1)* | 13,4% | 8,6% | +4,4 (-2,8 a +12,2) | 95% (94,8%) |
 
-Nenhum tratamento chega a "ajudou", e nenhum chega a "não ajudou". Os balanços corrigidos pesam pouco: 0,3 ponto por ano.
+Nenhum tratamento chega a "ajudou", e nenhum chega a "não ajudou". Os balanços corrigidos pesam pouco: 0,3 ponto por ano. O exploratório também não
+chegaria: fica logo abaixo dos 95%, e a faixa dele inclui o zero.
 
 ### Rendimento depois do selo (H2)
 
@@ -175,11 +184,11 @@ Quanto cada nível rendeu a mais, em pontos, do que a média de todos os papéis
 
 | Nível | 12 meses | 24 meses | 36 meses |
 |---|---|---|---|
-| 🟢 Aprovada | **+5,5** (+0,6 a +10,3) | +8,9 (-2,2 a +20,2) | +17,1 (-8,4 a +42,5) |
-| Quase | -3,1 (-7,6 a +1,3) | -7,6 (-16,1 a +0,7) | -15,6 (-30,2 a -1,3) |
-| Atenção | +2,3 (+0,6 a +4,1) | +3,8 (-0,5 a +9,0) | +11,0 (-1,8 a +25,8) |
-| Fora | -1,6 (-4,9 a +1,8) | -1,7 (-5,3 a +1,9) | -7,5 (-10,5 a -4,6) |
-| Sem dados | +9,0 (-2,0 a +19,8) | +22,8 (-2,4 a +47,4) | +47,1 (-5,6 a +104,0) |
+| 🟢 Aprovada | **+5,4** (+0,5 a +10,1) | +8,8 (-2,3 a +19,9) | +16,9 (-8,6 a +42,2) |
+| Quase | -3,2 (-7,7 a +1,3) | -7,7 (-16,4 a +0,7) | -15,8 (-30,7 a -1,2) |
+| Atenção | +2,5 (+0,9 a +4,2) | +4,4 (+0,2 a +9,7) | +11,4 (-1,5 a +26,5) |
+| Fora | -1,6 (-4,9 a +1,8) | -1,9 (-5,6 a +1,7) | -7,3 (-10,3 a -4,4) |
+| Sem dados | +7,9 (-2,6 a +18,3) | +21,7 (-4,0 a +46,6) | +45,8 (-7,6 a +103,2) |
 
 - O 🟢 foi o melhor dos níveis com dado, e em 12 meses a diferença passa do zero por pouco. São 15 faixas nesta tabela: uma ou outra passaria por sorte.
 - **A escada não é uma escada.** "Quase" foi pior do que "Atenção". Os níveis abaixo de 🟢 não ordenam o rendimento.
@@ -191,9 +200,10 @@ Quanto cada nível rendeu a mais, em pontos, do que a média de todos os papéis
   e não eram 🟢, foram 38%. Diferença de 21 pontos (12 a 30). Pagaram 7,5% ao ano contra 6,5% (diferença de 0,9 ponto; 0,2 a 1,6). É o resultado mais firme do estudo.
   Mesmo assim, 4 em cada 10 🟢 cortaram mais de um quinto do dividendo.
 - **Meta de 0,8% ao mês: não.** O normal foi 0,58% ao mês; a meta só foi atingida em 8% dos meses.
-- **Meta de 8% a 15% ao ano: na média sim, ano a ano não.** Em 44% dos meses o ganho de 12 meses estava abaixo de 8%, em 14% dentro da faixa e em 43% acima.
+- **Meta de 8% a 15% ao ano: na média sim, ano a ano não.** Em 43% dos meses o ganho de 12 meses estava abaixo de 8%, em 13% dentro da faixa e em 44% acima.
 - **"Espere" nunca saiu** (0 de 129 meses). Sempre havia algum 🟢 (7 num mês comum). O selo não protegeu das quedas: a pior foi de 45%, de setembro/2014 a janeiro/2016.
-- O ganho é concentrado: FESA4, CPLE3 e CGAS5 deram perto de 40% dele. Com três nomes pesando tanto, a sorte tem espaço.
+- **O ganho é concentrado:** FESA4, CPLE3 e CGAS5 deram 38% dele. Sem esses três, com a mesma regra escolhendo outros no lugar, o selo renderia
+  **10,6% ao ano** em vez de 12,6% (conta exploratória). Com três nomes pesando tanto, a sorte tem espaço.
 
 ### Exploratório: selo parcial, janeiro/2001 a dezembro/2022
 
@@ -202,11 +212,12 @@ Só as duas regras de dividendo. **Não é o selo do robô e não muda a conclus
 | | Ao ano | Pior queda | Selo parcial a mais (faixa de 90%) |
 |---|---|---|---|
 | Selo parcial | 17,6% | -55% | |
-| Partes iguais | 13,4% | -57% | +3,6 (+0,4 a +7,2) |
-| Ibovespa | 8,7% | -60% | +8,1 (+3,5 a +12,9) |
-| CDI | 11,6% | 0% | +5,3 (-3,3 a +14,8) |
+| Partes iguais | 13,4% | -57% | +3,7 (+0,4 a +7,2) |
+| Ibovespa | 8,7% | -60% | +8,2 (+3,5 a +13,0) |
+| CDI | 11,6% | 0% | +5,4 (-3,3 a +14,8) |
 
-Ficou acima de 99% dos sorteios. Em 22 anos, comprar quem paga dividendo com constância foi melhor do que comprar qualquer papel. Cuidados: os dados de antes de
+Ficou acima de 99% dos sorteios. É um **indício** a favor de comprar quem paga dividendo com constância, não uma prova: a conta é exploratória, usa só duas
+das regras do selo, e as regras foram escritas por quem já conhecia esse passado. Outros cuidados: os dados de antes de
 2010 são piores (muitos grupamentos de 1.000 para 1 tiveram de ser deduzidos do preço), e dois erros desses (ELPL4 e TOYB) só foram achados **depois** da primeira
 conta, que dava 21,4% ao ano para o selo parcial e 20,9% para partes iguais. A correção foi feita porque os saltos eram falsos, e muda a leitura.
 
@@ -220,7 +231,7 @@ renderam 1,4 ponto a menos que a média (-4,5 a +2,5). Para 24 e 36 meses não h
 | Problema | Tamanho | O que foi feito |
 |---|---|---|
 | O arquivo da CVM só guarda os números da última versão | 21% dos balanços anuais e 11% dos trimestrais têm correção posterior | Vale só depois da correção. Efeito medido: 0,3 ponto por ano |
-| Ações em recuperação judicial fora do arquivo de preços | 37 dos 388 papéis avaliados passaram por essa lista | Baixados à parte, só para o valor da carteira |
+| Ações em recuperação judicial fora do arquivo de preços | 37 dos 388 papéis avaliados, na primeira conta; a emenda achou outra lista (seção 15) | Baixados à parte, só para o valor da carteira |
 | Yahoo não conhece empresa que saiu da bolsa | 128 dos 388 papéis | Lista oficial da B3 |
 | Sem nenhuma fonte de dividendos | 16 papéis, 2% dos casos. Vários de fato nunca pagaram | Ficam "sem dado"; o pessimista 2 os põe como 🟢 |
 | Sem ligação com a CVM | nenhum, depois de 28 códigos ligados à mão pelo nome | |
@@ -233,16 +244,17 @@ Não corrigido: imposto de 15% sobre juros sobre capital próprio, imposto do CD
 
 - **Dá para dizer:** o selo escolheu pagadores de dividendo mais firmes; não há sinal de que tenha atrapalhado; ele não protege de queda da bolsa nem entrega 0,8% ao mês.
 - **Não dá para dizer** que ele rende mais do que comprar um pouco de tudo. Com 129 meses, a incerteza é de uns 7 pontos por ano para cada lado: este teste só enxergaria uma
-  vantagem desse tamanho para cima. A que apareceu foi de 3,6.
+  vantagem desse tamanho para cima. A que apareceu foi de 3,7.
 - **As regras foram escritas em 2026**, por quem já sabia que pagar dividendo e ter lucro firme tinha dado certo no Brasil. Isso favorece o selo em qualquer teste com o passado.
 - **O cofre sozinho também não vai provar.** São 4 anos: a faixa será mais larga ainda. Ele pode desmentir (se o selo perder feio) ou manter a dúvida.
 
 ## 13. O que abrir o cofre vai rodar
 
-1. `montar --ate <último dia> --abrir-cofre`, para as três partes, e a conferência dos saltos de preço de 2023 em diante **antes** de olhar qualquer selo.
-2. `medir --ate <último dia> --abrir-cofre`: as mesmas tabelas das seções 10 e 11, com compras de janeiro/2023 em diante, carteira começando do zero, e o mesmo critério da seção 1.
+As bases de 2023 em diante já estão montadas, com os saltos de preço conferidos, e tudo está congelado (seção 17). Falta **uma** rodada de `medir` por
+parte: as mesmas tabelas das seções 10 e 11, com compras de janeiro/2023 a dezembro/2026, carteira começando do zero, e o mesmo critério da seção 1. O
+programa recusa se algo mudou depois de congelado, e recusa a segunda vez.
 
-O caminho do cofre ainda não foi executado com dados de verdade, de propósito.
+O `medir` do cofre ainda não foi executado, de propósito.
 
 ## 14. Emenda de 24/12/2026, escrita antes de refazer qualquer conta
 
@@ -271,3 +283,128 @@ atrapalhariam o cofre. Esta emenda vem **depois** de conhecido o resultado do pe
 5. Saltos de preço depois de 2022: conferidos por um programa que mostra só papel, dia e fator do evento, sem preço nem rendimento.
 
 Depois, o período aberto é refeito e **todo número que mudar aparece ao lado do antigo**, inclusive se o veredito da H1 mudar.
+
+## 15. O que a emenda mudou no período aberto
+
+**O veredito da H1 não mudou: sem prova.** Os números andaram pouco:
+
+| | Antes | Depois |
+|---|---|---|
+| Selo: ao ano / TIR / final | 12,5% / 14,9% / R$ 148.660 | 12,6% / 15,1% / R$ 150.099 |
+| Partes iguais: ao ano / TIR / final | 8,5% / 10,8% / R$ 117.361 | 8,5% / 10,8% / R$ 117.294 |
+| Selo contra partes iguais | +3,6 (-3,3 a +11,1) | +3,7 (-3,4 a +11,4) |
+| Selo contra Ibovespa | +6,3 (0,0 a +13,0) | +6,3 (+0,1 a +12,9) |
+| Selo contra CDI | +3,7 (-6,6 a +15,1) | igual |
+| Sorteio: 5%, meio, 95% ao ano | 2,7 / 8,0 / 13,8% | 2,6 / 7,7 / 13,5% |
+| **Acima de quantos sorteios** | **90,6%** | **92,7%** |
+| Só balanço: diferença / sorteios | +2,8 (-5,5 a +12,4) / 86% | +2,9 (-5,6 a +12,6) / 85% |
+| Primeira versão | +3,9 (-3,1 a +11,4) / 92% | +3,9 (-3,1 a +11,7) / 92% |
+| Pessimista 1: selo / iguais / diferença / sorteios | 11,9 / 7,5 / +4,0 (-3,1 a +11,6) / 92% | 12,1 / 7,6 / +4,1 (-3,1 a +12,0) / 93% |
+| Pessimista 1 e 2 | 9,8 / 7,5 / +2,1 (-5,2 a +10,0) / 84% | 10,7 / 7,6 / +2,8 (-4,7 a +10,9) / 87% |
+| Caixa sem render: diferença | +3,5 (-3,4 a +10,8) | +3,5 (-3,5 a +11,1) |
+| H2, 🟢 em 12 meses | +5,5 (+0,6 a +10,3), 790 casos | +5,4 (+0,5 a +10,1), 781 casos |
+| H2, 🟢 em 24 e 36 meses | +8,9 e +17,1 | +8,8 e +16,9 |
+| H3: manteve o dividendo; dividendo seguinte | 58% contra 38%; 7,5% contra 6,5% | igual |
+| H4: abaixo de 8%, dentro, acima de 15% | 44 / 14 / 43% | 43 / 13 / 44% |
+| Selo parcial desde 2001: diferença / sorteios | +3,6 (+0,4 a +7,2) / 99,2% | +3,7 (+0,4 a +7,2) / 99,5% |
+| FIIs | -1,4 (-4,5 a +2,5) | igual |
+
+Todos os números que mudaram, um a um: `2026-12-selo-antes-e-depois.csv`, nesta pasta.
+
+**De onde vieram as mudanças**
+- **FRE em milhares:** 53 empresas acertadas. No selo, só a LIGT3 mudou: perdeu 9 meses de 🟢 que não merecia (905 aprovações, eram 914).
+- **Lista que faltava:** além das listas de recuperação já lidas, a B3 usou outra (código 58). OGXP3, ENEV3, LUPA3 e MMXM3, entre outras, passaram por ela
+  até 2022, e sairiam da carteira pelo preço de antes da queda. GOLL4 e AZUL4, depois de 2022.
+- **Trocas de código e fim de units ligados:** 9 entre 2010 e 2022 (NATU3 e NTCO3, SUZB5 e SUZB3, TRNA11 e TAEE11, TIET11 e AESB3, STBP11 e STBP3, entre outras) e
+  8 depois de 2022. Código trocado por outra classe que já negociava continua saindo pelo último preço.
+- **Bonificação em outra classe:** uma no período aberto (SANB3, 2014) e, depois, AXIA3, AXIA6, CYRE3 e RENT3.
+- **Recebido em papel fora da base:** CREM3 (2016), TMAR (2012) e outras no aberto; PCAR3 (2023) e OPCT3 (2026) depois.
+- **Desdobramentos:** 3 acertados no aberto (ATOM3 e ADHM3, pelo número de ações na CVM); um falso evitado (RPMG4). A composição das units IGTI11 e BMGB11 foi preenchida.
+
+**Saltos depois de 2022.** O programa `saltos.py` aponta 358 saltos acima de 35% nas ações (e 3 a mais na parte parcial), só com papel, dia e fator:
+- 27 têm evento anotado perto do dia. Dez eventos foram postos à mão (AMER3, AZUL3, BRPR3 duas vezes, JFEN3, LIQO3, NGRD3, PDGR3 duas vezes, SEQL3), pela lista da B3, pelo
+  Yahoo ou pelo número de ações na CVM.
+- 81 são do mesmo dia, 26/10/2026, em que o próprio Ibovespa também saltou. Quatro desdobramentos falsos desse dia foram tirados.
+- 250 não têm evento nas listas da B3 e do Yahoo, e ficam como alta ou queda de verdade. Em 56 deles o fator parecia redondo: comparei com o número de ações na CVM, e nenhum
+  mostrou desdobramento que faltasse. Em 13 desses 56 a CVM ainda não tinha a contagem de depois; os outros 194 não foram conferidos um a um.
+
+- Nos FIIs, 35 saltos. Dois eram desdobramentos que faltavam, provados pelo número de cotas no informe da CVM: SADI11 (10 por 1, 2024) e BLMO11 (262 por 1, 2023). Os outros não
+  têm mudança redonda no número de cotas; ERCR11 e VVMR11 não têm informe para comparar.
+
+**O que se viu do cofre nessa conferência, e que deve ser dito:** o fator de um salto é, na prática, o tamanho aproximado da alta ou queda daquele papel naquele dia. Então vi
+de forma grosseira a queda da AMER3 em janeiro/2023 e saltos de outros papéis, o dia 26/10/2026, e quais 8 papéis pagaram de uma vez mais de 20% do preço. Para acertar a BRPR3,
+a FASA3 e a ECOM3, olhei também a razão aproximada entre os preços da véspera e do dia (na BRPR3, em seis dias de 2023). Não vi série de preço, selo, carteira nem rendimento acumulado. As regras, os limites e o
+critério de sucesso não mudaram depois disso; o que mudou foi só a lista de eventos acima.
+
+A troca da PETZ3 pela AUAU3 (2026) segue ligada 1 para 1, sem a parte paga em ação resgatável.
+
+## 16. O que o protocolo prometia e faltou dizer
+
+**Quantos papéis ficaram sem dado, por ano** (papéis de boa negociação em outubro; os de abril são parecidos)
+
+| Ano | Papéis | Sem ligação com a CVM | Sem balanço | Sem lucro de 12 meses | Sem fonte de dividendos |
+|---|---|---|---|---|---|
+| 2012 | 164 | 0 | 0 | 14 | 5 |
+| 2013 | 167 | 0 | 0 | 7 | 5 |
+| 2014 | 162 | 0 | 0 | 3 | 4 |
+| 2015 | 136 | 0 | 0 | 1 | 2 |
+| 2016 | 139 | 0 | 0 | 6 | 2 |
+| 2017 | 167 | 0 | 0 | 3 | 4 |
+| 2018 | 161 | 0 | 0 | 5 | 2 |
+| 2019 | 171 | 0 | 0 | 1 | 2 |
+| 2020 | 209 | 0 | 0 | 6 | 2 |
+| 2021 | 268 | 0 | 0 | 7 | 6 |
+| 2022 | 240 | 0 | 0 | 9 | 5 |
+
+**Texto dos FIIs mudado depois do protocolo.** A primeira versão (commit `6f0ab98`) dizia só "quando há 12 meses de dividendos, informe mensal e preço", e prometia medir se a fonte
+de dividendos deixava de fora os fundos encerrados. No commit `5218459`, antes de qualquer resultado, isso virou: dividendos tirados do informe mensal da CVM e compras de janeiro/2018 em
+diante. O motivo foi o buraco do Yahoo. A mudança deveria ter sido anotada na hora e não foi.
+
+## 17. Congelado em 24/12/2026
+
+A impressão digital (sha256) de cada peça. O arquivo `2026-12-selo-congelado.json`, nesta pasta, é o que o programa confere antes de medir o cofre: se algo mudou, ele recusa.
+O código e a configuração são os desta pasta de trabalho (`frente-estudo`); juntar com outra versão do robô muda a impressão digital e trava a rodada.
+
+| Peça | sha256 |
+|---|---|
+| ate | 2026-12-23 |
+| codigo e configuracao | `a8c445c9bff6f173a84a4522f4b0d65bcadd14f2f635777b788807a952335963` |
+| config/ativos.yaml | `82ccd71761855b5c79cc74b3a749f32844741f47f6c4d36bdc05be51c94fd316` |
+| config/custos.yaml | `f912710e6e6cd07d3b357b931b0e31d1aa47e5a913c15af936ebf05f3945e461` |
+| config/horarios.yaml | `cb9acc62b3dd9358b93b129d73aa012bf5ec295736bdeb559df1470eef319363` |
+| config/impostos.yaml | `c7147d9b6ce96cbd04f5a0de4cc66a08c0adc173eb58938fd9a0503f20bfb19e` |
+| config/longo_prazo.yaml | `583884216969fd24401a38dbe81aaa7631c334829bcc08dd5f4e9c04023c5a7c` |
+| config/risco.yaml | `987a930dae93c02462a2cc7bd1bf9f0af573f45c1d2df031719a22083fb74c0e` |
+| b3_bruto | `36a0c7dfd1de2f877d012102a522148cd99693717267ab7a177e6834a7e7b545` |
+| trocas_ticker.parquet | `1592750052da44c1e91985195b8627acb32358a0b104a7c1915862fb8ecc52f9` |
+| macro | `a010ab72942229c560dd5d617d6e6f26385f8364c8e648f724fd4c02ae075b0e` |
+| cdi_antigo.parquet | `48f67d34094cbe57a4e81a71d6c46cc50ac74f383142bf7586247b6ad0b4b142` |
+| ibov_antigo.parquet | `7e37f11c69ae703932185c30a8222de01afd965b59b50466b95c8ddd6b5ac549` |
+| liquidos.parquet | `880ec34aa96e9f9abec056a03f62bbd4ff6bbfafe1545a6775154b2dfcbfd85c` |
+| liquidos_antigos.parquet | `b8b7e1d2c49271a5a8d6aaf4588abf9a7ee286fb94b34c0a0bccce2d23f6b3bf` |
+| liquidos_fii.parquet | `6fc54977184c8dbad8a43f8e914b9bda8165792780f67ef4bbc5d7c20fa3a979` |
+| nomes.parquet | `eae8b17e690b238de529d19099a368d9344f367b14a4a2b194bec29ca97fbba0` |
+| novos.parquet | `71d698ade549c5acfd5bf0ec3998e123d4037531daa20059e7d6ca149b72bbae` |
+| trocas_todas.parquet | `a2675fa0849a9c31eacc76f154ee5ef63a4aee43b980b8e1bd0053dab2cc8985` |
+| coleta.json | `f8ef4dadd00e2daa85e0a0dd7eef8e943b5658b0f8c34142f946409e6afc48ac` |
+| b3_especial | `188ab8f32385ecb25156f47e288d5abc169204e2c93f7930c18366ca62294233` |
+| fii_bruto | `ccbb5c4995a0a34ba493810622b1bdcacbc24db26665c771209f80fa670929bc` |
+| acoes_antigas | `015c17a85b94068471dbfd8d2c2d30994617934e1b2c382584f93918f2463f5a` |
+| cvm | `742ddb017eee80ec2af421c41c25ddbf5eeb934d3cecf725b9a5b9f82f21ad82` |
+| b3div | `8cda9c8bacfc1ab8e3291ece2aff691c62c683c15dd93ecf3cf13b3534583e63` |
+| b3nome | `8036c4b5994c03e3c5c9c0844ecfa7746a29e72c7e50e34d4071e926d1c68762` |
+| yahoo | `6c6c9367a9df8fd4be8587e5f25045f625ef8896641b54062a09706c253ea2f6` |
+| cofre/base.db | `032aea5830d07e6463271491d42be23133e9771631874166209ebaeaa011f4b0` |
+| cofre/base_fii.db | `674c486bdfd9263cd5c70d322e584bc11e63d9154f864e611ed431dbc1e9e597` |
+| cofre/base_parcial.db | `2f992205dfc9d482a24914cd015b3ede43c03a303da030781ec90d87111f80f1` |
+
+Os selos guardados foram apagados. Os três comandos, um por vez, da raiz da cópia `rob-estudo`:
+
+```
+S=/tmp/claude-0/s/532146007551/scratchpad/estudo-selo
+for P in principal parcial fiis; do
+  .venv/bin/python -m cerebro.longo_prazo.estudo.rodar medir --parte $P --baixado $S --publico $S/publico --ate 2026-12-23 --abrir-cofre > $S/cofre_$P.txt
+done
+```
+
+O veredito sai só da parte principal, no tratamento principal. Se um comando cair no meio, antes de gravar o resultado, ele pode ser repetido igual.

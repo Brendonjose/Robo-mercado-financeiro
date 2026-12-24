@@ -40,6 +40,7 @@ PRIMEIRO_ANO = 2010
 CENTAVOS = 0.10                 # abaixo disto, um centavo de variação parece desdobramento
 RAZOES_ANTIGAS = (2, 3, 4, 5, 6, 8, 10, 20, 25, 50, 100, 200, 250, 300, 400, 500, 1000, 2000, 2500, 3000, 5000,
                   10_000, 50_000)
+VEZES_DE_ERRO = 3               # fontes de dividendo que diferem tanto assim não falam da mesma quantidade
 DIAS_MESMO_EVENTO = 10          # desdobramentos das duas fontes a até tantos dias são o mesmo
 
 TABELAS = """
@@ -51,10 +52,11 @@ CREATE TABLE cadastro (cnpj TEXT, recebido TEXT, nome TEXT, setor TEXT, tipo TEX
 CREATE TABLE codigos (ticker TEXT PRIMARY KEY, cnpj TEXT, acoes_por_papel INTEGER, origem TEXT);
 CREATE TABLE ativos (ticker TEXT PRIMARY KEY, ativo TEXT);
 CREATE TABLE fontes (ativo TEXT PRIMARY KEY, yahoo INTEGER, b3 INTEGER);
-CREATE TABLE pagamentos (ativo TEXT, data TEXT, valor REAL, capital REAL, fonte TEXT, na_duvida INTEGER);
+CREATE TABLE pagamentos (ativo TEXT, data TEXT, valor REAL, capital REAL, fonte TEXT, na_duvida INTEGER,
+    valor_b3 REAL);         -- o que valeria se, na dúvida, a lista da B3 mandasse
 CREATE TABLE desdobramentos (ativo TEXT, data TEXT, fator REAL, origem TEXT);
 CREATE TABLE recusados (ativo TEXT, data TEXT, fator REAL, origem TEXT);
-CREATE TABLE em_acoes (ativo TEXT, data TEXT, recebe TEXT, por_papel REAL, tipo TEXT);
+CREATE TABLE em_acoes (ativo TEXT, data TEXT, recebe TEXT, por_papel REAL, tipo TEXT);      -- recebe: ISIN
 CREATE TABLE fii_mes (cnpj TEXT, mes TEXT, isin TEXT, vp_cota REAL, cotas REAL, segmento TEXT, nome TEXT, recebido TEXT, dy REAL);
 """
 
@@ -67,7 +69,7 @@ UNITS = {
     "STBP11": [("9999", 5)], "TIET11": [("9999", 5)], "VVAR11": [("9999", 3)], "RNEW11": [("9999", 3)],
     "ABRE11": [("9999", 3)], "KROT11": [("9999", 7)], "ALLL11": [("9999", 5)], "AEDU11": [("9999", 7)],
     "SEBB11": [("9999", 7)], "CTAX11": [("9999", 5)], "CPLE11": [("9999", 5)], "MODL11": [("9999", 3)],
-    "BRBI11": [("9999", 3)], "GETT11": [("9999", 2)], "BIDI11": [("9999", 3)], "SAPR11": [("9999", 5)],
+    "BRBI11": [("9999", 3)], "GETT11": [("9999", 2)], "BIDI11": [("9999", 3)], "IGTI11": [("9999", 3)], "BMGB11": [("9999", 4)], "SAPR11": [("9999", 5)],
 }
 
 
@@ -87,13 +89,44 @@ DESDOBRAMENTOS_A_MAO = {
     "SGPS3": [("2015-10-22", 0.25)], "SQIA3": [("2019-10-01", 4)], "TELB4": [("2011-01-24", 0.0001)],
     "TERI3": [("2015-11-26", 0.02)], "TESA3": [("2013-05-16", 0.1), ("2015-10-21", 1 / 30)],
     "TOYB3": [("2015-08-27", 1 / 250_000)], "TOYB4": [("2015-08-26", 1 / 250_000)],
-    "UGPA3": [("2011-08-05", 4)], "UGPA4": [("2011-02-17", 4)]}
+    "UGPA3": [("2011-08-05", 4)], "UGPA4": [("2011-02-17", 4)],
+    # emenda de 24/12/2026, pelo número de ações na CVM ou pela lista da B3 (que o preço, com a volatilidade, não confirmava)
+    "ATOM3": [("2016-07-26", 1 / 3)], "ADHM3": [("2016-06-22", 0.1), ("2017-01-23", 0.25)],
+    "BRPR3": [("2023-02-24", 0.025), ("2023-08-31", 0.04)],         # no segundo, devolveu quase todo o capital no mesmo dia
+    "AMER3": [("2024-08-27", 0.01)], "NGRD3": [("2024-10-08", 0.04)], "PDGR3": [("2025-02-28", 0.008), ("2025-11-17", 0.005)],
+    "AZUL3": [("2026-02-19", 1 / 75)], "LIQO3": [("2026-07-31", 0.3)], "JFEN3": [("2026-09-18", 0.2)],
+    "SEQL3": [("2026-11-03", 1 / 150)],
+    # FIIs, pelo número de cotas no informe da CVM, com o patrimônio igual
+    "BLMO11": [("2023-12-27", 262)], "SADI11": [("2024-10-17", 10)]}
+
+# Saltos que o programa tomaria por desdobramento e não são, ou são de outro tamanho (o certo está na lista acima).
+NAO_E_DESDOBRAMENTO = {
+    ("RPMG4", "2012-10-23"),                                        # volta ao pregão depois do pedido de recuperação
+    ("ADHM3", "2017-01-23"), ("BRPR3", "2023-08-31"),
+    # dia em que a bolsa inteira saltou, e o número de ações na CVM não mudou
+    ("ARML3", "2026-10-26"), ("CEAB3", "2026-10-26"), ("PGMN3", "2026-10-26"), ("SBFG3", "2026-10-26")}
 
 # Reorganizações em que o dono recebeu papéis que a lista não avalia: em dinheiro, por ação, igual à queda do dia.
 RECEBIDO_A_MAO = {
     "ITUB3": ("2021-10-04", 5.59), "ITUB4": ("2021-10-04", 5.33),       # XPart, depois XP
     "LAME3": ("2021-07-19", 12.79), "LAME4": ("2021-07-19", 13.00),     # Americanas
     "JSLG3": ("2020-11-11", 20.40)}                                     # virou Simpar; o código voltou com outra empresa
+
+
+# Trocas de código em que a quantidade muda, que o programa de trocas do robô não acha: (antigo, novo, dia, novos por antigo).
+# Só quando o código novo não existia antes: quem é trocado por outra classe que já negociava sai pelo último preço.
+TROCAS_A_MAO: list[tuple[str, str, str, float]] = [
+    # só a parte exploratória alcança as de antes de 2010
+    ("CGAS4", "CGAS5", "2001-06-04", 1), ("PLAS4", "PLAS3", "2007-04-13", 1), ("BRSR11", "BRSR6", "2007-09-03", 3),
+    ("EQTL11", "EQTL3", "2008-04-07", 1), ("ESTC11", "ESTC3", "2008-07-11", 1),
+    # fim de units e de classes
+    ("AEDU11", "AEDU3", "2010-12-06", 1), ("CLSC6", "CLSC4", "2012-01-20", 1), ("TRNA11", "TAEE11", "2012-05-29", 1),
+    ("ABRE11", "ABRE3", "2014-09-26", 3), ("STBP11", "STBP3", "2016-08-22", 5), ("SUZB5", "SUZB3", "2017-11-10", 1),
+    ("BMGB11", "BMGB4", "2019-11-29", 4), ("NATU3", "NTCO3", "2019-12-18", 1), ("TIET11", "AESB3", "2021-03-29", 1),
+    # depois de 2022: fatores da lista da B3 e da proposta das empresas
+    ("NTCO3", "NATU3", "2025-07-02", 1), ("GOLL4", "GOLL54", "2025-06-12", 1), ("AZUL4", "AZUL54", "2025-12-23", 1),
+    ("AZUL54", "AZUL53", "2026-01-13", 75), ("AZUL53", "AZUL3", "2026-04-20", 1), ("RAIZ4", "RAIZ55", "2026-11-03", 1),
+    ("TRAD3", "ECOM3", "2026-07-07", 1), ("FICT3", "FASA3", "2026-08-31", 1)]
 
 
 # ---------- leitura ----------
@@ -136,6 +169,28 @@ def ler_capital(pasta: Path, ano_final: int) -> Capital:
 
 
 ANO_SEM_BALANCO = 2009          # até aqui a CVM não abre os balanços: vale o resumo do FRE
+
+
+def acertar_escala_do_fre(con: sqlite3.Connection) -> dict[str, int]:
+    """Há FRE em milhares (ou milhões) de reais com o rótulo "Unidade". O patrimônio do balanço da mesma empresa mostra: se
+    ele é perto de 1.000 (ou 1 milhão) de vezes o do FRE, a entrega inteira é multiplicada. Devolve {cnpj: vezes}."""
+    balanco: dict[str, dict[str, float]] = defaultdict(dict)
+    for cnpj, texto in con.execute("SELECT cnpj, periodos FROM documentos WHERE tipo = 'dfp' AND data < '2013'"):
+        balanco[cnpj] |= {p[0]: abs(p[4]) for p in json.loads(texto) if p[1] == 12 and p[4]}
+    entregas = defaultdict(list)
+    for cnpj, recebido, fim, patrimonio in con.execute("SELECT cnpj, recebido, fim, patrimonio FROM anos_do_fre ORDER BY fim"):
+        if patrimonio and balanco[cnpj]:
+            perto = min(balanco[cnpj], key=lambda f: abs((_dia(f) - _dia(fim)).days))
+            entregas[cnpj, recebido].append((abs((_dia(perto) - _dia(fim)).days), balanco[cnpj][perto] / abs(patrimonio)))
+    achados = {}
+    for (cnpj, recebido), razoes in entregas.items():
+        razao = min(razoes)[1]              # a do ano mais perto do balanço
+        vezes = next((v for v in (1000, 1_000_000) if v / 2 < razao < v * 2), None)
+        if vezes:
+            achados[cnpj] = vezes
+            con.execute("UPDATE anos_do_fre SET lucro = lucro * ?1, patrimonio = patrimonio * ?1, receita = receita * ?1 "
+                        "WHERE cnpj = ?2 AND recebido = ?3", (vezes, cnpj, recebido))
+    return achados
 
 
 def _guardar_anos_do_fre(con: sqlite3.Connection, pasta: Path, ano: int, ate: str) -> None:
@@ -217,16 +272,25 @@ def _guardar_cadastro(con: sqlite3.Connection, pasta: Path, ano: int, ate: str) 
 
 def ligar_ativos(tickers: Iterable[str], trocas: pd.DataFrame, ate: date) -> dict[str, str]:
     """{código de qualquer época: último código da mesma ação até o dia}."""
-    trocas = trocas[trocas["data"] <= pd.Timestamp(ate)]
-    seguinte = dict(zip(trocas["antigo"], trocas["novo"]))
+    trocas = trocas[trocas["data"] <= pd.Timestamp(ate)].sort_values("data", kind="stable")
+    atual = {t: t for t in {*tickers, *trocas["antigo"], *trocas["novo"]}}
+    for antigo, novo in zip(trocas["antigo"], trocas["novo"]):      # em ordem: um código pode voltar anos depois
+        for t in [t for t, fim in atual.items() if fim == antigo]:
+            atual[t] = novo
+        atual[novo] = novo
+    return atual
 
-    def fim(t: str) -> str:
-        vistos = set()
-        while t in seguinte and t not in vistos:
-            vistos.add(t)
-            t = seguinte[t]
-        return t
-    return {t: fim(t) for t in {*tickers, *seguinte, *seguinte.values()}}
+
+def juntar_trocas(trocas: pd.DataFrame, a_mao: Iterable[tuple] | None = None) -> pd.DataFrame:
+    """As trocas de código que o robô achou pelo preço e as que mudaram a quantidade, que ele não acha."""
+    novas = pd.DataFrame([t[:3] for t in (TROCAS_A_MAO if a_mao is None else a_mao)], columns=["antigo", "novo", "data"])
+    return pd.concat([trocas, novas.assign(data=pd.to_datetime(novas["data"]))], ignore_index=True)
+
+
+def fatores_da_troca(tickers: list[str], a_mao: Iterable[tuple] | None = None) -> list[tuple[str, float]]:
+    """[(dia, papéis novos por antigo)] das trocas à mão por que o papel passou."""
+    return [(dia, fator) for antigo, novo, dia, fator in (TROCAS_A_MAO if a_mao is None else a_mao)
+            if antigo in tickers and novo in tickers and fator != 1]
 
 
 def acoes_da_unit(ticker: str, dia: str) -> int | None:
@@ -235,14 +299,33 @@ def acoes_da_unit(ticker: str, dia: str) -> int | None:
 
 # ---------- desdobramentos ----------
 
-def _fator_b3(evento: dict) -> float | None:
-    """Papéis novos por antigo. None = o evento não muda a quantidade."""
-    numero = float(evento["factor"].replace(".", "").replace(",", "."))
+def _numero_b3(evento: dict) -> float:
+    return float(evento["factor"].replace(".", "").replace(",", "."))
+
+
+def _e_a_mesma_acao(evento: dict, meus: set[str]) -> bool:
+    """A ação entregue é a própria: mesmo ISIN, um que o papel já teve, ou o recibo ("R01") que depois vira ela."""
+    recebe = evento["assetIssued"]
+    return not recebe or recebe in meus or (recebe[:6] in {i[:6] for i in meus} and recebe[6:9] == "R01")
+
+
+def _fator_b3(evento: dict, meus: set[str]) -> float | None:
+    """Papéis novos por antigo. None = o evento não muda a quantidade deste papel."""
+    if not _e_a_mesma_acao(evento, meus):
+        return None
+    numero = _numero_b3(evento)
     if evento["label"] == "GRUPAMENTO":
         return numero or None
     if evento["label"] in ("DESDOBRAMENTO", "BONIFICACAO"):
         return 1 + numero / 100
     return None
+
+
+def _recebe_em_acoes(evento: dict, meus: set[str]) -> tuple[str, float] | None:
+    """(ISIN, quantas por papel) quando o dono recebe ação de outro código: cisão ou bonificação em outra classe."""
+    if evento["label"] not in ("BONIFICACAO", "CIS RED CAP", "CIS RED CAP QTD", "REST CAP ACOES") or _e_a_mesma_acao(evento, meus):
+        return None
+    return evento["assetIssued"], _numero_b3(evento) / 100
 
 
 def _data_b3(texto: str) -> date:
@@ -306,11 +389,14 @@ def _na_quantidade_da_epoca(pagos: list, desdobramentos: list) -> dict[str, floa
     return saida
 
 
-def _anuncios(pagos: b3_dividendos.Pagamentos, classe: str | None) -> dict[str, b3_dividendos.Anuncio]:
-    """Da lista da B3, só a classe do papel, pelo primeiro dia sem direito."""
+def _anuncios(pagos: b3_dividendos.Pagamentos, fins: list[tuple[str, str]]) -> dict[str, b3_dividendos.Anuncio]:
+    """Da lista da B3, só a classe que o papel tinha no dia, pelo primeiro dia sem direito.
+
+    fins: (código, último pregão com ele), do mais velho ao mais novo."""
     saida: dict[str, b3_dividendos.Anuncio] = {}
     for (tipo, data_com), a in pagos.items():
-        if tipo != classe:
+        ticker = next((t for t, fim in fins if data_com <= fim), fins[-1][0])
+        if tipo != dividendos.CLASSES.get(ticker[4:]):
             continue
         dia = dividendos._pregao_seguinte(_dia(data_com)).isoformat()
         antes = saida.get(dia, b3_dividendos.Anuncio((), False))
@@ -363,33 +449,45 @@ class Baixados:
 
 
 def _guardar_papel(con: sqlite3.Connection, ativo: str, tickers: list[str], precos: pd.DataFrame, baixados: Baixados,
-                   isin_ticker: dict[str, str], ate: str) -> None:
+                   ate: str) -> None:
     yahoo, (lista, tem_b3) = baixados.yahoo(tickers), baixados.lista_b3(tickers)
     con.execute("INSERT INTO fontes VALUES (?, ?, ?)", (ativo, yahoo is not None, tem_b3))
-    eventos = baixados.eventos_b3(tickers, set(precos["isin"]))
+    meus = set(precos["isin"])
+    eventos = baixados.eventos_b3(tickers, meus)
     seguinte = {id(e): dividendos._pregao_seguinte(_data_b3(e["lastDatePrior"])).isoformat() for e in eventos}
-    do_b3 = [(seguinte[id(e)], f) for e in eventos if (f := _fator_b3(e)) and f != 1]
+    do_b3 = [(seguinte[id(e)], f) for e in eventos if (f := _fator_b3(e, meus)) and f != 1]
     do_yahoo = [(d, f) for d, f in (yahoo or {}).get("desdobramentos", []) if f != 1]
     aceitos, recusados = juntar_desdobramentos(precos, do_yahoo, do_b3)
-    aceitos += [(d, f, "a mão") for d, f in DESDOBRAMENTOS_A_MAO.get(ativo, ())
+    aceitos = [e for e in aceitos if (ativo, e[0]) not in NAO_E_DESDOBRAMENTO]
+    aceitos += [(d, f, "a mão") for d, f in [x for t in tickers for x in DESDOBRAMENTOS_A_MAO.get(t, ())]
                 if not any(abs((_dia(d) - _dia(e[0])).days) <= DIAS_MESMO_EVENTO for e in aceitos)]
     aceitos += desdobramentos_antigos(precos, aceitos)
-    con.executemany("INSERT INTO desdobramentos VALUES (?, ?, ?, ?)", [(ativo, *e) for e in aceitos if e[0] <= ate])
+    aceitos += [(d, f, "troca") for d, f in fatores_da_troca(tickers)]
+    con.executemany("INSERT INTO desdobramentos VALUES (?, ?, ?, ?)", [
+        (ativo, *e) for e in aceitos if e[0] <= ate])
     con.executemany("INSERT INTO recusados VALUES (?, ?, ?, ?)", [(ativo, *e) for e in recusados if e[0] <= ate])
+    a_mao = next((RECEBIDO_A_MAO[t] for t in tickers if t in RECEBIDO_A_MAO), None)
     for e in eventos:
-        recebe = isin_ticker.get(e["assetIssued"])
-        if e["label"] in ("CIS RED CAP", "REST CAP ACOES", "INCORPORACAO") and recebe not in (None, *tickers) and seguinte[id(e)] <= ate:
-            con.execute("INSERT INTO em_acoes VALUES (?, ?, ?, ?, ?)", (
-                ativo, seguinte[id(e)], recebe, float(e["factor"].replace(".", "").replace(",", ".")) / 100, e["label"]))
-    if ativo in RECEBIDO_A_MAO and RECEBIDO_A_MAO[ativo][0] <= ate:
-        dia, valor = RECEBIDO_A_MAO[ativo]
-        con.execute("INSERT INTO em_acoes VALUES (?, ?, NULL, ?, 'a mão')", (ativo, dia, valor))
+        dia, recebido = seguinte[id(e)], _recebe_em_acoes(e, meus)
+        if recebido and dia <= ate and not (a_mao and a_mao[0] == dia):
+            con.execute("INSERT INTO em_acoes VALUES (?, ?, ?, ?, ?)", (ativo, dia, *recebido, e["label"]))
+    if a_mao and a_mao[0] <= ate:
+        con.execute("INSERT INTO em_acoes VALUES (?, ?, NULL, ?, 'a mão')", (ativo, *a_mao))
     pagos = _na_quantidade_da_epoca((yahoo or {}).get("dividendos", []), (yahoo or {}).get("desdobramentos", []))
-    anuncios = _anuncios(lista, dividendos.CLASSES.get(tickers[0][4:]))
+    fins = {t: d.date().isoformat() for t, d in zip(precos["ticker"], precos["data"])}      # em ordem de dia
+    anuncios = _anuncios(lista, sorted(fins.items(), key=lambda x: x[1]))
     juntos = dividendos.juntar({d: v for d, v in pagos.items() if d <= ate},
                                {d: a for d, a in anuncios.items() if d <= ate})
-    con.executemany("INSERT INTO pagamentos VALUES (?, ?, ?, ?, ?, ?)", [
-        (ativo, p.data, p.valor, p.capital or 0, p.fonte, p.na_duvida) for p in juntos])
+    con.executemany("INSERT INTO pagamentos VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        (ativo, p.data, p.valor, p.capital or 0, p.fonte, p.na_duvida, valor_da_b3(p)) for p in juntos])
+
+
+def valor_da_b3(p: dividendos.Pagamento) -> float:
+    """O dividendo se, na discordância, a lista da B3 mandasse. Diferença de 3 vezes ou mais é quantidade trocada."""
+    if not p.na_duvida:
+        return p.valor
+    oficial = p.valor_b3 - (p.capital or 0)
+    return oficial if oficial < VEZES_DE_ERRO * p.valor else p.valor
 
 
 def ler_precos(pasta: Path, ate: date, colunas: list[str] | None = None) -> pd.DataFrame:
@@ -436,6 +534,7 @@ def montar(destino: Path, baixado: Path, precos: Path, trocas: Path, ate: date, 
             _guardar_documentos(con, pasta, tipo, ano, capital, limite)
         log.info("CVM %d: pronto", ano)
         con.commit()
+    log.info("FRE em milhares ou milhões: %d empresas", len(acertar_escala_do_fre(con)))
     baixados, do_cadastro = Baixados(baixado), _codigos_do_cadastro(pasta, ate.year)
     df = ler_precos_todos(precos, baixado / "b3_especial", ate, COLUNAS)
     for ativo, tickers in _guardar_papeis(con, df, baixados, pd.read_parquet(trocas), ate):
@@ -453,13 +552,12 @@ COLUNAS = ["data", "ticker", "isin", "fechamento", "quantidade"]
 def _guardar_papeis(con: sqlite3.Connection, df: pd.DataFrame, baixados: Baixados, trocas: pd.DataFrame,
                     ate: date) -> Iterable[tuple[str, list[str]]]:
     """Dividendos e desdobramentos de cada papel. Devolve (papel, códigos que ele teve, do mais novo ao mais velho)."""
-    mapa = ligar_ativos(set(baixados.nomes["ticker"]), trocas, ate)
-    isin_ticker = dict(zip(df["isin"], df["ticker"]))
+    mapa = ligar_ativos(set(baixados.nomes["ticker"]), juntar_trocas(trocas), ate)
     df = df[df["ticker"].isin(mapa)].assign(ativo=lambda x: x["ticker"].map(mapa)).sort_values("data")
     for ativo, parte in df.groupby("ativo"):
         tickers = list(dict.fromkeys(reversed(parte["ticker"].tolist())))
         parte = parte.drop_duplicates("data", keep="last").reset_index(drop=True)
-        _guardar_papel(con, ativo, tickers, parte, baixados, isin_ticker, ate.isoformat())
+        _guardar_papel(con, ativo, tickers, parte, baixados, ate.isoformat())
         con.executemany("INSERT INTO ativos VALUES (?, ?)", [(t, ativo) for t in tickers])
         yield ativo, tickers
 
@@ -535,7 +633,7 @@ def _dividendos_do_informe(con: sqlite3.Connection, ativo: str, precos: pd.DataF
     for mes, valor, _ in linhas:
         dia = next((d for d in pregoes if d[:7] > mes), None)
         if dia and dia <= ate:
-            con.execute("INSERT INTO pagamentos VALUES (?, ?, ?, 0, 'informe', 0)", (ativo, dia, valor))
+            con.execute("INSERT INTO pagamentos VALUES (?, ?, ?, 0, 'informe', 0, ?)", (ativo, dia, valor, valor))
 
 
 # Empresas que a B3 não acha mais pelo código: CNPJ conferido pelo nome no cadastro da CVM.

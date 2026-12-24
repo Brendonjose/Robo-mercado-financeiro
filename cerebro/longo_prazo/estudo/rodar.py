@@ -1,6 +1,7 @@
 """Roda o estudo por etapas. Exemplo, da pasta do projeto:
 
     python -m cerebro.longo_prazo.estudo.rodar montar --baixado PASTA --publico PASTA_DATA
+    python -m cerebro.longo_prazo.estudo.rodar congelar --baixado PASTA --publico PASTA_DATA --ate DIA --abrir-cofre
     python -m cerebro.longo_prazo.estudo.rodar medir  --baixado PASTA --publico PASTA_DATA
 
 Sem --abrir-cofre, nada depois de 31/12/2022 é lido. O cofre só se abre uma vez, com o Brendon.
@@ -9,6 +10,7 @@ Sem --abrir-cofre, nada depois de 31/12/2022 é lido. O cofre só se abre uma ve
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import pickle
@@ -27,7 +29,11 @@ from cerebro.longo_prazo.estudo.momento import Historico, Opcoes
 from cerebro.longo_prazo.selo import carregar_limites
 
 INICIO = date(2012, 4, 1)       # primeiro mês com as 7 regras calculáveis (ver o protocolo)
-PROCESSOS = 3                   # a máquina tem 4 núcleos e outros trabalhos
+PROCESSOS = 2                   # a máquina tem 4 núcleos e outros trabalhos
+
+
+class DataAlemDosDados(ValueError):
+    """Pediram um dia que alguma das fontes não tem: o que falta viraria rendimento zero sem ninguém notar."""
 
 
 class Pastas:
@@ -39,17 +45,34 @@ class Pastas:
         self.saida.mkdir(exist_ok=True)
 
 
+def _ler_indice(antigo: Path, novo: Path, coluna: str) -> pd.Series:
+    df = pd.concat([pd.read_parquet(antigo), pd.read_parquet(novo)]).drop_duplicates("data", keep="last")
+    return df.set_index("data")[coluna].sort_index()
+
+
+def _cdi(p: Pastas) -> pd.Series:
+    return _ler_indice(p.baixado / "cdi_antigo.parquet", p.macro / "cdi_diario.parquet", "valor")
+
+
+def _ibovespa(p: Pastas) -> pd.Series:
+    return _ler_indice(p.baixado / "ibov_antigo.parquet", p.macro / "ibovespa.parquet", "ibovespa")
+
+
+def _conferir_fim(nome: str, serie: pd.Series, dias: list[date]) -> None:
+    if dias[-1] > serie.index[-1].date():
+        raise DataAlemDosDados(f"{nome} só vai até {serie.index[-1]:%d/%m/%Y}; pediram até {dias[-1]:%d/%m/%Y}")
+
+
 def ler_cdi(p: Pastas, dias: list[date]) -> np.ndarray:
-    partes = [pd.read_parquet(p.baixado / "cdi_antigo.parquet"), pd.read_parquet(p.macro / "cdi_diario.parquet")]
-    cdi = pd.concat(partes).drop_duplicates("data", keep="last").set_index("data")["valor"] / 100
+    cdi = _cdi(p) / 100
+    _conferir_fim("O CDI", cdi, dias)
     return cdi.reindex(pd.DatetimeIndex(dias)).fillna(0).to_numpy()
 
 
 def ler_ibovespa(p: Pastas, dias: list[date]) -> np.ndarray:
     """Retorno diário. O Ibovespa já conta os dividendos como reinvestidos."""
-    partes = [pd.read_parquet(p.baixado / "ibov_antigo.parquet"), pd.read_parquet(p.macro / "ibovespa.parquet")]
-    i = pd.concat(partes).drop_duplicates("data", keep="last").set_index("data")["ibovespa"].sort_index()
-    alvo = pd.DatetimeIndex(dias)
+    i, alvo = _ibovespa(p), pd.DatetimeIndex(dias)
+    _conferir_fim("O Ibovespa", i, dias)
     return i.reindex(i.index.union(alvo)).ffill().reindex(alvo).pct_change().fillna(0).to_numpy()
 
 
@@ -86,25 +109,97 @@ PARTES = {"principal": Parte("principal", "base.db", "acao", "acoes", INICIO),
           "fiis": Parte("fiis", "base_fii.db", "fii", "fiis", date(2018, 1, 1))}
 
 
+def ultimo_dia_comum(p: Pastas, parte: Parte) -> date:
+    """O último dia que todas as fontes têm. As de balanço e dividendo não dizem até quando vão: vale o dia da coleta,
+    anotado em coleta.json."""
+    pastas = [p.baixado / "fii_bruto"] if parte.nome == "fiis" else [p.precos, p.baixado / "b3_especial"]
+    fins = [pd.read_parquet(sorted(pasta.glob("*.parquet"))[-1], columns=["data"])["data"].max().date() for pasta in pastas]
+    fins += [s.index[-1].date() for s in (_cdi(p), _ibovespa(p))]
+    fins += [date.fromisoformat(d) for d in json.loads((p.baixado / "coleta.json").read_text(encoding="utf-8")).values()]
+    return min(fins)
+
+
+def conferir_datas(p: Pastas, parte: Parte) -> None:
+    fim = ultimo_dia_comum(p, parte)
+    if p.ate > fim:
+        raise DataAlemDosDados(f"o último dia que todas as fontes têm é {fim:%d/%m/%Y}; use --ate até ele")
+
+
+def marca_do_codigo() -> str:
+    """Impressão digital de tudo o que muda um selo ou uma conta: programas do longo prazo, o que eles usam e os limites."""
+    raiz = Path(__file__).resolve().parents[3]
+    arquivos = [*(raiz / "cerebro").rglob("*.py"), *(raiz / "comum").rglob("*.py"), *(raiz / "config").glob("*.yaml")]
+    marca = hashlib.sha256()
+    for a in sorted(arquivos):
+        marca.update(str(a.relative_to(raiz)).encode() + b"\0" + a.read_bytes())
+    return marca.hexdigest()
+
+
+def marca_do_arquivo(arquivo: Path) -> str:
+    with arquivo.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+CONGELADO = Path(__file__).resolve().parents[3] / "docs" / "estudos" / "2026-12-selo-congelado.json"
+
+
+class NaoCongelado(RuntimeError):
+    """O cofre só mede o que foi congelado antes, e uma vez só."""
+
+
+def _marcas(p: Pastas) -> dict[str, str]:
+    """Do dia final, do código com a configuração, e de cada pasta ou arquivo de dados."""
+    raiz = Path(__file__).resolve().parents[3]
+    dados = [p.precos, p.trocas, p.macro, *sorted(x for x in p.baixado.glob("*.parquet")), p.baixado / "coleta.json",
+             *(p.baixado / n for n in ("b3_especial", "fii_bruto", "acoes_antigas", "cvm", "b3div", "b3nome", "yahoo")),
+             *sorted(p.saida.glob("*.db"))]
+    marcas = {"ate": str(p.ate), "codigo e configuracao": marca_do_codigo()}
+    marcas |= {f"config/{a.name}": marca_do_arquivo(a) for a in sorted((raiz / "config").glob("*.yaml"))}
+    for d in dados:
+        arquivos = sorted(d.iterdir()) if d.is_dir() else [d] if d.exists() else []
+        junto = hashlib.sha256("".join(a.name + marca_do_arquivo(a) for a in arquivos).encode()).hexdigest()
+        marcas[f"{d.parent.name}/{d.name}" if d.suffix == ".db" else d.name] = junto
+    return marcas
+
+
+def congelar(p: Pastas, papel: Path = CONGELADO) -> None:
+    papel.write_text(json.dumps(_marcas(p), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def conferir_congelado(p: Pastas, parte: Parte, papel: Path = CONGELADO) -> None:
+    if not papel.exists():
+        raise NaoCongelado("nada foi congelado ainda")
+    antes, agora = json.loads(papel.read_text(encoding="utf-8")), _marcas(p)
+    if mudou := [k for k in {**antes, **agora} if antes.get(k) != agora.get(k)]:
+        raise NaoCongelado(f"mudou depois de congelado: {', '.join(mudou)}")
+    if (p.saida / f"resultado_{parte.nome}.pkl").exists():
+        raise NaoCongelado("o cofre só se abre uma vez, e esta parte já foi medida")
+
+
 def _selos_de(dias: list[date], p: Pastas, parte: Parte, opcoes: Opcoes) -> list[list[dict]]:
     h = Historico(p.saida / parte.banco, parte.precos_do_robo(p), p.ate, p.abrir_cofre, opcoes, parte.tipo)
     return [h.selos_em(d) for d in dias]
 
 
+def _calcular(dias: list[date], p: Pastas, parte: Parte, opcoes: Opcoes) -> list[list[dict]]:
+    with ProcessPoolExecutor(PROCESSOS) as fila:
+        feitas = list(fila.map(partial(_selos_de, p=p, parte=parte, opcoes=opcoes), [dias[i::PROCESSOS] for i in range(PROCESSOS)]))
+    selos: list = [None] * len(dias)
+    for i, feita in enumerate(feitas):
+        selos[i::PROCESSOS] = feita
+    return selos
+
+
 def calcular_selos(p: Pastas, parte: Parte, tab: mercado_total.Tabelas, calendario: list[simular.Mes],
                    opcoes: Opcoes = Opcoes()) -> list:
-    """Os selos de cada mês, de todos os papéis negociados no último ano. Fica guardado em disco."""
-    primeira = "_v1" if opcoes.data_da_primeira_versao else ""
-    arquivo = p.saida / f"selos_{parte.nome}{primeira}.pkl"
+    """Os selos de cada mês, de todos os papéis negociados no último ano. Ficam em disco, com a marca da base, do código,
+    da configuração, das datas e das opções no nome: mudou qualquer uma, a conta é refeita."""
+    dias = [tab.dias[m.dados] for m in calendario]
+    tudo = "|".join([marca_do_arquivo(p.saida / parte.banco), marca_do_codigo(), str(p.ate), repr(opcoes), *map(str, dias)])
+    arquivo = p.saida / f"selos_{parte.nome}_{hashlib.sha256(tudo.encode()).hexdigest()[:16]}.pkl"
     if arquivo.exists():
         return pickle.loads(arquivo.read_bytes())
-    dias = [tab.dias[m.dados] for m in calendario]
-    partes = [dias[i::PROCESSOS] for i in range(PROCESSOS)]
-    with ProcessPoolExecutor(PROCESSOS) as fila:
-        feitas = list(fila.map(partial(_selos_de, p=p, parte=parte, opcoes=opcoes), partes))
-    selos: list = [None] * len(dias)
-    for i, parte in enumerate(feitas):
-        selos[i::PROCESSOS] = parte
+    selos = _calcular(dias, p, parte, opcoes)
     arquivo.write_bytes(pickle.dumps(selos))
     return selos
 
@@ -220,10 +315,18 @@ def medir(p: Pastas, parte: Parte, sorteios: int) -> dict:
         saida["pessimista_total"] = contas(calendario, piores, perda=PERDA_NA_SAIDA, sorteios=sorteios)
         primeira = calcular_selos(p, parte, tab, calendario, Opcoes(data_da_primeira_versao=True))
         saida["primeira_versao"] = contas(calendario, primeira, sorteios=sorteios)
+        saida["valor_da_b3"] = _com_valor_da_b3(p, parte, cdi, ibov, limites, calendario, sorteios)
         if not p.abrir_cofre:
             k = next(i for i, m in enumerate(calendario) if m.mes == SO_BALANCO)
             saida["so_balanco"] = contas(calendario[k:], selos[k:], sorteios=sorteios)
     return saida
+
+
+def _com_valor_da_b3(p: Pastas, parte: Parte, cdi, ibov, limites, calendario, sorteios: int) -> dict:
+    """Exploratório (emenda de 24/12/2026): na discordância, vale o dividendo da lista da B3, no selo e no dinheiro."""
+    tab = mercado_total.montar(p.saida / parte.banco, parte.precos_todos(p), p.ate, p.abrir_cofre, valor_da_b3=True)
+    selos = calcular_selos(p, parte, tab, calendario, Opcoes(valor_da_b3=True))
+    return medir_carteiras(tab, cdi, ibov, calendario, selos, limites, sorteios=sorteios, pedido=parte.pedido)
 
 
 PERDA_NA_SAIDA = 0.30
@@ -235,7 +338,7 @@ SO_BALANCO = "2014-04"
 def main(argumentos: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     a = argparse.ArgumentParser(description="Teste histórico do selo de longo prazo")
-    a.add_argument("etapa", choices=("montar", "medir"))
+    a.add_argument("etapa", choices=("montar", "congelar", "medir"))
     a.add_argument("--parte", choices=tuple(PARTES), default="principal")
     a.add_argument("--baixado", type=Path, required=True)
     a.add_argument("--publico", type=Path, required=True)
@@ -244,6 +347,7 @@ def main(argumentos: list[str] | None = None) -> int:
     a.add_argument("--abrir-cofre", action="store_true", help="só uma vez, com o Brendon, depois da revisão")
     a = a.parse_args(argumentos)
     p, parte = Pastas(a.baixado, a.publico, a.abrir_cofre, a.ate), PARTES[a.parte]
+    conferir_datas(p, parte)
     if a.etapa == "montar":
         destino = p.saida / parte.banco
         if parte.nome == "principal":
@@ -253,6 +357,11 @@ def main(argumentos: list[str] | None = None) -> int:
         else:
             base.montar_fiis(destino, p.baixado, p.ate, p.abrir_cofre)
         return 0
+    if a.etapa == "congelar":
+        congelar(p)
+        return 0
+    if p.abrir_cofre:
+        conferir_congelado(p, parte)
     r = medir(p, parte, a.sorteios)
     (p.saida / f"resultado_{parte.nome}.pkl").write_bytes(pickle.dumps(r))
     sem_series = {k: {c: v for c, v in x.items() if c != "_series"} if isinstance(x, dict) else x for k, x in r.items()}
