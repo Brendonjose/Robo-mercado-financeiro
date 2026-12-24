@@ -406,6 +406,33 @@ def test_sem_preco_nao_ha_nada_que_dependa_dele(con):
     assert (i.dy_12m, i.pl, i.pvp) == (None,) * 3 and i.preco_justo is not None and i.payout == 0.6
 
 
+def test_dividendo_que_ainda_conta_daqui_a_30_dias(con):
+    # em 22/01/2027 a conta começa depois de 22/01/2026
+    dividendos(con, [("2025-12-30", 0.5), ("2026-01-22", 0.2), ("2026-01-23", 0.1), ("2026-08-10", 0.2)])
+    i = calcular(con, papel(), HOJE)
+    assert (i.dy_12m, i.dy_12m_em_30_dias) == (pytest.approx(0.10), pytest.approx(0.03))
+    assert i.maior_pagamento_12m == pytest.approx(0.5)
+
+
+def test_pagamento_unico_que_esta_saindo_da_conta(con):
+    dividendos(con, [("2025-11-01", 9.0), ("2025-12-30", 0.5)])
+    i = calcular(con, papel(), HOJE)
+    assert (i.dy_12m_em_30_dias, i.maior_pagamento_12m) == (0, 1)
+
+
+def test_os_30_dias_contam_do_dia_da_busca(con):
+    dividendos(con, [("2025-12-10", 1.0), ("2026-05-10", 1.0)], buscado="2026-11-08")     # até 08/12/2025
+    assert calcular(con, papel(), HOJE).dy_12m_em_30_dias == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("p,pagos", [(papel(), []), (papel(preco=None), [("2026-05-10", 1.0)]),
+                                     (fii(), [("2026-05-10", 1.0)])])
+def test_sem_dividendo_sem_preco_ou_fii_nao_tem_a_conta_dos_30_dias(con, p, pagos):
+    dividendos(con, pagos, ticker=p.ticker)
+    i = calcular(con, p, HOJE)
+    assert (i.dy_12m_em_30_dias, i.maior_pagamento_12m) == (None, None)
+
+
 def test_29_de_fevereiro_nao_quebra(con):
     dividendos(con, [("2027-03-01", 1.0)], buscado="2028-02-29")
     assert calcular(con, papel(), date(2028, 2, 29)).dy_12m == pytest.approx(0.1)
@@ -509,7 +536,10 @@ def test_limites_do_yaml_mandam_na_conta(con, tmp_path):
 
 @pytest.mark.parametrize("trocas,trecho", [
     ({"busca_dias_max": 0}, "busca_dias_max"), ({"cota_meses_max": "5"}, "cota_meses_max"),
-    ({"pvp_fii_min": 9}, "pvp_fii_min"), ({"pvp_acao_max": None}, "pvp_acao_max")])
+    ({"pvp_fii_min": 9}, "pvp_fii_min"), ({"pvp_acao_max": None}, "pvp_acao_max"),
+    ({"dividendo_dias_a_frente": 0}, "dividendo_dias_a_frente"),
+    ({"dividendo_dias_a_frente": 30.5}, "dividendo_dias_a_frente"),
+    ({"pagamento_unico_min": 80}, "pagamento_unico_min")])
 def test_limite_errado_no_yaml_da_erro_claro(tmp_path, trocas, trecho):
     with pytest.raises(ErroConfiguracao, match=trecho):
         indicadores.carregar_limites(_yaml(tmp_path, **trocas))

@@ -344,3 +344,58 @@ CONSTRUCAO = ["Const. Civil, Mat. Const. e Decoração", "Construção Civil, Ma
 ])
 def test_achar_setor_com_os_nomes_da_cvm(texto, nomes):
     assert busca.achar_setor(texto, SELOS_CVM) == nomes
+
+
+# ---------- dividendo que está saindo da conta ----------
+
+def test_dividendo_que_cai_do_minimo_em_30_dias_nao_e_sugerido():
+    cai = selo("PLAN3", dy=0.1128, dy_12m_em_30_dias=0.0, maior_pagamento_12m=1.0)
+    assert sugerir([cai]) == []
+    assert codigos(sugerir([cai, selo("AAAA3", nota=0.8, dy_12m_em_30_dias=0.06)])) == ["AAAA3"]    # na borda pode
+    assert sugerir([selo("BANC4", tipo="financeira", dy_12m_em_30_dias=0.0599)]) == []
+    # selo guardado antes desta conta, ou sem dado: não trava
+    assert sugerir([selo("AAAA3")]) and sugerir([selo("AAAA3", dy_12m_em_30_dias=None)])
+    assert sugerir([selo("FUNA11", tipo="fii", dy_12m_em_30_dias=None)])
+
+
+def test_ressalva_do_dividendo():
+    ressalva = lambda **k: busca.ressalva_dividendo(selo("AAAA3", **k), LIMITES)
+    assert ressalva(dy=0.1128, dy_12m_em_30_dias=0.0, maior_pagamento_12m=1.0) == (
+        "Atenção: o dividendo de 12 meses cai de 11,28% para 0% em 30 dias, se não vier outro pagamento, "
+        "porque pagamento antigo sai da conta.")
+    assert "de 6% para 5,999%" in ressalva(dy=0.06, dy_12m_em_30_dias=0.05999, maior_pagamento_12m=0.3)
+    unico = "Quase todo o dividendo do ano veio de um pagamento só."
+    assert ressalva(dy=0.10, dy_12m_em_30_dias=0.10, maior_pagamento_12m=0.80) == unico
+    assert ressalva(dy=0.03, dy_12m_em_30_dias=0.0, maior_pagamento_12m=1.0) == unico       # já estava abaixo do mínimo
+    assert ressalva(dy=0.10, dy_12m_em_30_dias=0.08, maior_pagamento_12m=0.79) is None
+    assert ressalva() is None and ressalva(dy=None) is None
+    assert busca.ressalva_dividendo(selo("FUNA11", tipo="fii"), LIMITES) is None
+
+
+def test_motivo_avisa_do_pagamento_unico():
+    com = sugerir([selo("AAAA3", dy_12m_em_30_dias=0.08, maior_pagamento_12m=0.9)])[0].motivo
+    assert com.endswith("Quase todo o dividendo do ano veio de um pagamento só.")
+    assert "pagamento só" not in sugerir([selo("AAAA3", dy_12m_em_30_dias=0.08, maior_pagamento_12m=0.5)])[0].motivo
+
+
+# ---------- lista e contagem ----------
+
+def test_primeiros_alterna_acao_e_fii_e_completa_com_o_outro_grupo():
+    acoes = [selo(f"{c * 4}3", nota=0.8) for c in "ABC"]
+    fiis = [selo(f"FUN{c}11", tipo="fii", nota=1.0) for c in "ABCDEFGHIJKL"]
+    passaram = busca.filtrar(QUALQUER, [*acoes, *fiis], VAZIA)
+    assert codigos(passaram)[:3] == ["FUNA11", "FUNB11", "FUNC11"]          # filtrar não mudou
+    assert codigos(busca.primeiros(QUALQUER, passaram)) == [
+        "AAAA3", "FUNA11", "BBBB3", "FUNB11", "CCCC3", "FUNC11", "FUND11", "FUNE11", "FUNF11", "FUNG11"]
+    assert codigos(busca.primeiros(QUALQUER, passaram, n=3)) == ["AAAA3", "FUNA11", "BBBB3"]
+    assert codigos(busca.primeiros(QUALQUER, passaram[:2])) == ["FUNA11", "FUNB11"]
+    assert codigos(busca.primeiros(QUALQUER, busca.filtrar(QUALQUER, [*acoes, fiis[0]], VAZIA))) == [
+        "AAAA3", "FUNA11", "BBBB3", "CCCC3"]
+    assert busca.primeiros(replace(QUALQUER, tipo="fiis"), passaram[:4]) == passaram[:4]
+    assert busca.primeiros(QUALQUER, []) == []
+
+
+def test_contar():
+    selos = [selo("AAAA3"), selo("BBBB3", "quase"), selo("FUNA11", tipo="fii")]
+    assert busca.contar(selos) == {"total": 3, "aprovadas": 2}
+    assert busca.contar([]) == {"total": 0, "aprovadas": 0}
