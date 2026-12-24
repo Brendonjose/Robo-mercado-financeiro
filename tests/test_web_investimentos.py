@@ -1,12 +1,13 @@
 """Telas Investimentos e Dividendos: mesmos números dos cálculos, filtros, avisos e formulários."""
 
 import re
+from datetime import timedelta
 
 import pytest
 
 from cerebro.financas import banco as fin
 from cerebro.coleta.b3_dividendos import EventoCotas
-from cerebro.investimentos import banco as inv, carteira, desdobramentos, dividendos, evolucao
+from cerebro.investimentos import banco as inv, carteira, cotacoes, desdobramentos, dividendos, evolucao
 from cerebro.web.rotas import investimentos as rota
 from comum.dinheiro import brl
 from tests.test_web import HOJE, _investir, _texto, con, site  # noqa: F401  (con e site são fixtures)
@@ -415,6 +416,8 @@ def test_ano_e_mes_nao_se_misturam(site, cheia):  # noqa: F811
 # ---------------------------------------------------------------- desdobramento automático
 def _automatico(con, ticker="ALFA3", fator=2, especie="desdobramento"):  # noqa: F811
     _evento(con, ticker, "2026-05-12", fator, "desdobramento")
+    con.execute("UPDATE inv_operacoes SET criado_em = data")        # lançadas na época
+    con.commit()
     lista = lambda raiz: [EventoCotas("ACNOR", "2026-05-11", fator, especie)]      # noqa: E731
     assert desdobramentos.lancar(con, lista, lambda *a: {})["lancados"] == 1
 
@@ -453,6 +456,7 @@ def test_varios_automaticos_num_aviso_so(site, con):  # noqa: F811
 
 def test_aviso_diz_por_que_nao_lancou(site, con):  # noqa: F811
     _investir(con)
+    con.execute("UPDATE inv_operacoes SET criado_em = data")
     _evento(con, "ALFA3", "2026-05-12", 0.1, "desdobramento")
     desdobramentos.lancar(con, lambda raiz: [], lambda *a: {})
     t = _texto(site.get("/investimentos").text)
@@ -471,3 +475,33 @@ def test_desfazer_com_venda_depois(site, con):  # noqa: F811
     inv.registrar_operacao(con, "2026-06-10", "ALFA3", "venda", 150, 1_000)
     r = site.post("/investimentos/desdobramento/desfazer", data={"id": str(carteira.automaticos(con)[0]["ajuste"])})
     assert "Não desfiz" in _texto(r.text) and carteira.calcular(con)[0].quantidade == 50
+
+
+def test_lancar_pelo_aviso_com_um_toque(site, con):  # noqa: F811
+    _investir(con)
+    _evento(con, "ALFA3", "2026-05-12", 0.1, "desdobramento")
+    html = site.get("/investimentos?p=30d").text
+    assert "Hoje você tem 100; se tocar em Lançar, fica com 10." in _texto(html) and "Lançar ALFA3, de 100 para 10" in html
+    r = site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12", "volta": "p=30d"})
+    assert "ALFA3 foi de 100 para 10" in _texto(r.text) and "Grupamento de" not in _texto(r.text) and 'id="automaticos"' not in r.text
+    assert "Confirmado por você" in site.get("/investimentos/lancamentos?p=tudo").text
+    assert "já não estava" in _texto(site.post("/investimentos/desdobramento/lancar", data={"ticker": "ALFA3", "data": "2026-05-12"}).text)
+    assert site.post("/investimentos/desdobramento/lancar", data={}).status_code == 200
+
+
+def test_aviso_do_que_saiu_da_conta(site, con, monkeypatch):  # noqa: F811
+    pedidos = []
+    monkeypatch.setattr(cotacoes.atualizador, "garantir", lambda: pedidos.append(1))
+    _investir(con)
+    _automatico(con)
+    site.post("/investimentos/operacao", data={"operacao": "compra", "ticker": "ALFA3", "quantidade": "100", "preco": "0,01", "data": "2026-05-13"})
+    t = _texto(site.get("/investimentos").text)
+    assert "tirou da conta, porque surgiu uma dúvida" in t and "fica com 300" in t and "Faltam" not in t and carteira.calcular(con)[0].quantidade == 200
+    assert pedidos == [1]               # confere de novo em segundo plano
+
+
+def test_preco_que_saltou_ganha_uma_linha(site, con):  # noqa: F811
+    _investir(con)
+    con.execute("INSERT INTO inv_precos_dia VALUES ('ALFA3', ?, 50.0)", ((HOJE - timedelta(days=1)).isoformat(),))
+    con.commit()
+    assert "caiu de R$ 50,00 para R$ 25,00 de um pregão para o outro" in _texto(site.get("/investimentos").text)

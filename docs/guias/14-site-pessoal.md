@@ -145,8 +145,8 @@ Não precisa fazer nada. Logo depois de importar a planilha, o site busca os pre
 - Se uma parte da foto der erro, chega um aviso no Telegram dizendo o que faltou.
 
 **Desdobramento, bonificação e grupamento.** São as vezes em que a empresa muda a quantidade de cotas: uma vira duas
-(desdobramento), você ganha algumas de graça (bonificação) ou dez viram uma (grupamento). Na mesma hora, às 20h, o site
-confere e lança sozinho. A quantidade e o preço médio mudam; o total investido e o saldo da corretora, não.
+(desdobramento), você ganha algumas de graça (bonificação) ou dez viram uma (grupamento). O site confere e lança sozinho:
+às 20h e também na primeira vez que você o abre com a bolsa funcionando. A quantidade e o preço médio mudam; o total investido e o saldo da corretora, não.
 
 - Chega uma mensagem no Telegram dizendo o que mudou, e a mesma frase aparece em **Investimentos**. Toque em **Entendi**
   para guardar ou em **Desfazer** se estiver errado. O que você desfaz não volta sozinho. Se mudar de ideia, abra
@@ -154,8 +154,14 @@ confere e lança sozinho. A quantidade e o preço médio mudam; o total investid
 - Na primeira vez podem entrar vários eventos antigos juntos. Vem uma mensagem só, com a lista.
   ✅ Compare as quantidades com o aplicativo da corretora.
 - O site só lança quando uma segunda fonte confirma o que o Yahoo informa: a lista oficial da B3 ou o salto do preço
-  oficial. Sem isso, nada muda e o aviso amarelo diz o motivo. Bonificação antiga e pequena, como a de 5%, costuma cair
-  aqui, porque a B3 só mostra a mais recente. Confira no extrato e toque em **Lançar as cotas novas**, ou em **Dispensar**.
+  oficial. Também olha se suas compras antigas já não estão na quantidade nova. Na dúvida, nada muda e o aviso amarelo diz o motivo. Bonificação antiga e pequena, como a de 5%, costuma cair
+  aqui, porque a B3 só mostra a mais recente. O aviso mostra
+  quantas cotas você tem e com quantas ficaria. Confira na corretora e toque em **Lançar**, ou em **Dispensar**.
+- Se depois você importar ou lançar algo que traga dúvida, o site tira da conta o que tinha lançado, mostra o aviso
+  amarelo e manda uma mensagem. A quantidade só muda de novo quando a dúvida acaba ou quando você toca em **Lançar**.
+- Se o preço de um ativo mudar demais de um dia para o outro e ninguém confirmar o motivo, aparece uma linha dizendo que
+  pode ser um desdobramento.
+- As fotos do patrimônio tiradas antes de um lançamento continuam como estavam.
 - Se você lançar as cotas à mão, ou se a sua planilha trouxer a mesma bonificação, vale o seu lançamento, sem contar duas vezes.
 - A fração de cota que sobra costuma ser paga em dinheiro semanas depois. O site avisa, mas não lança esse valor.
 - Bonificação entra com custo zero. Para o **imposto de renda** o custo pode ser outro: a empresa informa um valor por

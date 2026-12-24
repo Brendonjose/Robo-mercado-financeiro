@@ -89,6 +89,9 @@ class AtualizadorDeTeste(cotacoes.Atualizador):
         super().__init__()
         self.acabou = threading.Event()
 
+    def _eventos(self, con) -> None:
+        """Buscar o histórico e a lista da B3 sairia para a internet. Quem testa isto troca este método."""
+
     def _dormir(self, segundos: float) -> None:
         if self.acabou.wait(segundos):
             raise SystemExit                # encerra só esta linha, em silêncio

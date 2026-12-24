@@ -182,6 +182,7 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
             "tot": carteira.totais(posicoes), "rendimento_ano": evolucao.rendimento(con, f"{hoje.year}-01-01", hoje.isoformat()),
             "dividendos_12m": carteira.proventos_12m(con, hoje), "tabela": _tabela(con, posicoes, tipo, ordem, hoje),
             "detalhe": _ativo(con, escolhido, hoje) if escolhido else None, "contas_opcoes": [("", "Não mexer no saldo"), *((c["id"], c["nome"]) for c in contas_do_dinheiro(con))],
+            "saltos": [com_valores(desdobramentos.texto_salto(s)) for s in desdobramentos.saltos(con)],
             "provento_antigo": provento_antigo(con, hoje), "precos": dados.textos_precos(con, posicoes, hoje),
         }
     return templates.TemplateResponse(request, "investimentos/index.html", {
@@ -199,6 +200,12 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         "a_vista": LINHAS_A_VISTA, "tipos_ativo": banco.TIPOS_ATIVO, "tipos_provento": banco.TIPOS_PROVENTO,
         "corretoras": banco.CORRETORAS, "nota_previsto": dados.NOTA_PREVISTO,
         "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]}, status_code=422 if forms else 200)
+
+
+def _conferir_de_novo(con, ticker: str) -> None:
+    """A operação pode ter tirado ou criado a dúvida sobre um desdobramento. Em segundo plano: a resposta não espera."""
+    if any(d["ticker"] == ticker for d in carteira.desdobramentos_pendentes(con)):
+        cotacoes.atualizador.garantir()
 
 
 def _sobre_o_saldo(conta: dict | None) -> str:
@@ -228,6 +235,7 @@ def nova_operacao(request: Request, campos: Campos):
                                            corretora=campos.get("corretora"), origem="site",
                                            tipo=filtros.escolha(campos.get("tipo"), banco.TIPOS_ATIVO, ""),
                                            conta_id=conta["id"] if conta else None)
+            _conferir_de_novo(con, banco.codigo_do_ativo(con, ticker))
     except ErroCampo as e:
         return _recusado(request, "operacao", campos, e)
     return _gravado(campos, f"{operacao.capitalize()} de {ticker.strip().upper()} gravada (nº {id_}).{_sobre_o_saldo(conta)}")
@@ -298,6 +306,20 @@ def _numeros(texto: str) -> list[int]:
     return [int(x) for x in texto.split(",") if x.isascii() and x.isdigit() and len(x) < 10]
 
 
+@router.post("/investimentos/desdobramento/lancar")
+def lancar_desdobramento(campos: Campos):
+    """O "Lançar" do aviso: a pessoa conferiu e confirma."""
+    try:
+        with _con() as con:
+            d = desdobramentos.confirmar(con, campos.get("ticker", ""), campos.get("data", ""))
+    except ValueError as e:
+        return _gravado(campos, str(e), erro=True)
+    if d is None:
+        return _gravado(campos, "Esse aviso já não estava mais aberto.")
+    return _gravado(campos, f"Lançado. {d['ticker']} foi de {cotas(d['hoje'])} para {cotas(d['ficaria'])}. O total investido não mudou. "
+                    "Se estiver errado, use Desfazer em Compras e vendas.")
+
+
 @router.post("/investimentos/desdobramento/visto")
 def desdobramento_visto(campos: Campos):
     with _con() as con:
@@ -352,7 +374,10 @@ def lancamentos(request: Request, corretora: str = "", p: str = "", de: str = ""
 def apagar_operacao(id_: int):
     try:
         with _con() as con:
+            r = con.execute("SELECT ticker FROM inv_operacoes WHERE id = ?", (id_,)).fetchone()
             ok = banco.apagar_operacao(con, id_)
+            if ok:
+                _conferir_de_novo(con, r["ticker"])
     except ValueError as e:
         return _volta("/investimentos/lancamentos", str(e), erro=True)
     return _volta("/investimentos/lancamentos", f"Operação nº {id_} apagada." if ok
@@ -404,6 +429,8 @@ async def importar(fonte: str, arquivo: UploadFile = File(...)):
                 rel = importar_b3(con, caminho)
                 texto = texto_b3(rel)
                 houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
+            if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
+                texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
     finally:
         caminho.unlink(missing_ok=True)
     if houve:

@@ -36,9 +36,13 @@
   {% if automaticos|length == 1 %}{{ desfazer(automaticos[0]) }}{% endif %}
 </div>
 {% endif %}
+{% for s in saltos %}<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{{ s }}</span></div>
+{% endfor %}
+{% macro depois(d) %}{% if d.ficaria %} Hoje você tem {{ d.hoje|cotas }}; se tocar em Lançar, fica com {{ d.ficaria|cotas }}. Confira na corretora antes.{% endif %}{% endmacro %}
 {% for d in desdobramentos %}
-<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. {{ d.motivo }} <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar as cotas novas</a>
-{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. Ainda não foi lançado, então a quantidade e o valor deste ativo aparecem maiores que o real. {{ d.motivo }}{% endif %}</span>
+<div class="lembrete lembrete-alto">{{ icone('alerta') }}<span>{% if d.suspenso %}O site tinha lançado este evento e tirou da conta, porque surgiu uma dúvida. {% endif %}{% if d.cotas_novas %}Desdobramento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. {% if not d.duvida %}Faltam {{ d.cotas_novas|cotas }} {{ 'cota nova' if d.cotas_novas == 1 else 'cotas novas' }} na sua carteira, e até lançar o valor aparece menor que o real. {% endif %}{{ d.motivo }}{{ depois(d) }} <a href="/investimentos?registrar={{ d.ticker|urlencode }}&amp;dia={{ d.data }}#lancar">Lançar à mão</a>
+{%- else %}Grupamento de {{ d.ticker }} em {{ d.data|data }}: {{ d.fator|muda_cotas }}. {% if not d.duvida %}Ainda não foi lançado, então a quantidade e o valor deste ativo aparecem maiores que o real. {% endif %}{{ d.motivo }}{{ depois(d) }}{% endif %}</span>
+  {% if d.ficaria %}<form method="post" action="/investimentos/desdobramento/lancar">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="ticker" value="{{ d.ticker }}"><input type="hidden" name="data" value="{{ d.data }}"><button class="botao-texto" aria-label="Lançar {{ d.ticker }}, de {{ d.hoje|cotas }} para {{ d.ficaria|cotas }}">Lançar</button></form>{% endif %}
   <form method="post" action="/investimentos/desdobramento/dispensar">{{ inv.filtros_da_tela(volta) }}<input type="hidden" name="ticker" value="{{ d.ticker }}"><input type="hidden" name="data" value="{{ d.data }}"><button class="botao-texto" aria-label="Dispensar o aviso de {{ d.ticker }}">Dispensar</button></form></div>
 {% endfor %}
 <div class="grade">

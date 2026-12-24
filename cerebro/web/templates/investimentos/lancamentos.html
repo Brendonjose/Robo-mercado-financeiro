@@ -23,7 +23,7 @@
       <th scope="row" class="cartao-nome"><a href="/investimentos?p=tudo&amp;ativo={{ o.ticker|urlencode }}"><b class="ativo-codigo">{{ o.ticker }}</b></a></th>
       <td class="cartao-resultado">{{ inv.nome_operacao(o) }}</td>
       {% if o.operacao == 'ajuste' %}{% set desfeito = o.situacao == 'desfeito' %}
-      <td data-rotulo="Lançado">{{ 'Desfeito' if desfeito else 'Automático' }}</td>
+      <td data-rotulo="Lançado">{{ 'Desfeito' if desfeito else 'Confirmado por você' if o.prova == 'pessoa' else 'Automático' }}</td>
       <td class="num" data-rotulo="Quantidade">{% if desfeito %}—{% else %}{{ o.antes|cotas }} para {{ o.depois|cotas }}{% endif %}</td>
       <td class="num" data-rotulo="Preço">—</td>
       <td class="num cartao-valor">Sem custo</td>

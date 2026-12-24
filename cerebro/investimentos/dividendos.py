@@ -71,6 +71,15 @@ def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]
                 cotas *= fator
         return cotas
 
+    def dia_da_quantidade(ticker: str, cotas: float, dia: str) -> str:
+        """Quem anota o provento pode usar as cotas da data-com, e no meio houve um desdobramento: vale o último dia em que
+        a pessoa tinha essa quantidade. Sem nenhum, o do pagamento."""
+        inicio = (date.fromisoformat(dia) - timedelta(days=DIAS_ATE_PAGAR)).isoformat()
+        if ticker not in pos or abs(pos[ticker].quantidade_em(dia) - cotas) < .5:
+            return dia
+        pontos = [(inicio, pos[ticker].quantidade_em(inicio))] + [(d, q) for d, q in pos[ticker].historico if inicio < d <= dia]
+        return max((d for d, q in pontos if abs(q - cotas) < .5), default=dia)
+
     def maior_posicao(ticker: str, dia: str) -> float:
         if ticker not in pos:
             return 0.0
@@ -83,7 +92,7 @@ def _por_cota_lancados(con, desde: str, ate: str) -> dict[str, dict[str, float]]
     for r in con.execute("SELECT * FROM inv_proventos WHERE ticker IS NOT NULL "
                          "AND substr(data, 1, 7) BETWEEN ? AND ?", (desde, ate)):
         t = r["ticker"]
-        cotas = (na_cota_de_hoje(t, r["quantidade"], r["data"]) if r["quantidade"]
+        cotas = (na_cota_de_hoje(t, r["quantidade"], dia_da_quantidade(t, r["quantidade"], r["data"])) if r["quantidade"]
                  else maior_posicao(t, r["data"]))
         if cotas > 0:               # sem saber quantas cotas pagaram, não dá para prever
             saida[t][r["data"][:7]] += r["valor"] / cotas

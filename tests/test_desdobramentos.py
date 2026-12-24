@@ -14,7 +14,7 @@ from cerebro import rotina_pessoal
 from cerebro.coleta import b3_dividendos, cotahist
 from cerebro.coleta.b3_dividendos import ErroB3, EventoCotas
 from cerebro.financas import banco as fin
-from cerebro.investimentos import banco, carteira, desdobramentos, dividendos, evolucao, historico
+from cerebro.investimentos import banco, carteira, cotacoes, desdobramentos, dividendos, evolucao, historico
 from cerebro.investimentos.importar_b3 import importar_b3
 from cerebro.investimentos.importar_planilha import importar_planilha
 from cerebro.longo_prazo import metas
@@ -36,8 +36,18 @@ def con(tmp_path, monkeypatch):
     c.close()
 
 
-def _op(con, data, op, q, preco=2000, ticker="ABCD3", corretora=None):
-    return banco.registrar_operacao(con, data, ticker, op, q, preco, corretora=corretora)
+def _op(con, data, op, q, preco=2000, ticker="ABCD3", corretora=None, no_dia=True):
+    """`no_dia`: lançada no próprio dia, e por isso na quantidade da época. Sem isso, é lançada agora."""
+    id_ = banco.registrar_operacao(con, data, ticker, op, q, preco, corretora=corretora)
+    if no_dia:
+        con.execute("UPDATE inv_operacoes SET criado_em = ? WHERE id = ?", (data + " 12:00:00", id_))
+        con.commit()
+    return id_
+
+
+def _precos(con, *linhas, ticker="ABCD3"):
+    con.executemany("INSERT OR REPLACE INTO inv_precos_dia VALUES (?, ?, ?)", [(ticker, d, v) for d, v in linhas])
+    con.commit()
 
 
 def _yahoo(con, fator, dia=DIA, ticker="ABCD3"):
@@ -273,7 +283,7 @@ def test_b3_fora_do_ar_nao_e_chamada_de_novo(con):
 
 
 def test_compras_antigas_ja_corrigidas_a_mao(con):
-    _op(con, "2025-01-10", "compra", 60, 1010)          # foi a 30 cotas de R$ 20,20: ele refez na cota nova
+    _op(con, "2025-01-10", "compra", 60, 1010, no_dia=False)          # foi a 30 cotas de R$ 20,20: ele refez na cota nova
     con.execute("INSERT INTO inv_precos_dia VALUES ('ABCD3', '2025-01-10', 20.1)")
     _yahoo(con, 2)
     _lancar(con, _b3(2))
@@ -354,7 +364,7 @@ def test_desfazer_nao_deixa_venda_sem_cota(con):
     _yahoo(con, 2)
     _lancar(con, _b3(2))
     _op(con, "2026-01-12", "venda", 50, 1000)
-    with pytest.raises(ValueError, match="usa as cotas novas"):
+    with pytest.raises(ValueError, match="faltariam cotas"):
         desdobramentos.desfazer(con, carteira.automaticos(con)[0]["ajuste"])
     assert _cotas(con) == 10
 
@@ -374,6 +384,7 @@ def _planilha(caminho, *linhas):
 @pytest.mark.parametrize("planilha_antes", [False, True])
 def test_planilha_traz_a_mesma_bonificacao(con, tmp_path, dia_planilha, planilha_antes):
     arquivo = _planilha(tmp_path / "x.xlsx", ("Compra", "2025-01-10", 100, 20), ("Compra", dia_planilha, 10, 0))
+    _precos(con, ("2025-01-10", 20.1))
     if planilha_antes:
         importar_planilha(con, arquivo)
     else:
@@ -447,6 +458,321 @@ def test_duas_rotinas_ao_mesmo_tempo(con):
     [t.start() for t in linhas]
     [t.join() for t in linhas]
     assert not erros and _cotas(con) == 60 and len(carteira.automaticos(con)) == 1
+
+
+# ---------------------------------------------------------------- dúvida: só o aviso
+def _suspenso(con):
+    (d,) = carteira.desdobramentos_pendentes(con)
+    return d["suspenso"]
+
+
+@pytest.mark.parametrize("preco, mercado", [(1700, 34.0), (1700, None), (1, 20.0), (1, None)])
+def test_bonificacao_lancada_a_mao_com_custo(con, preco, mercado):
+    """100 cotas e mais 10 digitadas com preço: não pode virar 120."""
+    _op(con, "2025-01-10", "compra", 100)
+    if mercado:
+        _precos(con, ("2025-12-12", mercado))
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 110
+    _op(con, "2025-12-12", "compra", 10, preco)
+    assert _cotas(con) == 110 and _suspenso(con) and "lançada com preço" in _motivos(con)[0]
+    assert _lancar(con, _b3(1.1, especie="bonificacao"))["lancados"] == 0 and _cotas(con) == 110
+
+
+def test_linha_da_planilha_sem_preco_e_com_total(con):
+    _op(con, "2025-01-10", "compra", 100)
+    banco.registrar_operacao(con, DIA, "ABCD3", "compra", 10, 0, chave="op|1", valor=17000, origem="planilha")
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 110 and "lançada com preço" in _motivos(con)[0]
+
+
+def test_bonificacao_com_custo_lancada_antes_da_data(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _op(con, "2025-12-05", "compra", 10, 1700)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 110 and len(_motivos(con)) == 1
+
+
+def test_uma_parte_do_desdobramento_a_um_centavo(con):
+    _op(con, "2025-01-10", "compra", 60, corretora="XP")
+    _op(con, "2025-01-10", "compra", 40, corretora="Rico")
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    _op(con, DIA, "compra", 40, 1, corretora="Rico")
+    assert _cotas(con) == 140 and _suspenso(con)
+
+
+def test_compra_de_verdade_perto_da_data_nao_atrapalha(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _precos(con, ("2025-12-12", 18.3))
+    _op(con, "2025-12-12", "compra", 10, 1800)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 120 and _motivos(con) == []
+
+
+def test_planilha_ja_corrigida_chega_depois_do_lancamento(con, tmp_path, monkeypatch):
+    enviados = []
+    monkeypatch.setattr(desdobramentos.avisos, "enviar", lambda t: enviados.append(t) or True)
+    _op(con, "2025-01-10", "compra", 10)
+    _precos(con, ("2025-01-10", 20.0), ("2025-02-10", 20.2))
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    desdobramentos.avisar(con)
+    assert _cotas(con) == 20
+    importar_planilha(con, _planilha(tmp_path / "x.xlsx", ("Compra", "2025-02-10", 200, 10)))
+    assert _cotas(con) == 210 and _suspenso(con) and "quantidade nova" in _motivos(con)[0]      # e não 420
+    for _ in range(2):
+        _lancar(con, _b3(2))
+        desdobramentos.avisar(con)
+    assert len(enviados) == 2 and "Tirei da conta" in enviados[1] and "ABCD3" in enviados[1] and "210" in enviados[1]
+    # a linha errada sai: volta a valer, e a mudança é contada de novo
+    banco.apagar_operacao(con, max(o["id"] for o in banco.operacoes(con)))
+    desdobramentos.avisar(con)
+    assert _cotas(con) == 20 and _motivos(con) == [] and len(enviados) == 3 and "agora tem 20" in enviados[2]
+
+
+def test_suspenso_e_dispensado_nao_volta(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    bonus = _op(con, "2025-12-12", "compra", 10, 1700)
+    banco.dispensar_desdobramento(con, "ABCD3", DIA)
+    assert _motivos(con) == [] and _cotas(con) == 110
+    _precos(con, ("2025-12-12", 17.0))              # o preço chegou e a dúvida acabou
+    assert _cotas(con) == 110
+    banco.apagar_operacao(con, bonus)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    assert _cotas(con) == 100
+
+
+@pytest.mark.parametrize("fator, preco, fechamento, vale", [
+    (2, 2000, 20.5, True), (2, 2000, None, False), (2, 1000, 20.0, False), (2, 1500, 20.0, False), (2, 1800, 20.0, False),
+    (1.1, 2000, 20.2, True), (1.1, 1820, 20.0, False), (1.1, 1910, 20.0, False), (1.02, 2000, 20.0, False),
+    (0.1, 200, 2.02, True), (0.1, 2000, 2.0, False)])
+def test_compra_antiga_lancada_agora_precisa_bater_com_a_epoca(con, fator, preco, fechamento, vale):
+    _op(con, "2025-01-10", "compra", 100, preco, no_dia=False)
+    if fechamento:
+        _precos(con, ("2025-01-10", fechamento))
+    _yahoo(con, fator)
+    _lancar(con, _b3(fator))
+    assert _cotas(con) == (pytest.approx(100 * fator) if vale else 100)
+    assert len(_motivos(con)) == (not vale)
+
+
+def test_arquivo_da_b3_e_lancamento_da_epoca_dispensam_o_preco(con):
+    banco.registrar_operacao(con, "2025-01-10", "ABCD3", "compra", 50, 2000, chave="b3|1", origem="b3")
+    _op(con, "2025-02-10", "compra", 50)
+    _yahoo(con, 1.02)
+    _lancar(con, _b3(1.02, especie="bonificacao"))
+    assert _cotas(con) == 102
+
+
+def test_o_que_foi_vendido_antes_nao_traz_duvida(con):
+    _op(con, "2025-01-10", "compra", 100, no_dia=False)
+    _op(con, "2025-02-10", "venda", 100, no_dia=False)
+    _op(con, "2025-03-10", "compra", 30)
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    assert _cotas(con) == 60
+
+
+def test_venda_de_verdade_nao_cancela_o_grupamento(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 0.5)
+    _lancar(con, _b3(0.5))
+    assert _cotas(con) == 50
+    _op(con, "2025-12-15", "venda", 50, 4000)
+    assert _cotas(con) == 0 and _motivos(con) == []
+
+
+def test_grupamento_lancado_como_venda_a_um_centavo(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _op(con, DIA, "venda", 90, 1)
+    _yahoo(con, 0.1)
+    _lancar(con, _b3(0.1))
+    assert _cotas(con) == 10 and "venda" in _motivos(con)[0]
+
+
+def test_lancamento_que_deixaria_venda_sem_cotas(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _op(con, "2026-02-10", "venda", 60, 4000)
+    _yahoo(con, 0.5)
+    _lancar(con, _b3(0.5))
+    assert _cotas(con) == 40 and "faltariam cotas" in _motivos(con)[0]
+    with pytest.raises(ValueError, match="faltariam cotas"):
+        desdobramentos.confirmar(con, "ABCD3", DIA)
+
+
+@pytest.mark.parametrize("dia, total", [("2025-12-12", 205), ("2025-12-08", 210)])
+def test_cotas_sem_custo_de_outra_coisa(con, dia, total):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    _op(con, dia, "compra", 5, 0)
+    assert _cotas(con) == total and _motivos(con) == []
+    assert "também 5 sem custo" in desdobramentos.texto(carteira.automaticos(con)[0])
+
+
+def test_parte_que_e_de_uma_corretora_fica_em_duvida(con):
+    _op(con, "2025-01-10", "compra", 95, corretora="XP")
+    _op(con, "2025-01-10", "compra", 5, corretora="Rico")
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    _op(con, DIA, "compra", 5, 0, corretora="Rico")
+    assert _cotas(con) == 105 and _suspenso(con)
+
+
+def test_refazer_confere_as_vendas(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 0.5)
+    _lancar(con, _b3(0.5))
+    numero = carteira.automaticos(con)[0]["ajuste"]
+    desdobramentos.desfazer(con, numero)
+    _op(con, "2026-01-12", "venda", 80, 4000)
+    with pytest.raises(ValueError, match="Não lancei de novo"):
+        desdobramentos.refazer(con, numero)
+    assert _cotas(con) == 20
+
+
+# ---------------------------------------------------------------- a pessoa confirma
+@pytest.mark.parametrize("fator, total", [(1.05, 105), (0.1, 10)])
+def test_lancar_pelo_aviso(con, monkeypatch, fator, total):
+    enviados = []
+    monkeypatch.setattr(desdobramentos.avisos, "enviar", lambda t: enviados.append(t) or True)
+    _op(con, "2025-01-10", "compra", 100, no_dia=False)         # sem preço: dúvida, que a palavra da pessoa resolve
+    _yahoo(con, fator)
+    _lancar(con)
+    (d,) = carteira.desdobramentos_pendentes(con)
+    assert (d["hoje"], d["ficaria"]) == (100, total)
+    assert desdobramentos.confirmar(con, "ABCD3", DIA) and _cotas(con) == total and _pos(con).custo == 200000
+    assert desdobramentos.confirmar(con, "ABCD3", DIA) is None
+    _lancar(con)
+    desdobramentos.avisar(con)
+    assert _cotas(con) == total and _motivos(con) == [] and enviados == []
+    con.execute("DELETE FROM inv_eventos_cota")                 # o Yahoo muda a data
+    _yahoo(con, fator, "2025-12-12")
+    assert _cotas(con) == total and _motivos(con) == []
+
+
+def test_confirmado_volta_a_dar_duvida_com_operacao_nova(con):
+    _op(con, "2025-01-10", "compra", 100, no_dia=False)
+    _yahoo(con, 2)
+    desdobramentos.confirmar(con, "ABCD3", DIA)
+    assert _cotas(con) == 200
+    _op(con, "2025-02-10", "compra", 50, no_dia=False)
+    assert _cotas(con) == 150 and _suspenso(con)
+    desdobramentos.confirmar(con, "ABCD3", DIA)
+    assert _cotas(con) == 300
+
+
+def test_confirmar_o_que_estava_suspenso(con):
+    _op(con, "2025-01-10", "compra", 100)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    _op(con, "2025-12-12", "compra", 10, 1700)                  # compra de verdade, sem preço guardado
+    assert carteira.desdobramentos_pendentes(con)[0]["ficaria"] == 120
+    desdobramentos.confirmar(con, "ABCD3", DIA)
+    assert _cotas(con) == 120 and _motivos(con) == []
+
+
+def test_texto_pede_para_comparar_e_fala_da_corretora(con):
+    _op(con, "2025-01-10", "compra", 15, corretora="XP")
+    _op(con, "2025-01-10", "compra", 16)
+    _yahoo(con, 1.1)
+    _lancar(con, _b3(1.1, especie="bonificacao"))
+    (a,) = carteira.automaticos(con)
+    assert "Compare com a sua corretora" in desdobramentos.texto(a) and "sem corretora" in desdobramentos.texto(a)
+    assert "Compare com a sua corretora" in desdobramentos._mensagem([a, a]) and "sem corretora" in desdobramentos._mensagem([a, a])
+    con.execute("UPDATE inv_desdobramentos SET criado_em = '2025-01-01'")       # o site já lançava sozinho
+    assert "Compare" not in desdobramentos.texto(carteira.automaticos(con)[0])
+
+
+# ---------------------------------------------------------------- no dia do evento
+def _cotacao(con, dia, preco):
+    con.execute("INSERT OR REPLACE INTO inv_cotacoes (ticker, data, preco, fonte) VALUES ('ABCD3', ?, ?, 'yahoo')", (dia, preco))
+    con.commit()
+
+
+def test_preco_que_saltou_sem_explicacao(con):
+    _op(con, "2025-01-10", "compra", 30, 4000)
+    _precos(con, (VESPERA, 40.0))
+    _cotacao(con, DIA, 3500)
+    assert desdobramentos.saltos(con) == []
+    _cotacao(con, DIA, 2010)
+    (s,) = desdobramentos.saltos(con)
+    assert "R$ 40,00 para R$ 20,10" in desdobramentos.texto_salto(s) and "menor" in desdobramentos.texto_salto(s)
+    _yahoo(con, 2)                                              # já há o aviso do evento
+    assert desdobramentos.saltos(con) == []
+    _lancar(con, _b3(2))
+    assert desdobramentos.saltos(con) == [] and _pos(con).valor_atual == 60 * 2010
+
+
+@pytest.fixture
+def relogio(monkeypatch):
+    r = {"agora": "2025-12-10T10:20:00-03:00", "seg": 0.0}
+    monkeypatch.setattr(banco, "agora", lambda: r["agora"])
+    return r
+
+
+def _atualizador(relogio):
+    a, vezes = cotacoes.Atualizador(), []
+    a._segundos, a._eventos = lambda: relogio["seg"], lambda con: vezes.append(relogio["agora"])
+    return a, vezes
+
+
+def test_site_confere_uma_vez_por_dia_de_pregao(con, relogio):
+    a, vezes = _atualizador(relogio)
+
+    def rodar(quando, seg):
+        relogio.update(agora=quando, seg=seg)
+        a._conferir_desdobramentos(pessoal_db.CAMINHO_PADRAO)
+        return len(vezes)
+    assert rodar("2025-12-10T09:00:00-03:00", 0) == 0           # antes de abrir
+    assert rodar("2025-12-10T10:20:00-03:00", 100) == 1
+    assert rodar("2025-12-10T15:00:00-03:00", 20000) == 1
+    _op(con, "2025-01-10", "compra", 30, 4000)
+    _precos(con, (VESPERA, 40.0))
+    _cotacao(con, DIA, 2010)
+    assert rodar("2025-12-10T15:10:00-03:00", 20100) == 2       # saltou: tenta de novo, de hora em hora
+    assert rodar("2025-12-10T15:20:00-03:00", 20700) == 2
+    assert rodar("2025-12-13T12:00:00-03:00", 300000) == 2      # sábado
+    a._rever = True                                             # importou uma planilha
+    assert rodar("2025-12-13T12:01:00-03:00", 300060) == 3
+    assert rodar("2025-12-13T12:02:00-03:00", 300120) == 3
+
+
+def test_conferencia_do_site_nao_segura_a_busca_dos_precos(con, relogio):
+    a, solta, entrou = cotacoes.Atualizador(), threading.Event(), threading.Event()
+    a._eventos = lambda con: (entrou.set(), solta.wait(5))
+    pronta, _ = a.pedir()
+    assert pronta.wait(5) and entrou.wait(5) and not a.buscando
+    solta.set()
+
+
+def test_conferir_agora_faz_o_que_a_noite_faz(con, monkeypatch):
+    monkeypatch.setattr(b3_dividendos, "eventos_de_cotas", _b3(2))
+    monkeypatch.setattr(historico, "buscar_yahoo", lambda t, d: {
+        "precos": [(VESPERA, 20.0), (DIA, 20.0)], "dividendos": [], "desdobramentos": [(DIA, 2.0)]})
+    enviados = []
+    monkeypatch.setattr(desdobramentos.avisos, "enviar", lambda t: enviados.append(t) or True)
+    _op(con, "2025-01-10", "compra", 30, 4000)
+    desdobramentos.conferir_agora(con)
+    desdobramentos.conferir_agora(con)
+    assert _cotas(con) == 60 and len(enviados) == 1
+
+
+@pytest.mark.parametrize("quantidade, por_cota", [(10, 50), (20, 50), (None, 50)])
+def test_provento_anotado_com_a_quantidade_de_antes(con, quantidade, por_cota):
+    """Data-com antes do desdobramento, pagamento depois: 10 cotas antigas receberam R$ 10,00."""
+    _op(con, "2025-01-10", "compra", 10)
+    _yahoo(con, 2)
+    _lancar(con, _b3(2))
+    banco.registrar_provento(con, "2025-12-18", "ABCD3", "Dividendo", 1000, quantidade=quantidade)
+    assert [p["valor"] for p in dividendos.previstos(con, "2026-01-20") if p["mes"] == "2026-12"] == [20 * por_cota]
 
 
 # ---------------------------------------------------------------- aviso
@@ -529,6 +855,7 @@ def test_rotina_da_noite_lanca_avisa_e_fotografa(con, monkeypatch):
 def test_todos_os_leitores_concordam(con):
     conta = fin.salvar_conta(con, "Corretora Um", "carteira", 500000) if not fin.criar_tabelas(con) else None
     banco.registrar_operacao(con, "2025-06-10", "ABCD3", "compra", 30, 4000, conta_id=conta)
+    con.execute("UPDATE inv_operacoes SET criado_em = data")
     saldos = [c["saldo"] for c in fin.contas(con)]
     con.executemany("INSERT INTO inv_precos_dia VALUES ('ABCD3', ?, ?)", [("2025-06-10", 40.0), (VESPERA, 40.0), (DIA, 20.0)])
     _yahoo(con, 2)

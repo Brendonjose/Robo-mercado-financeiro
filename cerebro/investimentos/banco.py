@@ -10,8 +10,9 @@ Regras de guarda:
 
 Desdobramento, bonificação e grupamento ficam em inv_desdobramentos e não são operações: guardam só o dia e o fator.
 Quem anda pelas operações (carteira.percorrer) aplica o fator às cotas que havia na véspera, sem mexer no custo nem no
-saldo da corretora. Assim a quantidade se corrige sozinha quando uma operação antiga muda. Compra a preço zero perto da
-data (lançada à mão ou vinda da planilha) vale no lugar do automático. Quem confere e lança é desdobramentos.py.
+saldo da corretora. Assim a quantidade se corrige sozinha quando uma operação antiga muda. Compra sem custo perto da
+data (lançada à mão ou vinda da planilha) vale no lugar do automático. A cada leitura, se as operações deixam dúvida de
+que o evento já está na quantidade, ele fica suspenso e a tela avisa. Quem confere e lança é desdobramentos.py.
 
 Saldo da corretora: operação ou provento gravado com `conta_id` também cria um lançamento nessa
 conta (origem 'investimento', que não conta como receita nem despesa). Apagar a operação apaga o
@@ -126,11 +127,13 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         fator      REAL NOT NULL,           -- 2 = uma cota virou duas; 0,1 = dez viraram uma
         situacao   TEXT NOT NULL CHECK (situacao IN ('pendente', 'lancado', 'desfeito')),
         especie    TEXT,                    -- desdobramento, bonificacao ou grupamento
-        prova      TEXT,                    -- b3 (lista oficial) ou preco (salto do fechamento oficial)
+        prova      TEXT,                    -- b3 (lista oficial), preco (salto do fechamento oficial) ou pessoa (confirmou no site)
         motivo     TEXT,                    -- por que ficou pendente
         criado_em  TEXT NOT NULL,
         avisado_em TEXT,                    -- mensagem no Telegram
         visto_em   TEXT,                    -- "Entendi" no site
+        suspenso_em TEXT,                   -- mensagem de que saiu da conta por causa de uma dúvida
+        confirmado_ate INTEGER,             -- última operação que existia quando a pessoa confirmou
         UNIQUE (ticker, data_yahoo)
     );
     -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais
@@ -431,8 +434,11 @@ def normalizar_corretora(texto) -> str | None:
 
 
 def dispensar_desdobramento(con, ticker: str, data: str) -> None:
-    """Não avisa mais do desdobramento ou grupamento desse ativo nessa data."""
+    """Não avisa mais do desdobramento ou grupamento desse ativo nessa data. O que estava suspenso fica desfeito: sem
+    isso ele voltaria sozinho quando a dúvida acabasse."""
     criar_tabelas(con)
+    con.execute("UPDATE inv_desdobramentos SET situacao = 'desfeito' WHERE ticker = ? AND situacao = 'lancado' AND ? IN (data, data_yahoo)",
+                (ticker, data))
     con.execute("INSERT OR IGNORE INTO inv_avisos_dispensados VALUES (?, ?, ?)", (ticker, data, agora()))
     con.commit()
 

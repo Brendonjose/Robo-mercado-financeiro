@@ -135,7 +135,9 @@ def _em_ordem(ops: Iterable, ajustes: list[dict]) -> Iterator:
 
 
 def _ops_do_ativo(con, ticker: str) -> list[sqlite3.Row]:
-    return con.execute(f"SELECT * FROM inv_operacoes WHERE ticker = ? {ORDEM}", (ticker,)).fetchall()
+    """Com o fechamento do dia de cada uma (na cota da época), quando ele é conhecido."""
+    return con.execute("SELECT o.*, d.fechamento FROM (SELECT * FROM inv_operacoes WHERE ticker = ?) o "
+                       f"LEFT JOIN inv_precos_dia d ON d.ticker = o.ticker AND d.data = o.data {ORDEM}", (ticker,)).fetchall()
 
 
 def _descobertas(ops: list, eventos: list[dict]) -> list:
@@ -163,12 +165,15 @@ def venda_que_depende(con, id_: int) -> sqlite3.Row | None:
     return _primeira_nova(_descobertas(ops, eventos), _descobertas([o for o in ops if o["id"] != id_], eventos))
 
 
-def venda_que_depende_do_ajuste(con, ajuste: int) -> sqlite3.Row | None:
-    """A primeira venda que ficaria sem cotas se o desdobramento automático `ajuste` fosse desfeito."""
-    r = con.execute("SELECT ticker FROM inv_desdobramentos WHERE id = ?", (ajuste,)).fetchone()
-    ops, eventos = _ops_do_ativo(con, r["ticker"]), _eventos(con, r["ticker"])[r["ticker"]]
-    sem = [{**e, "lancado": e["lancado"] and e["id"] != ajuste} for e in eventos]
-    return _primeira_nova(_descobertas(ops, eventos), _descobertas(ops, sem))
+def _com_a_mudanca(eventos: list[dict], dia: str, campos: dict) -> list[dict]:
+    """Os eventos como ficariam se o de `dia` tivesse estes campos."""
+    return sorted(({**e, **campos} if dia in e["datas"] else e for e in eventos), key=lambda e: e["data"])
+
+
+def venda_que_depende_do_evento(con, ticker: str, dia: str, campos: dict) -> sqlite3.Row | None:
+    """A primeira venda que ficaria sem cotas se o evento de `dia` mudasse para `campos` (lançado, desfeito...)."""
+    ops, eventos = _ops_do_ativo(con, ticker), _eventos(con, ticker).get(ticker, [])
+    return _primeira_nova(_descobertas(ops, eventos), _descobertas(ops, _com_a_mudanca(eventos, dia, campos)))
 
 
 def maior_venda(con, data: str, ticker: str, ate: float, corretora: str | None) -> float:
@@ -177,7 +182,8 @@ def maior_venda(con, data: str, ticker: str, ate: float, corretora: str | None) 
     antes = _descobertas(ops, eventos)
 
     def cabe(q: float) -> bool:
-        nova = {"id": None, "data": data, "operacao": "venda", "quantidade": q, "preco": 0, "valor": 0, "taxas": 0, "corretora": corretora}
+        nova = {"id": None, "data": data, "operacao": "venda", "quantidade": q, "preco": 0, "valor": 0, "taxas": 0, "corretora": corretora,
+                "origem": "site", "fechamento": None}
         depois = [o for o in ops if o["data"] > data]
         return _primeira_nova(antes, _descobertas([*ops[:len(ops) - len(depois)], nova, *depois], eventos)) is None
     if cabe(ate):
@@ -205,7 +211,7 @@ def percorrer(con, pos: dict[str, Posicao], ate: str | None = None) -> Iterator[
             pos[t] = Posicao(t, a["nome"] if a else None, a["tipo"] if a else "Ações")
         p = pos[t]
         if op["operacao"] == "ajuste":
-            op = {**op, "antes": p.quantidade, "pm_antes": p.preco_medio}
+            op = {**op, "antes": p.quantidade, "pm_antes": p.preco_medio, "a_parte": len(p.por_corretora) > 1 and None in p.por_corretora}
             _aplicar(p, op)
             op |= {"quantidade": p.quantidade - op["antes"], "depois": p.quantidade, "pm_depois": p.preco_medio,
                    "fracao": max(0.0, op["antes"] * op["fator"] - p.quantidade)}
@@ -304,7 +310,18 @@ NOMES_ESPECIE = {"desdobramento": "Desdobramento", "bonificacao": "Bonificação
 DIAS_PERTO = 10         # o Yahoo muda a data ou repete o evento: mesmo fator até aqui é o mesmo evento
 FOLGA_FATOR = 0.004     # o Yahoo arredonda (1,0333); 2% e 3% continuam diferentes
 NAO_CONFERIDO = "O site confere todo dia às 20h e, se der certo, lança sozinho."
+FOLGA_DIA = 0.05        # quanto o preço pago pode se afastar do fechamento do mesmo dia
+MINIMO_ENTRE_COTAS = 0.03   # diferença mínima até o preço da cota nova: menos que isso cabe na variação de um dia
+MUITO_ABAIXO = 0.8      # compra por menos que isto do preço de mercado não é um negócio comum
+PARTE_DO_EVENTO = 0.2   # cotas sem custo que passam disto do esperado devem ser parte dele; menos, são outra coisa
 PARCIAL = "Já há cotas sem custo lançadas perto dessa data, mas em quantidade diferente da esperada."
+COM_CUSTO = ("Perto dessa data há uma compra que pode ser destas mesmas cotas, lançada com preço. Se for, a quantidade já está "
+             "certa: dispense este aviso.")
+VENDA_NO_LUGAR = ("Perto dessa data há uma venda, por um preço muito baixo, das cotas que sumiriam. Se foi assim que você lançou o "
+                  "grupamento, a quantidade já está certa: dispense este aviso.")
+CORRIGIDAS = "Pelo preço, há operações antigas que já parecem estar na quantidade nova. Se a quantidade está certa, dispense este aviso."
+SEM_PRECO = "Falta o preço da época de alguma operação antiga, e sem ele não dá para saber se ela já está na quantidade nova."
+PRECO_DUVIDOSO = "Pelo preço de alguma operação antiga, não dá para ter certeza se ela já está na quantidade nova."
 
 
 def _mais_dias(dia: str, n: int) -> str:
@@ -340,7 +357,7 @@ def _eventos(con, ticker: str | None = None) -> dict[str, list[dict]]:
             igual["datas"].add(r["data"])
         else:
             lista.append({"id": None, "ticker": r["ticker"], "data": r["data"], "datas": {r["data"]}, "fator": r["valor"],
-                          "situacao": "pendente", "lancado": False, "dispensado": False, "motivo": None})
+                          "situacao": "pendente", "lancado": False, "dispensado": False, "motivo": None, "confirmado_ate": None})
     dispensados = {tuple(r) for r in con.execute("SELECT ticker, data FROM inv_avisos_dispensados")}
     for t, lista in saida.items():
         lista.sort(key=lambda e: e["data"])
@@ -350,49 +367,111 @@ def _eventos(con, ticker: str | None = None) -> dict[str, list[dict]]:
     return saida
 
 
+def _pelo_preco_das_compras(ops: list, e: dict) -> str | None:
+    """Por que não dá para ter certeza de que as operações de antes do evento estão na quantidade da época.
+
+    Está certo o que veio do arquivo da B3 ou foi lançado antes do evento. No resto, o preço lançado precisa bater com o
+    fechamento da época, e não com o da cota nova. Numa bonificação pequena os dois quase se confundem: fica a dúvida."""
+    salto, motivo = math.log(e["fator"]), None
+    for op in ops:
+        if op["preco"] <= 0 or op["origem"] == "b3" or op["criado_em"][:10] < min(e["datas"]):
+            continue
+        if not op["fechamento"]:
+            motivo = motivo or SEM_PRECO
+            continue
+        distancia = math.log(100 * op["fechamento"] / op["preco"])
+        antiga, nova = abs(distancia), abs(distancia - salto)
+        if nova <= FOLGA_DIA and nova <= antiga / 2:
+            return CORRIGIDAS
+        if antiga > FOLGA_DIA or antiga > nova / 2 or nova < MINIMO_ENTRE_COTAS:
+            motivo = PRECO_DUVIDOSO
+    return motivo
+
+
+def _pode_ser_bonus(op, no_lugar: bool) -> bool:
+    """Compra com custo que pode ser a própria cota nova. `no_lugar`: a quantidade é a que o evento daria."""
+    if op["origem"] == "b3" and op["preco"] > 0:        # negócio de verdade
+        return False
+    if op["preco"] <= 1 or not op["fechamento"]:
+        return no_lugar or op["preco"] <= 1
+    distancia = math.log(op["preco"] / (100 * op["fechamento"]))
+    return distancia < math.log(MUITO_ABAIXO) or (no_lugar and abs(distancia) > FOLGA_DIA)
+
+
 def _conferir_lancados(ops: list, eventos: list[dict]) -> list[dict]:
     """Os eventos que mexeram na quantidade, com o que já foi feito de cada um em `lancamento`:
 
-    - "pessoa": há compra a preço zero com as cotas novas (cada compra vale para um evento só);
-    - "parcial": há compra a preço zero perto da data, mas em outra quantidade;
+    - "pessoa": há compra sem custo com as cotas novas (cada compra vale para um evento só);
+    - "duvida": pode já estar na quantidade (o motivo vem em `duvida`). Não se lança, e o que estava lançado fica
+      suspenso (`suspenso`) até a dúvida acabar ou a pessoa confirmar;
     - "automatico": vale o lançamento do site;
-    - "falta": ninguém lançou."""
+    - "falta": ninguém lançou.
+
+    Depois que a pessoa confirma, só as operações que chegarem mais tarde (`confirmado_ate`) trazem dúvida de novo.
+    Venda não substitui grupamento: vender cotas é comum."""
     gratis = [op for op in ops if op["operacao"] == "compra" and op["valor"] == 0]
     janela = {e["data"]: (_mais_dias(e["data"], -DIAS_ANTES), _mais_dias(e["data"], DIAS_JUNTAS)) for e in eventos}
 
     def mais_perto(g) -> str | None:
-        """O evento a que uma compra a preço zero deve pertencer, pela data."""
+        """O evento a que uma compra deve pertencer, pela data."""
         return min((d for d, (de, ate) in janela.items() if de <= g["data"] <= ate),
                    key=lambda d: dias_entre(d, g["data"]), default=None)
+
+    def serve(q: float, esperado: float) -> bool:       # a sobra de cota vira dinheiro, por isso a folga
+        return abs(q - abs(esperado)) < max(1, .02 * abs(esperado))
     valem, saida = [], []
     for e in eventos:
         (inicio, fim), fator = janela[e["data"]], e["fator"]
-        livres = [g for g in gratis if g["data"] >= inicio]
-        adiantadas = {g["id"] for g in livres if g["data"] < e["data"]}
-        p = Posicao("")
-        for op in _em_ordem([o for o in ops if o["data"] < e["data"] and o["id"] not in adiantadas],
-                            [v for v in valem if v["data"] < e["data"]]):
-            _aplicar(p, op)
-        antes = p.quantidade
+
+        def vespera(fora: set) -> tuple[Posicao, list]:
+            """A posição antes do evento e as operações que a formaram desde a última vez que ela zerou."""
+            p, base = Posicao(""), []
+            for op in _em_ordem([o for o in ops if o["data"] < e["data"] and o["id"] not in fora], [v for v in valem if v["data"] < e["data"]]):
+                _aplicar(p, op)
+                if p.quantidade <= 0:
+                    base = []
+                elif op["operacao"] != "ajuste":
+                    base.append(op)
+            return p, base
+        novas = {o["id"] for o in ops if o["id"] is not None and o["id"] > (e["confirmado_ate"] or 0)}
+        livres = [g for g in gratis if g["data"] >= inicio and g["id"] in novas]
+        p, base = vespera({g["id"] for g in livres if g["data"] < e["data"]})
+        antes, partes = p.quantidade, dict(p.por_corretora)
         _mudar_cotas(p, e["data"], fator)
-        novas, esperado = p.quantidade - antes, antes * (fator - 1)
-        if antes <= 0 or (fator > 1 and novas < 1):         # não tinha cotas no dia, ou só daria uma fração
+        ganhas, esperado = p.quantidade - antes, antes * (fator - 1)
+        if antes <= 0 or (fator > 1 and ganhas < 1):        # não tinha cotas no dia, ou só daria uma fração
             continue
-
-        def serve(q: float) -> bool:        # a sobra de cota vira dinheiro, por isso a folga
-            return abs(q - abs(esperado)) < max(1, .02 * abs(esperado))
-
+        juntas, usadas, duvida = [], [], None
         if fator > 1:
             juntas = [g for g in livres if mais_perto(g) == e["data"]]
-            usadas = (next(([g] for g in livres if serve(g["quantidade"]) and (g["data"] <= fim or mais_perto(g) is None)), None)
-                      or (juntas if serve(sum(g["quantidade"] for g in juntas)) else []))
+            somadas = sum(g["quantidade"] for g in juntas)
+            usadas = (next(([g] for g in livres if serve(g["quantidade"], esperado) and (g["data"] <= fim or mais_perto(g) is None)), None)
+                      or (juntas if serve(somadas, esperado) else []))
             gratis = [g for g in gratis if g not in usadas]
-        else:                               # grupamento só pode ter sido lançado como venda das cotas que sumiram
-            juntas, usadas = [], [o for o in ops if o["operacao"] == "venda" and e["data"] <= o["data"] <= fim and serve(o["quantidade"])]
-        lancamento = "pessoa" if usadas else "parcial" if juntas else "automatico" if e["lancado"] else "falta"
+            com_custo = [o for o in ops if o["operacao"] == "compra" and o["valor"] > 0 and o["id"] in novas and mais_perto(o) == e["data"]]
+            # a que foi lançada antes da data já está dentro de `antes`
+            no_lugar = {o["id"] for o in com_custo
+                        if serve(o["quantidade"], (antes - o["quantidade"] * (o["data"] < e["data"])) * (fator - 1))
+                        or (len(partes) > 1 and any(serve(o["quantidade"], q * (fator - 1)) for q in partes.values()))}
+            if any(_pode_ser_bonus(o, o["id"] in no_lugar) for o in com_custo):
+                duvida = COM_CUSTO
+            elif juntas and (somadas > PARTE_DO_EVENTO * esperado or (
+                    len(partes) > 1 and any(serve(g["quantidade"], q * (fator - 1)) for g in juntas for q in partes.values()))):
+                duvida = PARCIAL
+        elif any(o["operacao"] == "venda" and o["id"] in novas and o["origem"] != "b3" and e["data"] <= o["data"] <= fim
+                 and serve(o["quantidade"], esperado)
+                 and (o["preco"] <= 1 or (o["fechamento"] and o["preco"] < 100 * MUITO_ABAIXO * o["fechamento"])) for o in ops):
+            duvida = VENDA_NO_LUGAR
+        duvida = None if usadas else duvida or _pelo_preco_das_compras([o for o in base if o["id"] in novas], e)
+        lancamento = "pessoa" if usadas else "duvida" if duvida else "automatico" if e["lancado"] else "falta"
+        if lancamento != "pessoa" and any(g["data"] < e["data"] for g in juntas):     # cotas à parte, que o evento também muda
+            p, _ = vespera(set())
+            antes = p.quantidade
+            _mudar_cotas(p, e["data"], fator)
         if lancamento == "automatico":
             valem.append({"operacao": "ajuste", **e})
-        saida.append({**e, "lancamento": lancamento, "antes": antes, "depois": p.quantidade})
+        saida.append({**e, "lancamento": lancamento, "duvida": duvida, "suspenso": e["lancado"] and lancamento == "duvida",
+                      "avulsas": 0 if usadas else sum(g["quantidade"] for g in juntas), "antes": antes, "depois": p.quantidade})
     return saida
 
 
@@ -416,19 +495,29 @@ def _automaticos(con) -> list[dict]:
 
 def automaticos(con, ticker: str | None = None, de: str = "", ate: str = "9999-99") -> list[dict]:
     """Desdobramentos, bonificações e grupamentos automáticos que valem hoje, do mais novo para o mais antigo, com
-    `antes`, `depois`, `pm_antes`, `pm_depois`, `fracao` e `agora` (a quantidade de depois ainda é a atual)."""
+    `antes`, `depois`, `pm_antes`, `pm_depois`, `fracao`, `agora` (a quantidade de depois ainda é a atual), `a_parte` (parte das
+    cotas está sem corretora, e o arredondamento delas foi separado) e `antigo` (de antes de o site lançar sozinho)."""
+    primeira = con.execute("SELECT COALESCE(MIN(criado_em), '') FROM inv_desdobramentos").fetchone()[0][:10] if _automaticos(con) else ""
     pos: dict[str, Posicao] = {}
     lista = sorted((op for op, _ in percorrer(con, pos) if op["operacao"] == "ajuste"), key=lambda a: a["ticker"])
-    return [{**a, "agora": pos[a["ticker"]].quantidade == a["depois"]} for a in sorted(lista, key=lambda a: a["data"], reverse=True)
+    return [{**a, "agora": pos[a["ticker"]].quantidade == a["depois"], "antigo": a["data"] < primeira} for a in sorted(lista, key=lambda a: a["data"], reverse=True)
             if ticker in (None, a["ticker"]) and de <= a["data"] <= ate]
+
+
+def _cotas_com_o_evento(ops: list, eventos: list[dict], e: dict) -> float:
+    p = Posicao("")
+    lancado = {"lancado": True, "confirmado_ate": max((op["id"] for op in ops), default=0)}
+    for op in _em_ordem(ops, _automaticos_do_ativo(ops, _com_a_mudanca(eventos, e["data"], lancado))):
+        _aplicar(p, op)
+    return p.quantidade
 
 
 def desdobramentos_pendentes(con, todos: bool = False) -> list[dict]:
     """Desdobramentos, bonificações e grupamentos que o Yahoo mostra e ninguém lançou, em ativos que a pessoa ainda tem.
 
-    [{"ticker", "data", "fator" (2 = uma cota virou duas), "cotas_novas", "antes", "depois", "motivo", ...}]. No
-    grupamento (fator menor que 1) `cotas_novas` é None: não há como lançar à mão. Aviso dispensado e automático desfeito
-    não voltam. `todos` inclui esses e os de ativos que já saíram da carteira (para quem compara com o passado)."""
+    [{"ticker", "data", "fator" (2 = uma cota virou duas), "cotas_novas", "motivo", "hoje", "ficaria", "suspenso", ...}].
+    `hoje` e `ficaria` são as cotas de agora e as que haveria com o evento lançado. No grupamento (fator menor que 1)
+    `cotas_novas` é None: não há como lançar por uma compra. Aviso dispensado e automático desfeito não voltam. `todos` inclui esses e os de ativos que já saíram da carteira (para quem compara com o passado)."""
     pos: dict[str, Posicao] = {}
     for _ in percorrer(con, pos):
         pass
@@ -437,14 +526,16 @@ def desdobramentos_pendentes(con, todos: bool = False) -> list[dict]:
         p = pos.get(t)
         if p is None:
             continue
-        for e in _conferir_lancados(_ops_do_ativo(con, t), eventos):
+        ops = _ops_do_ativo(con, t)
+        for e in _conferir_lancados(ops, eventos):
             if e["lancamento"] in ("pessoa", "automatico"):
                 continue
             # quem vendeu mais do que o site mostrava ainda pode ter cotas: faltou justamente o desdobramento
             tem = p.quantidade > 0 or p.descoberta >= e["data"]
             if todos or (tem and not e["dispensado"] and e["situacao"] != "desfeito"):
                 saida.append({**e, "cotas_novas": int(e["depois"] - e["antes"]) if e["fator"] > 1 else None,
-                              "motivo": PARCIAL if e["lancamento"] == "parcial" else e["motivo"] or NAO_CONFERIDO})
+                              "hoje": p.quantidade, "ficaria": _cotas_com_o_evento(ops, eventos, e),
+                              "motivo": e["duvida"] or e["motivo"] or NAO_CONFERIDO})
     return sorted(saida, key=lambda d: (d["data"], d["ticker"]))
 
 
