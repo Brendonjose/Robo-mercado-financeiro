@@ -11,6 +11,9 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -53,6 +56,7 @@ def _barrar(evento: str, dados: tuple) -> None:
 
 sys.addaudithook(_barrar)
 
+from cerebro.coleta import cotahist
 from cerebro.investimentos import cotacoes
 from cerebro.longo_prazo import ia, selo
 
@@ -77,10 +81,46 @@ def sem_dados_de_verdade():
     assert not acessos, f"o teste mexeu nas pastas de verdade: {acessos}"
 
 
+class AtualizadorDeTeste(cotacoes.Atualizador):
+    """O de verdade, só que a busca marcada para daqui a um minuto desiste quando o teste acaba. Sem isso ela acorda no
+    meio de outro teste e usa o Yahoo inventado dele."""
+
+    def __init__(self):
+        super().__init__()
+        self.acabou = threading.Event()
+
+    def _dormir(self, segundos: float) -> None:
+        if self.acabou.wait(segundos):
+            raise SystemExit                # encerra só esta linha, em silêncio
+
+
+@contextmanager
+def linhas_encerradas(acabou: threading.Event, segundos: float = 10):
+    """Espera as linhas (threads) que começarem aqui dentro; se alguma não acabar, o teste é reprovado."""
+    antes = set(threading.enumerate())
+    yield
+    acabou.set()
+    limite = time.monotonic() + segundos
+    # olha de novo a cada uma que acaba: ela pode ter começado outra
+    while soltas := [t for t in threading.enumerate() if t not in antes]:
+        soltas[0].join(max(0, limite - time.monotonic()))
+        assert time.monotonic() < limite, f"o teste deixou linhas rodando: {[t.name for t in soltas]}"
+
+
 @pytest.fixture(autouse=True)
-def sem_yahoo(monkeypatch):
+def sem_yahoo(monkeypatch, sem_dados_de_verdade):
+    """As linhas acabam antes de o monkeypatch desfazer as trocas e antes da conferência das pastas de verdade."""
     monkeypatch.setattr(cotacoes, "buscar_yahoo", lambda tickers: {})
-    monkeypatch.setattr(cotacoes, "atualizador", cotacoes.Atualizador())
+    atualizador = AtualizadorDeTeste()
+    monkeypatch.setattr(cotacoes, "atualizador", atualizador)
+    with linhas_encerradas(atualizador.acabou):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def sem_arquivo_da_b3_na_memoria():
+    """O arquivo de um dia, inventado num teste, não serve para o seguinte."""
+    cotahist._zip_do_dia.cache_clear()
 
 
 @pytest.fixture(autouse=True)

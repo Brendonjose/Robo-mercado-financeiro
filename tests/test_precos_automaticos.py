@@ -9,6 +9,7 @@ import pytest
 
 from cerebro.investimentos import banco as inv, carteira, cotacoes
 from cerebro.web.rotas import dados
+from tests.conftest import AtualizadorDeTeste, linhas_encerradas
 from tests.test_investimentos_importar import planilha_sintetica
 from tests.test_web import HOJE, _texto, con, site  # noqa: F401  (fixtures)
 
@@ -37,8 +38,7 @@ def yahoo(monkeypatch):
     y = Yahoo()
     monkeypatch.setattr(cotacoes, "buscar_yahoo", y)
     yield y
-    y.livre.set()
-    cotacoes.atualizador.esperar(10)
+    y.livre.set()                           # quem espera as buscas acabarem é o conftest
 
 
 @pytest.fixture
@@ -164,6 +164,26 @@ def test_pedidos_ao_mesmo_tempo_uma_busca(site, con, yahoo, relogio, monkeypatch
     yahoo.livre.set()
     [x.join(10) for x in linhas]
     assert [_posicao(d)["preco"] for d in saidas] == [3000] * 6 and len(yahoo.pedidos) == 1
+
+
+def test_busca_marcada_nao_passa_para_o_teste_seguinte(con, yahoo):  # noqa: F811
+    """Duas importações no mesmo minuto deixam a segunda busca marcada, dormindo."""
+    _comprar(con)
+    atualizador = AtualizadorDeTeste()
+    with linhas_encerradas(atualizador.acabou):
+        atualizador.garantir()
+        assert atualizador.esperar(10) and len(yahoo.pedidos) == 1
+        atualizador.garantir()
+        assert atualizador.buscando
+    assert len(yahoo.pedidos) == 1
+
+
+def test_linha_que_nao_acaba_reprova_o_teste():
+    livre = threading.Event()
+    linha = threading.Thread(target=livre.wait, name="esquecida", daemon=True)
+    with pytest.raises(AssertionError, match="esquecida"), linhas_encerradas(threading.Event(), .05):
+        linha.start()
+    livre.set()
 
 
 def test_yahoo_lento_responde_com_o_que_tem(site, con, yahoo, monkeypatch):  # noqa: F811
