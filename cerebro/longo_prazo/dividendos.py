@@ -9,7 +9,8 @@ menor: melhor um selo exigente do que um preço justo inflado.
 Devolução de capital não é dividendo: a linha fica marcada, fora da conta.
 A resposta de cada fonte fica guardada: se uma cai, a outra é juntada com o que já se tinha dela.
 Pagamento passado não some: se a resposta nova não o traz mais, ele fica, com aviso no log. A fonte só pode corrigir
-o valor ou a data.
+o valor ou a data. Passado quer dizer: já era passado na leitura anterior. O que ainda ia acontecer pode ter sido
+cancelado ou adiado antes da data, e aí sai.
 """
 
 from __future__ import annotations
@@ -170,8 +171,10 @@ def juntar(yahoo: dict[str, float], b3: dict[str, Anuncio]) -> list[Pagamento]:
     return sorted(saida, key=lambda p: p.data)
 
 
-def _sumiram(antes: dict[str, float], agora: dict[str, float]) -> list[str]:
-    """Datas de `antes` que a resposta nova perdeu. A que só mudou de dia não entra: o pagamento ficaria duas vezes."""
+def _sumiram(antes: dict[str, float], agora: dict[str, float], ultima_ok: str) -> list[str]:
+    """Datas que já eram passadas na leitura anterior e a resposta nova perdeu.
+
+    A que só mudou de dia não entra: o pagamento ficaria duas vezes."""
     ganhos = {d: v - antes.get(d, 0) for d, v in agora.items()}
 
     def mudou_de_dia(dia: str) -> bool:
@@ -185,7 +188,7 @@ def _sumiram(antes: dict[str, float], agora: dict[str, float]) -> list[str]:
                 return True
         return False
 
-    return [d for d in sorted(antes) if d not in agora and not mudou_de_dia(d)]
+    return [d for d in sorted(antes) if d < ultima_ok and d not in agora and not mudou_de_dia(d)]
 
 
 # ---------- leitura e gravação ----------
@@ -222,6 +225,12 @@ def _da_b3(con: sqlite3.Connection, ticker: str, hoje: date) -> dict[str, Anunci
     return pagos
 
 
+def _ultima_ok(con: sqlite3.Connection, tabela: str, chave: str, qual: str) -> str:
+    """Dia da leitura anterior que deu certo; vazio se é a primeira."""
+    r = con.execute(f"SELECT ultima_ok FROM {tabela} WHERE {chave} = ?", (qual,)).fetchone()
+    return r[0] if r else ""
+
+
 def _do_yahoo(guardados: Iterable[sqlite3.Row]) -> dict[str, float]:
     return {r["data"]: r["valor_yahoo"] if r["fonte"] else r["valor"] for r in guardados if r["fonte"] != "b3"}
 
@@ -243,7 +252,7 @@ def gravar_do_yahoo(con: sqlite3.Connection, ticker: str, hoje: date, pagos: dic
         _distancia(d, novo) <= DIAS_PERTO for novo in desdobramentos)}
     antes = {d: v * _quantidade(velhos, d) / _quantidade(todos, d) for d, v in _do_yahoo(con.execute(
         "SELECT * FROM lp_dividendos WHERE ticker = ? AND data >= ?", (ticker, desde))).items()}
-    sumiram = _sumiram(antes, pagos)
+    sumiram = _sumiram(antes, pagos, _ultima_ok(con, "lp_dividendos_busca", "ticker", ticker))
     if sumiram:
         log.warning("%s: o Yahoo não traz mais os pagamentos de %s; ficam os guardados", ticker, ", ".join(sumiram))
     if sumiram or not (pagos or desdobramentos):
@@ -275,19 +284,20 @@ def gravar(con: sqlite3.Connection, ticker: str, hoje: date, yahoo: dict[str, fl
 
 # ---------- busca na B3 ----------
 
-def _com_os_que_sumiram(con: sqlite3.Connection, raiz: str, pagos: b3_dividendos.Pagamentos, desde: str,
-                        hoje: date) -> b3_dividendos.Pagamentos:
-    """A lista nova mais os pagamentos passados que ela perdeu. Anúncio futuro pode ser cancelado: esse sai."""
+def _com_os_que_sumiram(con: sqlite3.Connection, raiz: str, pagos: b3_dividendos.Pagamentos,
+                        desde: str) -> b3_dividendos.Pagamentos:
+    """A lista nova mais os que ela perdeu e que já eram passados na leitura anterior."""
     antes = {(classe, dia): Anuncio(tuple((v, bool(d)) for v, d in json.loads(parcelas)), bool(tinha_preco))
              for classe, dia, parcelas, tinha_preco in con.execute(
                  "SELECT classe, data_com, parcelas, tinha_preco FROM lp_dividendos_b3 "
-                 "WHERE raiz = ? AND data_com >= ? AND data_com < ?", (raiz, desde, hoje.isoformat()))}
-    if antes and not pagos:
+                 "WHERE raiz = ? AND data_com >= ?", (raiz, desde))}
+    ultima_ok = _ultima_ok(con, "lp_b3_empresas", "raiz", raiz)
+    if not pagos and any(dia < ultima_ok for _, dia in antes):
         raise b3_dividendos.ErroB3("a lista veio vazia")
     ficam = {}
     for classe in sorted({c for c, _ in antes}):
         velhos, novos = ({d: _total(a) for (c, d), a in lista.items() if c == classe} for lista in (antes, pagos))
-        if sumiram := _sumiram(velhos, novos):
+        if sumiram := _sumiram(velhos, novos, ultima_ok):
             log.warning("%s (%s): a B3 não traz mais os pagamentos de %s; ficam os guardados", raiz, classe,
                         ", ".join(sumiram))
             ficam |= {(classe, d): antes[classe, d] for d in sumiram}
@@ -297,7 +307,7 @@ def _com_os_que_sumiram(con: sqlite3.Connection, raiz: str, pagos: b3_dividendos
 def _guardar(con: sqlite3.Connection, raiz: str, nome: str, nome_em: str | None, pagos: b3_dividendos.Pagamentos,
              desde: str, hoje: date) -> None:
     """Troca a lista da empresa e refaz os papéis dela."""
-    pagos = _com_os_que_sumiram(con, raiz, pagos, desde, hoje)
+    pagos = _com_os_que_sumiram(con, raiz, pagos, desde)
     with con:
         con.execute("DELETE FROM lp_dividendos_b3 WHERE raiz = ?", (raiz,))
         con.executemany("INSERT INTO lp_dividendos_b3 VALUES (?, ?, ?, ?, ?)",

@@ -471,6 +471,61 @@ def test_anuncio_futuro_cancelado_pode_sair(con):
     assert [r[0] for r in con.execute("SELECT data_com FROM lp_dividendos_b3")] == ["2026-05-08"]
 
 
+@pytest.mark.parametrize("depois, ficam", [
+    ([], []),                                                       # cancelado
+    ([linha("23/12/2026", "0,7")], [("2026-12-28", 0.7, "b3")]),    # adiado 8 dias, com o valor corrigido
+])
+def test_anuncio_cancelado_ou_adiado_entre_duas_leituras_sai(con, depois, ficam):
+    """Lido no dia 10, quando ainda era futuro, e de novo no dia 17 ou 28, quando a data já passou."""
+    sempre = linha("08/05/2026", "0,5")
+    yahoo(con)
+    for dia, linhas in ((10, [sempre, linha("15/12/2026", "0,3")]), (17, [sempre, *depois]), (28, [sempre, *depois])):
+        baixar_b3(con, Site({"AAAA": ("INVENTADA", linhas)}), ["AAAA3"], ["AAAA3"], date(2026, 12, dia))
+    yahoo(con, hoje=date(2026, 12, 28))
+    assert guardados(con) == [("2026-05-11", 0.5, "b3"), *ficam]
+
+
+def test_anuncio_ja_guardado_nao_e_a_data_nova_do_que_sumiu(con):
+    """Paga igual todo mês: some novembro, e dezembro, que já se conhecia, não é novembro com a data corrigida."""
+    yahoo(con)
+    novembro, dezembro = linha("13/11/2026", "0,1"), linha("15/12/2026", "0,1")
+    for dia, linhas in ((10, [novembro, dezembro]), (17, [dezembro])):
+        baixar_b3(con, Site({"AAAA": ("INVENTADA", linhas)}), ["AAAA3"], ["AAAA3"], date(2026, 12, dia))
+    assert guardados(con) == [("2026-11-16", 0.1, "b3"), ("2026-12-16", 0.1, "b3")]
+
+
+def test_unico_anuncio_futuro_cancelado_deixa_a_lista_vazia_sem_erro(con):
+    yahoo(con)
+    for dia, linhas in ((10, [linha("15/12/2026", "0,3")]), (17, [])):
+        assert baixar_b3(con, Site({"AAAA": ("INVENTADA", linhas)}), ["AAAA3"], ["AAAA3"], date(2026, 12, dia)) == 1
+    assert guardados(con) == []
+
+
+def test_pagamento_que_passou_entre_duas_leituras_fica_protegido_na_seguinte(con):
+    yahoo(con)
+    sempre, novo = linha("08/05/2026", "0,5"), linha("15/12/2026", "0,3")
+    for dia, linhas in ((10, [sempre, novo]), (17, [sempre, novo]), (24, [sempre])):
+        baixar_b3(con, Site({"AAAA": ("INVENTADA", linhas)}), ["AAAA3"], ["AAAA3"], date(2026, 12, dia))
+    assert guardados(con) == [("2026-05-11", 0.5, "b3"), ("2026-12-16", 0.3, "b3")]
+
+
+@pytest.mark.parametrize("depois, ficam", [({}, []), ({"2026-12-24": 0.7}, [("2026-12-24", 0.7, "yahoo")])])
+def test_anuncio_que_o_yahoo_cancela_ou_adia_sai(con, depois, ficam):
+    for dia, pagos in ((10, {"2026-05-11": 0.5, "2026-12-16": 0.3}), (28, {"2026-05-11": 0.5, **depois})):
+        with con:
+            dv.gravar_do_yahoo(con, "AAAA3", date(2026, 12, dia), pagos, {})
+            con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES ('AAAA3', ?)", (f"2026-12-{dia}",))
+    assert guardados(con) == [("2026-05-11", 0.5, "yahoo"), *ficam]
+
+
+def test_primeira_leitura_sem_nenhuma_anterior(con):
+    with con:
+        dv.gravar_do_yahoo(con, "AAAA3", HOJE, {"2026-05-11": 0.5}, {"2026-10-01": 2.0})
+        con.execute("INSERT INTO lp_dividendos_busca VALUES ('AAAA3', '2026-12-23')")
+    assert juntos(con, linha("26/04/2024", "2,0"), linha("15/01/2027", "0,3")) == [
+        ("2024-04-29", 1.0, "b3"), ("2026-05-11", 0.5, "yahoo")]
+
+
 @pytest.mark.parametrize("nova, valor", [("12/05/2026", "0,5"), ("06/05/2026", "0,55"), ("20/05/2026", "0,5")])
 def test_b3_corrige_a_data_e_o_pagamento_nao_fica_duas_vezes(con, nova, valor):
     """O de fevereiro tem o mesmo valor: mesmo assim é o de maio que andou."""
