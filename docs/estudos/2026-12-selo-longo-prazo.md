@@ -124,8 +124,8 @@ aplicado (TIR), pior queda, dinheiro parado, meses em que deu "espere".
 - **Exploratório: selo parcial desde 2001.** Só as duas regras que não usam balanço (dividendo de pelo menos 6% ao ano e pagamento em 4 dos últimos
   5 anos), sem o alerta de dividendo acima de 15%. **Não é o selo do robô**: faltam lucro, dívida, rentabilidade e preço. Mesma simulação, com os
   papéis de boa negociação da época e sem limite por setor, porque não há cadastro de setor antes de 2010. Serve de indício, não decide nada.
-- **FIIs.** Só de quando há 12 meses de dividendos, informe mensal da CVM (desde novembro/2016) e preço. Rendimento em 12, 24 e 36 meses
-  por nível de selo, contra a média de todos os FIIs do mês. Não há carteira só de FIIs: o limite de 30% por setor a faria parar. Se a fonte de dividendos não tiver os fundos encerrados, isso será medido e dito.
+- **FIIs.** Só de quando há 12 meses de dividendos, tirados do informe mensal da CVM (desde novembro/2016; o Yahoo tem um buraco de dezembro de 2017 a março de 2022 e não tem os fundos encerrados), e preço: compras de janeiro/2018 em diante. Rendimento em 12, 24 e 36 meses
+  por nível de selo, contra a média de todos os FIIs do mês. Não há carteira só de FIIs: o limite de 30% por setor a faria parar.
 
 Qualquer análise que não está aqui e for feita depois aparecerá com o nome **exploratória**.
 
