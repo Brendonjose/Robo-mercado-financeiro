@@ -1,0 +1,103 @@
+"""Lista oficial de dividendos e juros sobre capital próprio da B3 (página "Empresas listadas").
+
+- Um pedido por empresa traz todas as classes de papel (ON, PN, UNT). Só os maiores bancos têm várias páginas.
+- A lista é pedida pelo nome de pregão, que se descobre pelas 4 letras do código.
+- Valores como foram anunciados, sem ajuste por desdobramento. A data é a do último dia COM direito.
+- Fundos imobiliários não estão nessa lista.
+- Serviço sem documentação: qualquer coisa fora do esperado vira ErroB3, nunca "não pagou".
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from datetime import datetime
+from typing import Callable
+
+from comum import rede
+
+URL = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/"
+POR_PAGINA = 120                # o máximo que o serviço aceita
+PAUSA = 0.5                     # segundos entre um pedido e outro
+
+Baixar = Callable[[str], "bytes | None"]
+Pagamentos = dict[tuple[str, str], tuple[float, bool]]      # (classe, data-com) -> (valor, se o papel já tinha preço)
+
+
+class ErroB3(Exception):
+    """A B3 respondeu algo diferente do esperado."""
+
+
+def baixar(url: str) -> bytes | None:
+    return rede.baixar(url, tentativas=2, timeout=30)
+
+
+def _pedir(metodo: str, pedido: dict, baixar: Baixar, pausa: float) -> object:
+    time.sleep(pausa)
+    corpo = base64.b64encode(json.dumps(pedido).encode()).decode()
+    try:
+        return json.loads(baixar(f"{URL}{metodo}/{corpo}") or b"")
+    except ValueError as e:
+        raise ErroB3(f"{metodo}: a resposta não é a esperada") from e
+
+
+def _nome_de_pregao(raiz: str, baixar: Baixar, pausa: float) -> str:
+    r = _pedir("GetListedSupplementCompany", {"issuingCompany": raiz, "language": "pt-br"}, baixar, pausa)
+    try:
+        return r[0]["tradingName"].strip()
+    except (TypeError, LookupError, AttributeError) as e:
+        raise ErroB3(f"{raiz}: sem nome de pregão") from e
+
+
+def _linhas(nome: str, baixar: Baixar, pausa: float) -> list[dict]:
+    """Todas as páginas. A ordem é por classe e só depois por data: parar antes perderia as PN."""
+    linhas, pagina, paginas, total = [], 1, 1, 0
+    while pagina <= paginas:
+        r = _pedir("GetListedCashDividends", {
+            "language": "pt-br", "pageNumber": pagina, "pageSize": POR_PAGINA,
+            "tradingName": nome.replace("/", "").replace(".", "")}, baixar, pausa)
+        try:
+            linhas += r["results"]
+            paginas, total = int(r["page"]["totalPages"]), int(r["page"]["totalRecords"])
+        except (TypeError, LookupError, ValueError) as e:
+            raise ErroB3(f"{nome}: a lista mudou de formato") from e
+        pagina += 1
+    if len(linhas) != total:
+        raise ErroB3(f"{nome}: vieram {len(linhas)} de {total} pagamentos")
+    return linhas
+
+
+def _numero(texto: str) -> float:
+    return float(texto.replace(".", "").replace(",", "."))
+
+
+def _somar(linhas: list[dict], desde: str) -> Pagamentos:
+    """Junta os pagamentos da mesma classe e data. Linhas iguais são parcelas do mesmo anúncio: todas contam."""
+    pagos: Pagamentos = {}
+    for linha in linhas:
+        try:
+            dia = datetime.strptime(linha["lastDatePriorEx"], "%d/%m/%Y").date().isoformat()
+            if dia < desde:
+                continue
+            chave = (linha["typeStock"].strip(), dia)
+            valor = _numero(linha["valueCash"]) / _numero(linha["ratio"])
+            tinha_preco = _numero(linha["closingPricePriorExDate"] or "0") > 0
+        except (TypeError, LookupError, ValueError, AttributeError, ZeroDivisionError) as e:
+            raise ErroB3(f"pagamento ilegível: {linha}"[:300]) from e
+        antes, tinha = pagos.get(chave, (0.0, False))
+        pagos[chave] = (antes + valor, tinha or tinha_preco)
+    return {chave: p for chave, p in pagos.items() if p[0] > 0}
+
+
+def buscar(raiz: str, nome: str | None, desde: str, baixar: Baixar = baixar,
+           pausa: float = PAUSA) -> tuple[str, Pagamentos]:
+    """(nome de pregão, pagamentos com data-com a partir de `desde`) da empresa com essas 4 letras.
+
+    Quem já sabe o nome economiza um pedido. Lista vazia pode ser troca de nome: aí ele é conferido."""
+    linhas = _linhas(nome, baixar, pausa) if nome else []
+    if not linhas:
+        novo = _nome_de_pregao(raiz, baixar, pausa)
+        if novo != nome:
+            nome, linhas = novo, _linhas(novo, baixar, pausa)
+    return nome, _somar(linhas, desde)

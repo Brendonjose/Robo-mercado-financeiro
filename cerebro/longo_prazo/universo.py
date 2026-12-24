@@ -21,11 +21,11 @@ import pandas as pd
 
 from cerebro.coleta import cotahist
 from cerebro.investimentos.historico import Busca, buscar_yahoo
+from cerebro.longo_prazo import dividendos
 from comum import config
 
 log = logging.getLogger("longo_prazo.universo")
 
-ANOS_FECHADOS = 5               # de dividendos, além do ano atual
 PREFIXO_HOLDING = "Emp. Adm. Part. - "
 FALHAS_SEGUIDAS_MAX = 10        # daí em diante o problema é o Yahoo, não o papel
 VEZES_O_PRECO = 3               # cota patrimonial até 3x acima ou abaixo do preço é plausível
@@ -37,10 +37,6 @@ CREATE TABLE IF NOT EXISTS lp_mercado (
     nome TEXT, isin TEXT,               -- como vêm da B3
     data TEXT, preco REAL,              -- último fechamento, sem ajuste
     volume_medio REAL);                 -- reais por pregão; NULL = poucos pregões guardados
-CREATE TABLE IF NOT EXISTS lp_dividendos (
-    ticker TEXT, data TEXT,             -- data-com
-    valor REAL,                         -- por papel, na quantidade de hoje (desdobramento já descontado)
-    PRIMARY KEY (ticker, data));
 CREATE TABLE IF NOT EXISTS lp_desdobramentos (
     ticker TEXT, data TEXT,
     fator REAL NOT NULL CHECK (fator > 0),  -- papéis novos por antigo: 2 = 1 virou 2; 0,1 = 10 viraram 1
@@ -70,6 +66,7 @@ class Papel:
 
 def criar_tabelas(con: sqlite3.Connection) -> None:
     con.executescript(TABELAS)
+    dividendos.criar_tabelas(con)
 
 
 def _negociacao() -> dict:
@@ -202,10 +199,10 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
 
     Devolve {"ok": n, "falhou": [tickers sem atualizar], "fonte_fora": bool}. Depois de 10 falhas
     seguidas para e marca fonte_fora; os dados antigos ficam.
-    Troca tudo do papel a cada busca: correção ou desdobramento muda também os pagamentos antigos."""
+    Troca tudo o que veio do Yahoo a cada busca: correção ou desdobramento muda também os pagamentos antigos."""
     criar_tabelas(con)
     hoje = date.today()
-    desde = f"{hoje.year - ANOS_FECHADOS}-01-01"
+    desde = dividendos.inicio(hoje)
     tickers = list(tickers)
     ok, falhou, seguidas = 0, [], 0
     for n, ticker in enumerate(tickers):
@@ -216,12 +213,10 @@ def atualizar_dividendos(con: sqlite3.Connection, tickers: Iterable[str], buscar
             if not r["precos"]:         # o Yahoo responde vazio quando falha: não é "não pagou"
                 raise ValueError("o Yahoo não devolveu preços")
             with con:
-                con.execute("DELETE FROM lp_dividendos WHERE ticker = ?", (ticker,))
-                con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)",
-                                [(ticker, d, v) for d, v in r["dividendos"]])
                 con.execute("DELETE FROM lp_desdobramentos WHERE ticker = ?", (ticker,))
                 con.executemany("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)",
                                 [(ticker, d, f) for d, f in r["desdobramentos"]])
+                dividendos.gravar(con, ticker, hoje, dict(r["dividendos"]))         # junta com a lista da B3
                 con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, hoje.isoformat()))
             ok, seguidas = ok + 1, 0
         except Exception as e:          # rede e yfinance levantam vários tipos de erro

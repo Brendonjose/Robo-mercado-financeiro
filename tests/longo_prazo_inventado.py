@@ -65,7 +65,7 @@ def semear_mercado(con, pasta_precos: Path | None = None) -> None:
         if fii:
             con.execute("INSERT INTO lp_empresas VALUES (?, ?, ?, 'fii', NULL)", (cnpj, nome, setor))
             con.execute("INSERT INTO lp_fii_mes VALUES (?, '2026-11', ?, 103.2, 1000, ?)", (cnpj, f"BR{ticker[:4]}ACNOR1", setor))
-            con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)",
+            con.executemany("INSERT INTO lp_dividendos (ticker, data, valor) VALUES (?, ?, ?)",
                             [(ticker, f"{a}-{m:02d}-10", 0.8 + m / 100) for a in range(2023, 2027) for m in range(1, 13)
                              if (a, m) <= (2026, 12)])
             continue
@@ -76,7 +76,7 @@ def semear_mercado(con, pasta_precos: Path | None = None) -> None:
                         (cnpj, f"{2021 + n}-12-31", lucro, ind.patrimonio * (0.7 + n / 15), lucro * 1.5, -lucro * 0.2 or None,
                          5e9, 1e9, abs(lucro) * 6))
         if ind.dy_12m:
-            con.executemany("INSERT INTO lp_dividendos VALUES (?, ?, ?)",
+            con.executemany("INSERT INTO lp_dividendos (ticker, data, valor) VALUES (?, ?, ?)",
                             [(ticker, f"{a}-{m}-15", 0.6 + (a - 2021) / 10) for a in range(2021, 2027) for m in ("05", "11")])
         gravar_selo(con, ticker, "2026-11-20", nivel="quase" if ticker == "ALFA3" else None)
     for ticker in PAPEIS:

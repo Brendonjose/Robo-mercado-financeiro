@@ -1,0 +1,357 @@
+"""Dividendos da lista oficial da B3 e a junção com os do Yahoo. Tudo inventado, sem internet."""
+
+import base64
+import json
+import sqlite3
+from datetime import date, timedelta
+
+import pytest
+
+from cerebro.coleta import b3_dividendos as b3
+from cerebro.longo_prazo import dividendos as dv
+from cerebro.longo_prazo import mercado, rotina, universo
+from tests.test_rotina_lp import quebra
+
+HOJE = date(2026, 12, 23)
+
+
+@pytest.fixture
+def con(tmp_path):
+    c = mercado.conectar(tmp_path / "longo_prazo.db")
+    universo.criar_tabelas(c)
+    yield c
+    c.close()
+
+
+# ---------- site de mentira ----------
+
+def linha(data_com, valor, classe="ON", preco="10,00", tipo="DIVIDENDO"):
+    """Uma linha como a B3 manda. Data em dia/mês/ano e valor com vírgula."""
+    return {"typeStock": classe, "dateApproval": None, "valueCash": valor, "ratio": "1", "corporateAction": tipo,
+            "lastDatePriorEx": data_com, "closingPricePriorExDate": preco}
+
+
+class Site:
+    """{raiz: (nome, linhas)}. Guarda o que foi pedido."""
+
+    def __init__(self, empresas, por_pagina=b3.POR_PAGINA):
+        self.empresas, self.por_pagina, self.pedidos, self.cai = empresas, por_pagina, [], set()
+
+    def __call__(self, url):
+        metodo, corpo = url.rsplit("/", 2)[1:]
+        p = json.loads(base64.b64decode(corpo))
+        if metodo == "GetListedSupplementCompany":
+            raiz = p["issuingCompany"]
+            self.pedidos.append(f"nome {raiz}")
+            r = [{"tradingName": f"{self.empresas[raiz][0]}   "}] if raiz in self.empresas else []
+        else:
+            [(raiz, linhas)] = [(r, ls) for r, (n, ls) in self.empresas.items()
+                                if n.replace("/", "").replace(".", "") == p["tradingName"]] or [("?", [])]
+            self.pedidos.append(f"lista {raiz}")
+            inicio = (p["pageNumber"] - 1) * self.por_pagina
+            r = {"page": {"totalRecords": len(linhas), "totalPages": -(-len(linhas) // self.por_pagina)},
+                 "results": linhas[inicio:inicio + self.por_pagina]}
+        if raiz in self.cai or "todas" in self.cai:
+            raise ConnectionError("fora do ar")
+        return json.dumps(r).encode()
+
+
+def baixar_b3(con, site, tickers, prioritarios=(), hoje=HOJE):
+    return dv.atualizar_da_b3(con, tickers, prioritarios, hoje, site, pausa=0)
+
+
+def yahoo(con, *pagos, ticker="AAAA3", desdobramentos=(), hoje=HOJE):
+    with con:
+        con.execute("INSERT OR REPLACE INTO lp_dividendos_busca VALUES (?, ?)", (ticker, hoje.isoformat()))
+        con.execute("DELETE FROM lp_desdobramentos WHERE ticker = ?", (ticker,))
+        con.executemany("INSERT INTO lp_desdobramentos VALUES (?, ?, ?)", [(ticker, *d) for d in desdobramentos])
+        dv.gravar(con, ticker, hoje, dict(pagos))
+
+
+def guardados(con, ticker="AAAA3"):
+    return [tuple(r) for r in con.execute(
+        "SELECT data, ROUND(valor, 6), fonte FROM lp_dividendos WHERE ticker = ? ORDER BY data", (ticker,))]
+
+
+def juntos(con, *linhas, ticker="AAAA3"):
+    baixar_b3(con, Site({ticker[:4]: ("INVENTADA", list(linhas))}), [ticker])
+    return guardados(con, ticker)
+
+
+# ---------- junção ----------
+
+def test_mesmo_pagamento_nas_duas_fontes_conta_uma_vez(con):
+    """A B3 dá o último dia COM direito (sexta 08/05); o Yahoo, o primeiro sem (segunda 11/05)."""
+    yahoo(con, ("2026-05-11", 0.5))
+    assert juntos(con, linha("08/05/2026", "0,5000123")) == [("2026-05-11", 0.5, "ambas")]
+
+
+def test_pagamento_de_uma_fonte_so_entra(con):
+    yahoo(con, ("2026-05-11", 0.5))
+    assert juntos(con, linha("26/04/2024", "2,753976596")) == [
+        ("2024-04-29", 2.753977, "b3"), ("2026-05-11", 0.5, "yahoo")]
+
+
+def test_yahoo_soma_os_pagamentos_do_mesmo_dia(con):
+    """Duas parcelas iguais são dois pagamentos de verdade, não linha repetida."""
+    yahoo(con, ("2026-05-11", 0.8))
+    linhas = [linha("08/05/2026", "0,3"), linha("08/05/2026", "0,3"), linha("08/05/2026", "0,2", tipo="JRS CAP PROPRIO")]
+    assert juntos(con, *linhas) == [("2026-05-11", 0.8, "ambas")]
+
+
+def test_valor_da_b3_vai_para_a_quantidade_de_hoje(con):
+    """Quem tinha o papel na véspera do desdobramento recebe pela quantidade antiga."""
+    yahoo(con, ("2024-05-02", 0.25), desdobramentos=[("2024-05-02", 2.0), ("2025-03-10", 0.1)])
+    assert juntos(con, linha("30/04/2024", "0,05"), linha("10/06/2024", "0,3"), linha("10/06/2025", "0,3")) == [
+        ("2024-05-02", 0.25, "ambas"), ("2024-06-11", 3.0, "b3"), ("2025-06-11", 0.3, "b3")]
+
+
+def test_cada_classe_tem_o_seu_valor(con):
+    linhas = [linha("08/05/2026", v, c) for v, c in (("1,0", "ON"), ("1,1", "PN"), ("1,2", "PNB"), ("5,4", "UNT"))]
+    tickers = ["AAAA3", "AAAA4", "AAAA6", "AAAA11"]
+    for t in tickers:
+        yahoo(con, ticker=t)
+    site = Site({"AAAA": ("INVENTADA", linhas)})
+    baixar_b3(con, site, tickers)
+    assert [guardados(con, t)[0][1] for t in tickers] == [1.0, 1.1, 1.2, 5.4]
+    assert site.pedidos == ["nome AAAA", "lista AAAA"]              # um pedido por empresa, não por papel
+
+
+def test_valor_diferente_no_mesmo_dia_fica_o_menor_e_avisa_uma_vez(con, caplog):
+    yahoo(con, ("2026-05-11", 1.0), ("2026-08-11", 0.5))
+    linhas = [linha("08/05/2026", "1,5"), linha("10/08/2026", "0,4")]
+    assert juntos(con, *linhas) == [("2026-05-11", 1.0, "ambas"), ("2026-08-11", 0.4, "ambas")]
+    assert caplog.text.count("AAAA3") == 2
+    caplog.clear()
+    yahoo(con, ("2026-05-11", 1.0), ("2026-08-11", 0.5))            # na noite seguinte, nada mudou
+    assert "AAAA3" not in caplog.text
+    assert [tuple(r) for r in con.execute("SELECT valor_yahoo, valor_b3 FROM lp_dividendos ORDER BY data")] == [
+        (1.0, 1.5), (0.5, 0.4)]
+
+
+def test_data_com_poucos_dias_de_diferenca_e_o_mesmo_pagamento(con):
+    """Feriado que o calendário não conhece ou bonificação que só o Yahoo desconta: não conta duas vezes."""
+    yahoo(con, ("2023-11-20", 0.39), ("2024-06-10", 0.355))
+    assert juntos(con, linha("17/11/2023", "0,39"), linha("11/06/2024", "0,37")) == [
+        ("2023-11-20", 0.39, "ambas"), ("2024-06-10", 0.355, "ambas")]
+
+
+def test_ultimo_pregao_do_ano_cai_no_ano_seguinte(con):
+    """Em 2022 o último pregão foi 29/12: o primeiro dia sem direito é 02/01/2023."""
+    yahoo(con)
+    assert juntos(con, linha("29/12/2022", "0,37"), linha("29/12/2025", "0,2")) == [
+        ("2023-01-02", 0.37, "b3"), ("2025-12-30", 0.2, "b3")]
+
+
+def test_pagador_mensal_nao_perde_nem_repete_mes(con):
+    """Valor igual todo mês: o Yahoo não tem abril, a B3 não tem maio. São dois pagamentos."""
+    yahoo(con, *[(f"2026-{m:02d}-02", 0.1) for m in (2, 3, 5, 6)])
+    linhas = [linha(d, "0,1") for d in ("30/01/2026", "27/02/2026", "31/03/2026", "29/05/2026")]
+    datas = [d[:7] for d, _, _ in juntos(con, *linhas)]
+    assert datas == ["2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]
+
+
+def test_mesmo_valor_unico_com_um_mes_de_diferenca_e_erro_de_data(con):
+    """Caso real (ARML3, 2022): 0,04499 em 04/04 no Yahoo e em 04/05 na B3, e nunca mais esse valor."""
+    yahoo(con, ("2022-04-04", 0.04499), ("2023-04-04", 0.2))
+    assert juntos(con, linha("03/05/2022", "0,04499299"), linha("03/04/2023", "0,2")) == [
+        ("2022-04-04", 0.04499, "ambas"), ("2023-04-04", 0.2, "ambas")]
+
+
+def test_anunciado_que_ainda_da_direito_nao_entra(con):
+    yahoo(con)
+    linhas = [linha("22/12/2026", "0,1"), linha("23/12/2026", "0,2"), linha("15/01/2027", "0,3")]
+    assert juntos(con, *linhas) == [("2026-12-23", 0.1, "b3")]
+    yahoo(con, hoje=date(2026, 12, 28))                             # a data chegou: entra sem baixar de novo
+    assert [v for _, v, _ in guardados(con)] == [0.1, 0.2]
+
+
+def test_pagamento_de_antes_de_o_papel_ser_negociado_nao_entra_sozinho(con):
+    """Sem preço na B3, a empresa ainda não tinha ação na bolsa (PASS3) ou a data está errada (NATU3)."""
+    yahoo(con, ("2026-05-11", 0.5))
+    assert juntos(con, linha("10/06/2025", "2,1", preco="0,00"), linha("08/05/2026", "0,5", preco=None)) == [
+        ("2026-05-11", 0.5, "ambas")]
+
+
+def test_mais_velho_que_a_janela_do_yahoo_nao_entra(con):
+    yahoo(con)
+    assert juntos(con, linha("29/12/2020", "0,1"), linha("30/12/2020", "0,2")) == [("2021-01-04", 0.2, "b3")]
+
+
+def test_b3_antes_do_yahoo_espera_os_desdobramentos(con):
+    """Sem resposta do Yahoo não se sabe se desdobrou: a lista fica guardada e entra depois."""
+    assert juntos(con, linha("30/04/2024", "0,5")) == []
+    yahoo(con, desdobramentos=[("2025-03-10", 2.0)])
+    assert guardados(con) == [("2024-05-02", 0.25, "b3")]
+
+
+def test_yahoo_atualizado_nao_apaga_o_que_veio_da_b3(con):
+    yahoo(con, ("2026-05-11", 0.5))
+    juntos(con, linha("26/04/2024", "2,75"))
+    r = {"precos": [("2026-12-22", 10.0)], "dividendos": [("2026-05-11", 0.6)], "desdobramentos": []}
+    universo.atualizar_dividendos(con, ["AAAA3"], lambda t, d: r, pausa=0)
+    assert guardados(con) == [("2024-04-29", 2.75, "b3"), ("2026-05-11", 0.6, "yahoo")]
+
+
+# ---------- banco ----------
+
+def test_tabela_que_ja_existia_ganha_as_colunas_e_mantem_os_dados(tmp_path):
+    velho = sqlite3.connect(tmp_path / "longo_prazo.db")
+    velho.execute("CREATE TABLE lp_dividendos (ticker TEXT, data TEXT, valor REAL, PRIMARY KEY (ticker, data))")
+    velho.execute("INSERT INTO lp_dividendos VALUES ('AAAA3', '2026-05-11', 0.5)")
+    velho.execute("CREATE TABLE lp_dividendos_busca (ticker TEXT PRIMARY KEY, ultima_ok TEXT NOT NULL)")
+    velho.execute("INSERT INTO lp_dividendos_busca VALUES ('AAAA3', '2026-12-22')")
+    velho.commit()
+    velho.close()
+    con = mercado.conectar(tmp_path / "longo_prazo.db")
+    for _ in range(2):
+        universo.criar_tabelas(con)
+    assert juntos(con, linha("08/05/2026", "0,5"), linha("26/04/2024", "2,75")) == [
+        ("2024-04-29", 2.75, "b3"), ("2026-05-11", 0.5, "ambas")]
+    con.close()
+
+
+# ---------- leitura da B3 ----------
+
+def test_le_todas_as_paginas_e_tira_os_pontos_do_nome():
+    site = Site({"AAAA": ("INV S/A.", [linha(f"{d:02d}/03/2026", "1.234,5") for d in range(1, 6)])}, por_pagina=2)
+    nome, pagos = b3.buscar("AAAA", None, "2021-01-01", site, pausa=0)
+    assert nome == "INV S/A." and len(pagos) == 5 and pagos["ON", "2026-03-01"] == (1234.5, True)
+    assert site.pedidos == ["nome AAAA"] + ["lista AAAA"] * 3
+
+
+def test_empresa_que_mudou_de_nome_e_procurada_de_novo():
+    site = Site({"AAAA": ("NOVO NOME", [linha("02/03/2026", "1,0")])})
+    nome, pagos = b3.buscar("AAAA", "NOME VELHO", "2021-01-01", site, pausa=0)
+    assert nome == "NOVO NOME" and len(pagos) == 1
+
+
+@pytest.mark.parametrize("resposta", [
+    b"<html>manutencao</html>", b"", b"null", b"[]", b'{"results": []}',
+    json.dumps({"page": {"totalRecords": None, "totalPages": None}, "results": None}).encode(),
+    json.dumps({"page": {"totalRecords": 2, "totalPages": 1}, "results": [linha("02/03/2026", "1,0")]}).encode(),
+    json.dumps({"page": {"totalRecords": 1, "totalPages": 1}, "results": [{"outro": 1}]}).encode(),
+    json.dumps({"page": {"totalRecords": 1, "totalPages": 1}, "results": [linha("2026-03-02", "1,0")]}).encode(),
+    json.dumps({"page": {"totalRecords": 1, "totalPages": 1}, "results": [linha("02/03/2026", "n/d")]}).encode(),
+])
+def test_formato_diferente_e_erro(resposta):
+    with pytest.raises(b3.ErroB3):
+        b3.buscar("AAAA", "INVENTADA", "2021-01-01", lambda url: resposta, pausa=0)
+
+
+def test_linha_antiga_ilegivel_nao_atrapalha():
+    site = Site({"AAAA": ("INVENTADA", [linha("02/03/1995", "?"), linha("02/03/2026", "1,0")])})
+    assert list(b3.buscar("AAAA", None, "2021-01-01", site, pausa=0)[1]) == [("ON", "2026-03-02")]
+
+
+# ---------- quando buscar ----------
+
+def _empresas(con, quantas, linhas=()):
+    tickers = [f"AA{chr(65 + n // 26)}{chr(65 + n % 26)}3" for n in range(quantas)]
+    for t in tickers:
+        yahoo(con, ticker=t)
+    return tickers, Site({t[:4]: (f"NOME {t}", list(linhas) or [linha("02/03/2026", "1,0")]) for t in tickers})
+
+
+def _listas(site):
+    pedidos, site.pedidos = [p[6:] for p in site.pedidos if p.startswith("lista")], []
+    return pedidos
+
+
+def test_carteira_todo_dia_e_os_outros_a_cada_7_dias_espalhados(con):
+    tickers, site = _empresas(con, 25)
+    baixar_b3(con, site, tickers, {"AAAC3"})
+    assert len(_listas(site)) == 25                                 # primeira noite: todas
+    baixar_b3(con, site, tickers, {"AAAC3"})
+    assert _listas(site) == []                                      # segunda rodada no mesmo dia
+    vezes = {t[:4]: 0 for t in tickers}
+    for n in range(1, 15):
+        dia = HOJE + timedelta(days=n)
+        if dia.weekday() < 5:
+            baixar_b3(con, site, tickers, {"AAAC3"}, dia)
+            pedidos = _listas(site)
+            assert pedidos[0] == "AAAC" and len(pedidos) <= 6       # um quinto por noite, mais a da carteira
+            assert n >= 7 or pedidos == ["AAAC"]
+            for p in pedidos:
+                vezes[p] += 1
+    assert all(vezes.values())
+
+
+def test_fii_e_bdr_nao_sao_pedidos_a_b3(con):
+    site = Site({})
+    assert dv.atualizar_da_b3(con, ["AURA33", "BOVA1"], (), HOJE, site, pausa=0) == 0 and site.pedidos == []
+
+
+def test_b3_fora_para_depois_de_10_falhas_e_nao_apaga_nada(con):
+    tickers, site = _empresas(con, 15)
+    baixar_b3(con, site, tickers)
+    antes = {t: guardados(con, t) for t in tickers}
+    site.cai, site.pedidos = {"todas"}, []
+    with pytest.raises(RuntimeError, match="10 falhas seguidas"):
+        baixar_b3(con, site, tickers, tickers, HOJE + timedelta(days=1))
+    assert len(site.pedidos) == 10 and {t: guardados(con, t) for t in tickers} == antes
+    assert all(a for a in antes.values())
+
+
+def test_poucas_empresas_e_nenhuma_responde_tambem_e_falha(con):
+    tickers, site = _empresas(con, 2)
+    site.cai = {"todas"}
+    with pytest.raises(RuntimeError, match="nenhuma"):
+        baixar_b3(con, site, tickers)
+
+
+def test_uma_empresa_com_erro_nao_impede_as_outras(con):
+    tickers, site = _empresas(con, 3)
+    site.cai = {tickers[0][:4]}
+    assert baixar_b3(con, site, tickers) == 2 and guardados(con, tickers[2])
+
+
+def test_lista_que_esvaziou_nao_apaga_o_que_ja_havia(con, caplog):
+    tickers, site = _empresas(con, 2)
+    baixar_b3(con, site, tickers)
+    site.empresas["AAAA"] = (site.empresas["AAAA"][0], [])
+    baixar_b3(con, site, tickers, tickers, HOJE + timedelta(days=1))
+    assert guardados(con, "AAAA3") == [("2026-03-03", 1.0, "b3")] and "AAAA" in caplog.text
+
+
+def test_empresa_sem_dividendo_nenhum_nao_e_erro(con):
+    tickers, site = _empresas(con, 1)
+    site.empresas["AAAA"] = ("NUNCA PAGOU", [])
+    assert baixar_b3(con, site, tickers) == 1
+
+
+# ---------- rotina da noite ----------
+
+def _no_mercado(con, ticker, tipo="acao"):
+    con.execute("INSERT INTO lp_mercado VALUES (?, ?, 'N', 'BRAAAAACNOR1', '2026-12-23', 10, 5e6)", (ticker, tipo))
+    con.commit()
+
+
+def _yahoo_vazio(ticker, desde):
+    return {"precos": [("2026-12-23", 10.0)], "dividendos": [], "desdobramentos": []}
+
+
+def _rede(monkeypatch, site):
+    monkeypatch.setattr(universo.time, "sleep", lambda s: None)
+    return rotina.Rede(quebra, quebra, _yahoo_vazio, site)
+
+
+def test_rotina_busca_as_acoes_na_b3_e_anota_a_fonte(con, monkeypatch):
+    _no_mercado(con, "AAAA3")
+    _no_mercado(con, "FFFF11", "fii")
+    site = Site({"AAAA": ("INVENTADA", [linha("26/04/2024", "2,75")]), "FFFF": ("FUNDO", [])})
+    r = rotina.rodar(con, HOJE, rede=_rede(monkeypatch, site))
+    assert rotina.DIVIDENDOS_B3 in r["ok"] and site.pedidos == ["nome AAAA", "lista AAAA"]
+    assert guardados(con) == [("2024-04-29", 2.75, "b3")]
+    assert mercado.fontes(con)[rotina.DIVIDENDOS_B3]["dados_ate"] == HOJE.isoformat()
+
+
+def test_b3_fora_aparece_nas_fontes_e_o_selo_sai_com_o_yahoo(con, monkeypatch):
+    _no_mercado(con, "AAAA3")
+    r = rotina.rodar(con, HOJE, rede=_rede(monkeypatch, quebra))
+    assert rotina.DIVIDENDOS_B3 in r["erros"] and rotina.DIVIDENDOS in r["ok"] and r["selos"] == 1
+    assert mercado.fontes(con)[rotina.DIVIDENDOS_B3]["falhas_seguidas"] == 1
+
+
+def test_na_internet_de_verdade_a_b3_esta_ligada():
+    assert rotina.REDE.baixar_b3 is b3.baixar
