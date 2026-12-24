@@ -22,7 +22,6 @@
     {% endfor %}
   </div>
   <p class="nota">É uma simulação, não uma promessa: tudo é reinvestido, a carteira paga {{ rel.meta.alvo_dividendo }} ao mês no fim e a inflação é de {{ rel.meta.inflacao }} ao ano.</p>
-  <p class="nota">Aqui o crescimento pesa cada aporte pelo tempo que ficou na carteira, por isso pode ser diferente do que aparece em Investimentos.</p>
   {% endcall %}
 
   {% call p.bloco('O que você pediu em ' ~ rel.mes|mes, '', 'larga-5 ao-alto', 'pedido') %}
@@ -61,7 +60,7 @@
   {% endcall %}
   {% endif %}
 
-  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{% endcall %}
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{{ lp.datado(datas.carteira) }}{% endcall %}
 
   {% if relatorios %}
   {% call p.bloco('Relatórios do mês', '', 'larga-12', 'relatorios') %}

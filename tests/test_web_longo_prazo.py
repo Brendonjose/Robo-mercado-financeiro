@@ -137,7 +137,6 @@ def test_metas_e_projecao_em_dinheiro_de_la_e_de_hoje(site, cheio):  # noqa: F81
         assert tela.brl(round(v * 100)) in t.replace("R$ ", "R$ ").replace(" ,", ",").replace("R$  ", "R$ ") or \
             tela.brl(round(v * 100)).removeprefix("R$ ").split(",")[0] in t
     assert "2040" in t and "simulação" in t
-    assert "pesa cada aporte pelo tempo" in t and "Investimentos" in t
 
 
 def test_avisos_do_que_nao_deu_para_medir_aparecem(site, cheio):  # noqa: F811
@@ -443,3 +442,145 @@ def test_objetivo_repetido_diz_a_origem(site, cheio):  # noqa: F811
     assert "repeti o seu último pedido" in t
     objetivo.gravar(cheio, replace(o, mes="2026-12"))
     assert "repeti o seu último pedido" not in _texto(_bloco(site.get("/longo-prazo").text, "pedido"))
+
+
+# ---------------------------------------------------------------- acertos da revisão
+def test_piorou_diz_quando_nao_ha_com_o_que_comparar(site, cheio, con_m):  # noqa: F811
+    def piorou():
+        return _texto(_bloco(site.get("/longo-prazo").text, "carteira"))
+    assert "Nenhum selo piorou em 30 dias" in piorou()
+    con_m.execute("DELETE FROM lp_selos WHERE data < '2026-12-01'")
+    con_m.commit()
+    assert "Ainda não há selos de 30 dias atrás para comparar" in piorou() and "Nenhum selo piorou" not in piorou()
+    ciclo.guardar_relatorio(cheio, ciclo.montar_relatorio(cheio, con_m, HOJE))
+    assert "Ainda não há selos de 30 dias" in _texto(site.get("/longo-prazo/relatorio/2026-12").text)
+
+
+def test_papel_sem_selo_com_o_mercado_ja_carregado(site, cheio):  # noqa: F811
+    from cerebro.investimentos import banco as inv
+    inv.registrar_operacao(cheio, "2026-06-02", "NOVA3", "compra", 10, 1000, tipo="Ações")
+    t = _texto(site.get("/longo-prazo/empresa/NOVA3").text)
+    assert "ainda não foi avaliado" in t and "primeira carga" not in t
+
+
+def test_blocos_da_carteira_e_indicadores_tem_data(site, cheio, con_m):  # noqa: F811
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    assert "Preços da carteira de 22/12/2026" in _texto(_bloco(html, "na-carteira"))
+    t = _texto(_bloco(html, "indicadores"))
+    assert "Balanço de 30/09/2026" in t and "Preço de 21/12/2026" in t and "mais de 7 dias" not in t
+    assert "Preços da carteira de 22/12/2026" in _texto(_bloco(site.get("/longo-prazo").text, "carteira"))
+    gravar_selo(con_m, "ALFA3", "2026-12-22", data_preco="2026-12-01")
+    con_m.commit()
+    cheio.execute("UPDATE inv_cotacoes SET data = '2026-12-01' WHERE ticker = 'BETA11'")
+    cheio.execute("DELETE FROM inv_precos_dia WHERE ticker = 'BETA11' AND data > '2026-12-01'")
+    cheio.commit()
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    assert "Preço de 01/12/2026. É de mais de 7 dias" in _texto(_bloco(html, "indicadores"))
+    for h, id_ in ((html, "na-carteira"), (site.get("/longo-prazo").text, "carteira")):
+        t = _texto(_bloco(h, id_))
+        assert "Preços da carteira de 01/12/2026 a 22/12/2026" in t and "mais de 7 dias" in t
+
+
+def test_selo_mais_velho_que_os_outros_mostra_a_data_dele(site, cheio, con_m):  # noqa: F811
+    assert "Selo de" not in _texto(_bloco(site.get("/longo-prazo").text, "lista"))
+    con_m.execute("DELETE FROM lp_selos WHERE ticker = 'ALFA3'")
+    gravar_selo(con_m, "ALFA3", "2026-12-19")
+    con_m.commit()
+    t = _texto(_bloco(site.get("/longo-prazo").text, "lista"))
+    assert t.count("Selo de 19/12/2026") == 1 and "Selos de 22/12/2026" in t
+
+
+def test_preco_no_fim_de_cada_ano(site, cheio, con_m):  # noqa: F811
+    import pandas as pd
+    pd.DataFrame([{"data": pd.Timestamp("2025-12-30"), "ticker": "ALFA3", "fechamento": 20.0}]).to_parquet(
+        cotahist.PASTA_PRECOS / "2025.parquet")
+    con_m.execute("INSERT INTO lp_acoes (cnpj, fim, quantidade) VALUES ('01', '2025-12-31', 1000000000)")
+    con_m.commit()
+    html = _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "indicadores")
+    linhas = {_texto(x).split()[0]: _texto(x) for x in re.findall(r"<tr data-ano.*?</tr>", html, re.S)}
+    assert list(linhas) == ["2025", "2024", "2023", "2022", "2021"]
+    assert "R$ 20,00" in linhas["2025"] and " 10,0 " in linhas["2025"]
+    assert linhas["2022"].count("Sem dado") == 3
+    # fundo imobiliário: a B3 guardada só tem os últimos meses
+    assert "data-ano" not in site.get("/longo-prazo/empresa/BETA11").text
+
+
+def test_simula_a_quantidade_sugerida(site, relatorio):  # noqa: F811
+    c = relatorio["compras"][0]
+    html = site.get("/longo-prazo").text
+    assert f'/longo-prazo/empresa/{c["ticker"]}?cotas={c["cotas"]}"' in html
+    t = _texto(_bloco(site.get(f"/longo-prazo/empresa/{c['ticker']}").text, "na-carteira"))
+    assert f"Comprando {c['cotas']} por" in t and "quantidade sugerida" in t
+    t = _texto(_bloco(site.get("/longo-prazo/empresa/ALFA3?cotas=3").text, "na-carteira"))
+    # quantidade digitada no endereço não é sugestão
+    assert "Comprando 3 por R$ 75,00" in t and "quantidade sugerida" not in t and "A conta é para 3 ações" in t
+    for ruim in ("0", "-1", "abc", "1e9", "99999999999"):
+        r = site.get(f"/longo-prazo/empresa/ALFA3?cotas={ruim}")
+        assert r.status_code == 200 and "Comprando 20 por" in _texto(r.text), ruim
+
+
+def test_frases_da_tela(site, relatorio):  # noqa: F811
+    html = site.get("/longo-prazo").text
+    topo = _texto(html[html.index('class="topo"'):html.index('id="projecao"')])
+    assert "pesa cada aporte pelo tempo" in topo and "Investimentos" in topo
+    assert "pesa cada aporte" not in _texto(_bloco(html, "projecao"))
+    assert "alterna ações e fundos imobiliários, cada grupo por selo e nota" in _texto(_bloco(html, "compras"))
+    for t in ("ALFA3", "BETA11"):
+        texto = _texto(site.get(f"/longo-prazo/empresa/{t}").text)
+        assert "sobre o último preço" in texto and "sobre o preço de hoje" not in texto
+
+
+def test_historico_de_preco_curto_avisa(site, cheio):  # noqa: F811
+    import pandas as pd
+    assert site.get("/dados/longo-prazo/preco/ALFA3").json()["nota"] is None
+    arquivo = cotahist.PASTA_PRECOS / "2026.parquet"
+    df = pd.read_parquet(arquivo)
+    df[df["data"] >= "2026-09-01"].to_parquet(arquivo)
+    assert "Só há preços guardados desde 01/09/2026" in site.get("/dados/longo-prazo/preco/ALFA3").json()["nota"]
+
+
+def test_quase_na_meta_nao_diz_100(site, relatorio):  # noqa: F811
+    rel = json.loads(json.dumps(relatorio))
+    rel["medidas"]["dividendo_mes"] = 0.0079999
+    m = tela._arrumar(rel)["meta"]
+    assert m["andamento"] == 99 and not m["bate_dividendo"] and m["dividendo"] != m["alvo_dividendo"]
+
+
+def test_preco_justo_zero_nao_vira_reais(site, cheio, con_m):  # noqa: F811
+    ind = replace(PAPEIS["DELT3"][3], patrimonio=-5e8, bazin=0.0, graham=None, preco_justo=0.0)
+    gravar_selo(con_m, "DELT3", "2026-12-22", ind)
+    con_m.commit()
+    html = site.get("/longo-prazo/empresa/DELT3").text
+    assert "Não dá para calcular: patrimônio negativo" in _texto(_regras(html)["Preço"])
+    media = _texto(re.search(r'class="justo-media".*?</dd>', html, re.S)[0])
+    assert "Não dá para calcular" in media and "R$ 0,00" not in media
+
+
+def test_lista_alterna_acoes_e_fiis_e_conta_as_aprovadas(site, cheio, con_m):  # noqa: F811
+    for n in range(12):         # FIIs que pagam mais que as ações tomariam a lista toda
+        gravar_selo(con_m, f"FII{n:02d}11", "2026-12-22", replace(PAPEIS["BETA11"][3], ticker=f"FII{n:02d}11", dy_12m=0.13))
+    con_m.commit()
+    from cerebro.longo_prazo import busca
+    from cerebro.longo_prazo.selo import carregar_limites
+    selos = ciclo.ler_selos(cheio, con_m)
+    o = objetivo.efetivo(cheio, "2026-12")
+    passaram = busca.filtrar(o, selos, None, carregar_limites())
+    n = busca.contar(passaram)
+    html = _bloco(site.get("/longo-prazo").text, "lista")
+    tickers = re.findall(r'<li class="papel">.*?<b>(\w+)</b>', html, re.S)
+    assert tickers == [s["ticker"] for s in busca.primeiros(o, passaram)] and "ALFA3" in tickers[:2]
+    assert f"{n['aprovadas']} com selo Aprovada, de {n['total']} que cabem no pedido" in _texto(html)
+
+
+def test_dividendo_saindo_da_conta_explica_a_falta_de_sugestao(site, cheio, con_m):  # noqa: F811
+    ind = replace(PAPEIS["ALFA3"][3], dy_12m_em_30_dias=0.02, maior_pagamento_12m=0.7)
+    gravar_selo(con_m, "ALFA3", "2026-12-22", ind)
+    gravar_selo(con_m, "GAMA4", "2026-12-22", replace(PAPEIS["GAMA4"][3], dy_12m_em_30_dias=0.07, maior_pagamento_12m=0.9))
+    con_m.commit()
+    html = site.get("/longo-prazo/empresa/ALFA3").text
+    t = _texto(_bloco(html, "regras"))
+    assert "cai de 8% para 2% em 30 dias" in t and "selo Aprovada" in t and "não entra na sugestão de compra" in t
+    lista = _texto(_bloco(site.get("/longo-prazo").text, "lista"))
+    assert "cai de 8% para 2% em 30 dias" in lista and "não entra na sugestão" in lista and "veio de um pagamento só" in lista
+    t = _texto(_bloco(site.get("/longo-prazo/empresa/GAMA4").text, "regras"))
+    assert "veio de um pagamento só" in t and "não entra na sugestão" not in t

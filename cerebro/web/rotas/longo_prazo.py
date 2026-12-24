@@ -118,10 +118,10 @@ def buscar(request: Request, q: str = ""):
 
 
 @router.get(PAGINA + "/empresa/{ticker:path}")
-def empresa(request: Request, ticker: str, passo: str = ""):
+def empresa(request: Request, ticker: str, passo: str = "", cotas: str = ""):
     with dados.abrir() as con, tela.abrir_mercado() as con_m:
         achado = tela.achar(con, con_m, ticker)
-        ctx = tela.empresa(con, con_m, *achado, fin.hoje()) if achado else None
+        ctx = tela.empresa(con, con_m, *achado, fin.hoje(), cotas) if achado else None
     if ctx is None:
         return _busca(request, ticker[:60], 404)
     return _mostrar(request, "empresa", {**ctx, "periodos_dividendo": tela.PERIODOS.items(),
@@ -131,8 +131,8 @@ def empresa(request: Request, ticker: str, passo: str = ""):
 # ---------------------------------------------------------------- relatórios
 @router.get(PAGINA + "/relatorio/{mes}")
 def relatorio(request: Request, mes: str):
-    with dados.abrir() as con:
-        ctx = tela.relatorio(con, mes)
+    with dados.abrir() as con, tela.abrir_mercado() as con_m:
+        ctx = tela.relatorio(con, con_m, mes)
     if ctx is None:
         raise HTTPException(404)
     return _mostrar(request, "relatorio", {**ctx, "mes_do_relatorio": mes})

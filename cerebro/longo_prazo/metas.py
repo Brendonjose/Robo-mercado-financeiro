@@ -240,13 +240,15 @@ def projecoes(valor: int, aporte: int, hoje: date) -> list[dict]:
             for ano in ANOS_PROJECAO if ano > hoje.year]
 
 
-def com_a_compra(con, ticker: str, preco: float | None, valor: int, hoje: date) -> dict:
-    """Quanto o papel pesa na carteira hoje e com uma compra de até `valor` (centavos) pelo `preco` (reais)."""
+def com_a_compra(con, ticker: str, preco: float | None, valor: int, hoje: date, cotas: int | None = None) -> dict:
+    """Quanto o papel pesa na carteira hoje e com uma compra pelo `preco` (reais): de `cotas`, ou do que couber em
+    `valor` (centavos)."""
     posicoes = carteira.calcular(con, ate=str(hoje)[:10])
     tem = next((p for p in posicoes if p.ticker == ticker), None)
     total, atual = sum(p.valor_atual for p in posicoes), tem.valor_atual if tem else 0
-    cotas = int(valor / round(100 * preco)) if preco and round(100 * preco) else 0
-    compra = cotas * round(100 * preco) if cotas else 0
+    centavos = round(100 * preco) if preco else 0
+    cotas = (cotas or valor // centavos) if centavos else 0
+    compra = cotas * centavos
     return {"quantidade": tem.quantidade if tem else 0, "valor": atual, "cotas": cotas, "compra": compra,
             "parte": atual / total if total else 0, "valor_depois": atual + compra,
             "parte_depois": (atual + compra) / (total + compra) if total + compra else 0}

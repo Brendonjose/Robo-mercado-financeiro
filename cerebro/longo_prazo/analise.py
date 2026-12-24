@@ -10,7 +10,7 @@ from datetime import date
 
 from cerebro.investimentos import banco, carteira
 from cerebro.longo_prazo import metas
-from cerebro.longo_prazo.selo import FOLGA, NIVEIS, _numero, _pct
+from cerebro.longo_prazo.selo import FOLGA, NIVEIS, _curto, _numero, _pct
 
 MAXIMO_FALTA = 5
 SEM_SETOR = "Sem setor"
@@ -62,8 +62,10 @@ def _abaixo_da_meta(titulo: str, atual: float | None, meta: float, periodo: str)
     # compara com as casas que a tela mostra, para não dizer "0,8%, abaixo da meta de 0,8%"
     if atual is None or round(atual, 4) >= meta:
         return []
+    pontos = _curto(100 * (meta - atual))       # diferença entre duas porcentagens é em pontos, não em %
+    falta = "falta 1 ponto" if pontos == "1" else f"faltam {pontos} pontos"
     return [_item(titulo,
-                  f"Está em {_pct(atual)} {periodo}. A meta é {_pct(meta)}: faltam {_pct(meta - atual)}.",
+                  f"Está em {_pct(atual)} {periodo}. A meta é {_pct(meta)}: {falta}.",
                   {"atual": atual, "meta": meta, "falta": meta - atual})]
 
 
