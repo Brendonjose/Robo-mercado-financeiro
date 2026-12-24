@@ -1,0 +1,442 @@
+"""Telas do robô de longo prazo: início, página da empresa e relatório do mês. Dados inventados."""
+
+import json
+import re
+from dataclasses import replace
+from datetime import date
+from html import unescape
+
+import pytest
+
+from cerebro.coleta import cotahist
+from cerebro.longo_prazo import ciclo, mercado, metas, objetivo
+from cerebro.web import longo_prazo as tela
+from comum import estado
+from tests.formulario import enviar, formulario
+from tests.longo_prazo_inventado import (CVM, HOJE, PAPEIS, gravar_fontes, gravar_selo, parar_relogio, semear_carteira,
+                                         semear_mercado)
+from tests.test_web import con, site  # noqa: F401  (fixtures)
+
+
+@pytest.fixture(autouse=True)
+def relogio(monkeypatch):
+    parar_relogio(monkeypatch)
+
+
+@pytest.fixture
+def con_m(site):  # noqa: F811
+    c = mercado.conectar()
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def cheio(con, con_m):  # noqa: F811
+    ciclo.criar_tabelas(con)
+    semear_mercado(con_m, cotahist.PASTA_PRECOS)
+    semear_carteira(con)
+    return con
+
+
+@pytest.fixture
+def relatorio(cheio, con_m):
+    rel = ciclo.montar_relatorio(cheio, con_m, HOJE)
+    ciclo.guardar_relatorio(cheio, rel)
+    return rel
+
+
+def _texto(html):
+    html = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", html))).replace("\xa0", " ").replace(" ,", ",")
+
+
+def _bloco(html, id_):
+    return re.search(rf'<section[^>]*id="{id_}".*?</section>', html, re.S)[0]
+
+
+# ---------------------------------------------------------------- abrir
+def test_vazio_diz_que_a_primeira_carga_e_hoje_a_noite(site):  # noqa: F811
+    r = site.get("/longo-prazo")
+    t = _texto(r.text)
+    assert r.status_code == 200 and "A primeira carga dos dados roda hoje, às 22:15" in t
+    assert ciclo_aviso() in t
+    assert "Dentro da meta" not in t and "Fora da meta" not in t
+    assert site.get("/longo-prazo/buscar?q=alfa").status_code == 200
+
+
+def ciclo_aviso():
+    return tela.textos.AVISO_FIXO
+
+
+@pytest.mark.parametrize("quando, esperado", [
+    ("2026-12-22T15:00", "roda hoje, às 22:15"), ("2026-12-22T22:40", "roda amanhã, às 22:15"),
+    ("2026-12-25T23:00", "roda na segunda-feira, às 22:15"), ("2026-12-26T10:00", "roda na segunda-feira, às 22:15"),
+    ("2026-12-27T10:00", "roda amanhã, às 22:15")])
+def test_quando_roda_a_primeira_carga(site, monkeypatch, quando, esperado):  # noqa: F811
+    parar_relogio(monkeypatch, quando)
+    assert esperado in _texto(site.get("/longo-prazo").text)
+
+
+def test_primeira_carga_que_nao_terminou(site, con_m):  # noqa: F811
+    gravar_fontes(con_m)
+    con_m.commit()
+    t = _texto(site.get("/longo-prazo").text)
+    assert "ainda não terminou" in t and "roda hoje" not in t
+
+
+def test_carteira_cheia_sem_mercado_mostra_as_metas(site, con):  # noqa: F811
+    semear_carteira(con)
+    t = _texto(site.get("/longo-prazo").text)
+    assert "ao mês" in t and "2045" in t and "roda hoje" in t
+    # ação da carteira que ainda não foi avaliada tem página
+    r = site.get("/longo-prazo/empresa/ALFA3")
+    assert r.status_code == 200 and "ainda não tem selo" in _texto(r.text)
+
+
+def test_so_renda_fixa_abre(site, con):  # noqa: F811
+    from cerebro.investimentos import banco as inv
+    inv.registrar_operacao(con, "2026-06-02", "CDB Azul", "compra", 1, 100000, tipo="Renda fixa")
+    assert site.get("/longo-prazo").status_code == 200
+    assert site.get("/longo-prazo/empresa/CDB Azul").status_code == 404
+
+
+def test_telas_abrem_com_dados(site, relatorio):  # noqa: F811
+    for url in ("/longo-prazo", "/longo-prazo/relatorio/2026-12", *(f"/longo-prazo/empresa/{t}" for t in PAPEIS)):
+        r = site.get(url)
+        assert r.status_code == 200, url
+        assert tela.textos.AVISO_FIXO in _texto(r.text), url
+        assert "None" not in _texto(r.text) and "nan" not in _texto(r.text).split(), url
+
+
+def test_fonte_velha_avisa_e_nova_nao(site, cheio, con_m):  # noqa: F811
+    for url in ("/longo-prazo", "/longo-prazo/empresa/ALFA3"):
+        assert "mais de 7 dias" not in _texto(site.get(url).text), url
+    con_m.execute("DELETE FROM lp_selos")
+    for t in PAPEIS:
+        gravar_selo(con_m, t, "2026-12-10", data_preco="2026-12-09")
+    gravar_fontes(con_m, "2026-12-10T22:20:00-03:00", ate="2026-12-10")
+    con_m.execute("UPDATE lp_dividendos_busca SET ultima_ok = '2026-12-10'")
+    con_m.commit()
+    for url, blocos in (("/longo-prazo", ("lista", "compras")),
+                        ("/longo-prazo/empresa/ALFA3", ("regras", "indicadores", "dividendos", "justo", "fatos"))):
+        r = site.get(url)
+        assert r.status_code == 200
+        for id_ in blocos:
+            t = _texto(_bloco(r.text, id_))
+            assert "mais de 7 dias" in t and re.search(r"\d\d/12/2026", t), (url, id_)
+
+
+# ---------------------------------------------------------------- metas
+def test_metas_e_projecao_em_dinheiro_de_la_e_de_hoje(site, cheio):  # noqa: F811
+    m = metas.medir(cheio, HOJE)
+    t = _texto(site.get("/longo-prazo").text)
+    assert m["dividendo_mes"] and m["crescimento_12m"]
+    assert "A meta é 0,8% ao mês" in t and "A meta é de 8% a 15% ao ano" in t
+    p = metas.projetar(m["valor"] / 100, 500, 0.12, 2045 - 2026)
+    for v in (p["renda_mes"], p["renda_mes_hoje"]):
+        assert tela.brl(round(v * 100)) in t.replace("R$ ", "R$ ").replace(" ,", ",").replace("R$  ", "R$ ") or \
+            tela.brl(round(v * 100)).removeprefix("R$ ").split(",")[0] in t
+    assert "2040" in t and "simulação" in t
+    assert "pesa cada aporte pelo tempo" in t and "Investimentos" in t
+
+
+def test_avisos_do_que_nao_deu_para_medir_aparecem(site, cheio):  # noqa: F811
+    cheio.execute("DELETE FROM inv_proventos")
+    cheio.commit()
+    faltam = metas.medir(cheio, HOJE)["faltam"]
+    t = _texto(site.get("/longo-prazo").text)
+    assert faltam and all(f in t for f in faltam)
+
+
+def test_robo_trader_fora_dos_numeros(site, cheio):  # noqa: F811
+    from tests.robo_inventado import semear
+    antes = {u: site.get(u).text for u in ("/longo-prazo", "/longo-prazo/empresa/ALFA3")}
+    semear(estado.CAMINHO_PADRAO)
+    assert {u: site.get(u).text for u in antes} == antes
+
+
+# ---------------------------------------------------------------- pedido do mês
+def test_pedido_gravado_pela_tela(site, cheio):  # noqa: F811
+    f = formulario(site.get("/longo-prazo").text, "/longo-prazo/objetivo")
+    assert f["campos"]["valor"] == "500,00" and "Bancos" in f["opcoes"]["setor"]
+    p = enviar(site, "/longo-prazo", "/longo-prazo/objetivo", setor="Bancos", tipo="acoes", dividendo="0,5",
+               periodo="mes", pl_max="10", roe_min="12%", valor="1.200,50")
+    o = objetivo.atual(cheio, "2026-12")
+    assert (o.setor, o.tipo, o.dy_min, o.pl_max, o.roe_min, o.valor, o.origem) == \
+        ("Bancos", "acoes", 0.06, 10, 0.12, 120050, "brendon")
+    t = _texto(p.text)
+    assert "Pedido de dezembro de 2026 guardado" in t
+    # o que ele pediu volta preenchido, por ano
+    c = formulario(p.text, "/longo-prazo/objetivo")["campos"]
+    assert (c["setor"], c["tipo"], c["dividendo"], c["periodo"], c["pl_max"], c["roe_min"]) == \
+        ("Bancos", "acoes", "6", "ano", "10", "12")
+    enviar(site, "/longo-prazo", "/longo-prazo/objetivo", setor="falta", dividendo="", pl_max="", roe_min="")
+    o = objetivo.atual(cheio, "2026-12")
+    assert o.o_que_falta and (o.setor, o.dy_min, o.pl_max, o.roe_min) == (None,) * 4
+
+
+def test_pedido_encerra_a_conversa_aberta_no_telegram(site, cheio):  # noqa: F811
+    from cerebro.telegram import cmd_longo_prazo as conversa
+    conversa.pergunta_do_mes(cheio, "2026-12")
+    enviar(site, "/longo-prazo", "/longo-prazo/objetivo")
+    assert cheio.execute("SELECT aberta FROM lp_conversa").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("campo, valor, motivo", [
+    ("dividendo", "abc", "não entendi"), ("dividendo", "20", "entre 0% e 100%"), ("pl_max", "0", "maior que zero"),
+    ("roe_min", "300", "entre 0% e 100%"), ("valor", "", "falta preencher"), ("valor", "-5", "zero ou mais"),
+    ("setor", "Setor que não existe", "da lista"), ("tipo", "x", "tipo")])
+def test_pedido_com_erro_volta_preenchido_e_nao_grava(site, cheio, campo, valor, motivo):  # noqa: F811
+    dados = {"setor": "Bancos", "tipo": "acoes", "dividendo": "1", "periodo": "mes", "pl_max": "9", "roe_min": "10",
+             "valor": "700,00", campo: valor}
+    r = site.post("/longo-prazo/objetivo", data=dados)
+    assert r.status_code == 422 and objetivo.atual(cheio, "2026-12") is None
+    erro = _texto(re.search(r'<strong class="campo-erro.*?</strong>', r.text, re.S)[0])
+    assert motivo.lower() in erro.lower()
+    assert campo == "tipo" or re.search(rf'name="{campo}"[^>]*aria-invalid="true"', r.text)
+    if campo != "pl_max":
+        assert formulario(r.text, "/longo-prazo/objetivo")["campos"]["pl_max"] == "9"
+    assert site.get("/longo-prazo/objetivo").status_code == 200
+
+
+def test_setor_juntado_pelo_telegram_nao_se_perde(site, cheio):  # noqa: F811
+    objetivo.gravar(cheio, objetivo.Objetivo("2026-12", "Bancos | Energia Elétrica", "acoes", None, None, None, 50000))
+    enviar(site, "/longo-prazo", "/longo-prazo/objetivo", valor="600")
+    assert objetivo.atual(cheio, "2026-12").setor == "Bancos | Energia Elétrica"
+
+
+def test_ninguem_atende_mostra_os_mais_proximos_e_o_que_faltou(site, cheio):  # noqa: F811
+    objetivo.gravar(cheio, objetivo.Objetivo("2026-12", None, "acoes", None, 2.0, None, 50000))
+    html = site.get("/longo-prazo").text
+    t = _texto(_bloco(html, "lista"))
+    assert "Ninguém atende" in t and "P/L está em 7,5; você pediu no máximo 2" in t
+    assert "Este mês, espere" in _texto(_bloco(html, "compras"))
+
+
+# ---------------------------------------------------------------- compras e decisões
+def test_compra_sugerida_com_o_motivo_e_sem_mandar_vender(site, relatorio):  # noqa: F811
+    assert relatorio["compras"]
+    for url in ("/longo-prazo", "/longo-prazo/relatorio/2026-12"):
+        html = site.get(url).text
+        t = _texto(_bloco(html, "compras"))
+        for c in relatorio["compras"]:
+            assert c["ticker"] in t and c["motivo"] in t
+        assert not re.search(r"\bvend[ae]r?\b", _texto(html[html.index('id="conteudo"'):]), re.I), url
+
+
+def test_carteira_mostra_o_que_passou_do_limite(site, relatorio):  # noqa: F811
+    assert relatorio["analise"]["passou"]
+    t = _texto(_bloco(site.get("/longo-prazo").text, "carteira"))
+    for grupo in ("falta", "passou", "piorou"):
+        for i in relatorio["analise"][grupo]:
+            assert i["titulo"] in t and i["texto"] in t
+
+
+def _decidir(site, ticker, decisao, volta="empresa", mes="2026-12"):  # noqa: F811
+    return site.post("/longo-prazo/decisao", data={"mes": mes, "ticker": ticker, "decisao": decisao, "volta": volta},
+                     follow_redirects=False)
+
+
+def test_decisao_guardada_e_marcada(site, relatorio, cheio):  # noqa: F811
+    ticker = relatorio["compras"][0]["ticker"]
+    html = site.get(f"/longo-prazo/empresa/{ticker}").text
+    assert all(nome in _texto(html) for nome in ("Vou comprar", "Não quero", "Acompanhar"))
+    r = _decidir(site, ticker, "comprar")
+    assert r.status_code == 303 and r.headers["location"].startswith(f"/longo-prazo/empresa/{ticker}?")
+    p = site.get(r.headers["location"]).text
+    assert ciclo.decisoes(cheio, "2026-12") == {ticker: "comprar"}
+    assert "O robô não compra nada" in _texto(p)
+    assert re.search(r'value="comprar"[^>]*aria-pressed="true"', p)
+    assert cheio.execute("SELECT COUNT(*) FROM inv_operacoes").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("decisao", ["nao_quero", "acompanhar"])
+def test_as_outras_decisoes_chegam_no_ciclo(site, relatorio, monkeypatch, decisao):  # noqa: F811
+    pedidos = []
+    monkeypatch.setattr(ciclo, "decidir", lambda con, *args: pedidos.append(args) or "Anotado.")
+    fora_da_compra = next(t for t in relatorio["papeis"] if t not in {c["ticker"] for c in relatorio["compras"]})
+    r = _decidir(site, fora_da_compra, decisao, "relatorio")
+    assert pedidos == [("2026-12", fora_da_compra, decisao)]
+    assert r.headers["location"].startswith("/longo-prazo/relatorio/2026-12?")
+
+
+def test_decisao_errada_nao_quebra_nem_redireciona_para_fora(site, relatorio, cheio):  # noqa: F811
+    for args in (("//mau.com", "comprar"), ("ZZZZ3", "comprar"), (relatorio["compras"][0]["ticker"], "xx")):
+        r = _decidir(site, *args)
+        assert r.status_code == 303 and r.headers["location"].startswith("/longo-prazo?") and "erro=1" in r.headers["location"]
+    r = _decidir(site, "ALFA3", "comprar", mes="2020-01")
+    assert r.status_code == 303 and "erro=1" in r.headers["location"]
+    assert ciclo.decisoes(cheio, "2026-12") == {}
+
+
+def test_sem_relatorio_nao_ha_botao_de_decisao(site, cheio):  # noqa: F811
+    for url in ("/longo-prazo", "/longo-prazo/empresa/ALFA3"):
+        assert "/longo-prazo/decisao" not in site.get(url).text
+
+
+def test_relatorio_antigo_so_leitura(site, relatorio, cheio):  # noqa: F811
+    ciclo.guardar_relatorio(cheio, {**relatorio, "mes": "2027-01"})
+    assert "/longo-prazo/decisao" not in site.get("/longo-prazo/relatorio/2026-12").text
+    assert "/longo-prazo/decisao" in site.get("/longo-prazo/relatorio/2027-01").text
+
+
+def test_post_de_outro_site_recusado(site, relatorio, cheio):  # noqa: F811
+    for url in ("/longo-prazo/objetivo", "/longo-prazo/decisao"):
+        r = site.post(url, data={"valor": "1", "mes": "2026-12", "ticker": "ALFA3", "decisao": "comprar"},
+                      headers={"sec-fetch-site": "cross-site"})
+        assert r.status_code == 403, url
+    assert objetivo.atual(cheio, "2026-12") is None and ciclo.decisoes(cheio, "2026-12") == {}
+
+
+# ---------------------------------------------------------------- empresa
+def _regras(html):
+    return {_texto(re.search(r"<b>(.*?)</b>", linha)[1]).strip(): linha
+            for linha in re.findall(r'<tr data-regra.*?</tr>', html, re.S)}
+
+
+def test_tabela_mostra_valor_limite_e_situacao(site, cheio):  # noqa: F811
+    linhas = _regras(site.get("/longo-prazo/empresa/ALFA3").text)
+    assert len(linhas) == 7
+    t = _texto(linhas["Preço"])
+    assert "R$ 25,00" in t and "Abaixo de R$ 32,42" in t and "Passou" in t
+    assert all("<svg" in linha for linha in linhas.values())
+    assert "Não passou" in _texto(_regras(site.get("/longo-prazo/empresa/DELT3").text)["Lucro"])
+
+
+def test_sem_dado_nunca_aparece_como_passou(site, cheio):  # noqa: F811
+    html = site.get("/longo-prazo/empresa/GAMA4").text
+    linha = _regras(html)["Rentabilidade (ROE)"]
+    assert "Sem dado" in linha and "Passou" not in _texto(linha) and "sit-sem_dado" in linha and "sit-passou" not in linha
+    assert "sem dado" in _texto(html[:html.index('id="regras"')])
+    # as marcas da lista dizem o mesmo
+    lista = _bloco(site.get("/longo-prazo").text, "lista")
+    assert "Rentabilidade (ROE): sem dado" in unescape(lista)
+
+
+def test_selo_tem_cor_icone_e_palavra(site, cheio):  # noqa: F811
+    for t, nome, nivel in (("ALFA3", "Aprovada", "aprovada"), ("DELT3", "Fora", "fora")):
+        html = site.get(f"/longo-prazo/empresa/{t}").text
+        selo = re.search(r'<span class="selo selo-(\w+)[^"]*">(.*?)</span>', html, re.S)
+        assert selo[1] == nivel and "<svg" in selo[2] and nome in selo[2]
+
+
+def test_preco_justo_mostra_os_dois_metodos_e_a_media(site, cheio):  # noqa: F811
+    t = _texto(_bloco(site.get("/longo-prazo/empresa/ALFA3").text, "justo"))
+    assert all(x in t for x in ("Bazin", "R$ 33,33", "Graham", "R$ 31,50", "Média", "R$ 32,42", "estimativa"))
+    t = _texto(_bloco(site.get("/longo-prazo/empresa/DELT3").text, "justo"))
+    assert "Sem dado" in t and "R$ 0,00" not in t
+
+
+def test_ticker_desconhecido_404_amigavel(site, cheio):  # noqa: F811
+    for t in ("ZZZZ9", "<script>alert(1)</script>", "alfa"):
+        r = site.get(f"/longo-prazo/empresa/{t}")
+        assert r.status_code == 404 and "<script>alert" not in r.text
+        assert "Não achei" in _texto(r.text) and "/longo-prazo/buscar" in r.text
+    assert site.get("/longo-prazo/empresa/alfa3").status_code == 200
+
+
+def test_assunto_de_fato_com_html_aparece_escapado(site, cheio):  # noqa: F811
+    html = _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "fatos")
+    assert "Compra da usina &lt;b&gt;Serra&lt;/b&gt;" in html and "<b>Serra" not in html
+
+
+def test_link_de_fato_so_https_da_cvm(site, cheio):  # noqa: F811
+    html = _bloco(site.get("/longo-prazo/empresa/ALFA3").text, "fatos")
+    assert "Aumento de capital" in html and "exemplo.com" not in html
+    link = re.search(r'<a [^>]*href="https://www\.rad\.cvm[^>]*>', html)[0]
+    assert "noopener" in link
+    assert tela.link_da_cvm(CVM) == CVM and tela.link_da_cvm("https://cvm.gov.br/x") == "https://cvm.gov.br/x"
+    for ruim in ("http://www.rad.cvm.gov.br/x", "https://www.rad.cvm.gov.br@mau.com/", "https://maucvm.gov.br/",
+                 "https://mau.com\\.cvm.gov.br/", "https://cvm.gov.br.mau.com/", "javascript:alert(1)", "", None,
+                 "https://mau.com/?.cvm.gov.br/", " https://www.cvm.gov.br/", "https://www.cvm.gov.br/\nx"):
+        assert tela.link_da_cvm(ruim) is None, ruim
+
+
+def test_na_sua_carteira_antes_e_depois_da_compra(site, cheio):  # noqa: F811
+    c = metas.com_a_compra(cheio, "ALFA3", 25.0, 50000, HOJE)
+    assert (c["valor"], c["cotas"], c["compra"]) == (500000, 20, 50000)
+    assert c["parte"] == pytest.approx(5000 / 9900) and c["parte_depois"] == pytest.approx(5500 / 10400)
+    t = _texto(_bloco(site.get("/longo-prazo/empresa/ALFA3").text, "na-carteira"))
+    assert "50,5%" in t and "52,9%" in t and "15%" in t
+    c = metas.com_a_compra(cheio, "GAMA4", None, 50000, HOJE)
+    assert (c["valor"], c["cotas"], c["parte"], c["parte_depois"]) == (0, 0, 0, 0)
+
+
+def test_historico_do_selo_em_periodos():
+    dias = [("2026-10-01", "fora"), ("2026-11-01", "quase"), ("2026-11-02", "quase"), ("2026-12-01", "aprovada")]
+    p = tela.periodos_do_selo([{"data": d, "nivel": n} for d, n in dias], date(2026, 12, 11))
+    assert [(x["nivel"], x["de"], x["ate"], x["dias"]) for x in p] == [
+        ("fora", "2026-10-01", "2026-11-01", 31), ("quase", "2026-11-01", "2026-12-01", 30),
+        ("aprovada", "2026-12-01", "2026-12-11", 10)]
+    assert tela.periodos_do_selo([], HOJE) == []
+
+
+# ---------------------------------------------------------------- busca
+def test_busca_por_codigo_e_por_nome(site, cheio):  # noqa: F811
+    def achados(q):
+        return [x["ticker"] for x in site.get("/dados/longo-prazo/busca", params={"q": q}).json()["itens"]]
+    assert achados("alfa3") == ["ALFA3"] and achados("energia") == ["ALFA3"] and achados("banco gama") == ["GAMA4"]
+    assert achados("logistica") == ["BETA11"] and achados("") == [] and achados("%") == [] and achados("zzz") == []
+    assert site.get("/longo-prazo/buscar?q=gama4", follow_redirects=False).headers["location"] == "/longo-prazo/empresa/GAMA4"
+    assert "Não achei" in _texto(site.get("/longo-prazo/buscar", params={"q": "<i>x"}).text)
+
+
+# ---------------------------------------------------------------- dados dos gráficos
+def test_dados_dos_graficos(site, cheio):  # noqa: F811
+    d = site.get("/dados/longo-prazo/preco/ALFA3").json()
+    assert d["publico"] and [s["nome"] for s in d["series"]] == ["Preço", "Preço justo de hoje"]
+    assert d["series"][0]["valores"][-1] == 2500 and set(d["series"][1]["valores"]) == {3242}
+    assert len(site.get("/dados/longo-prazo/preco/BETA11").json()["series"]) == 1
+    d = site.get("/dados/longo-prazo/dividendos/ALFA3").json()
+    assert d["eixo"] == ["2021", "2022", "2023", "2024", "2025", "2026"] and d["series"][0]["valores"][0] == pytest.approx(120)
+    d = site.get("/dados/longo-prazo/dividendos/BETA11?passo=mes").json()
+    assert len(d["eixo"]) == 12 and d["eixo"][-1] == "2026-12"
+    d = site.get("/dados/longo-prazo/resultado/DELT3?conta=lucro").json()
+    assert d["series"][0]["valores"] == [2e10, 1e10, -5e9, -2e10, -3e10]
+    assert site.get("/dados/longo-prazo/resultado/DELT3?conta=patrimonio").json()["series"][0]["nome"] == "Patrimônio"
+    for url in ("preco", "dividendos", "resultado"):
+        assert site.get(f"/dados/longo-prazo/{url}/ZZZZ9").status_code == 404
+
+
+def test_grafico_sem_dado_diz_uma_frase(site, con_m):  # noqa: F811
+    gravar_selo(con_m, "ALFA3", "2026-12-22")
+    con_m.commit()
+    for url in ("preco/ALFA3", "dividendos/ALFA3", "resultado/ALFA3?conta=lucro"):
+        d = site.get(f"/dados/longo-prazo/{url}").json()
+        assert d["frase"], url
+
+
+# ---------------------------------------------------------------- relatório
+def test_relatorio_e_pdf(site, relatorio):  # noqa: F811
+    t = _texto(site.get("/longo-prazo/relatorio/2026-12").text)
+    assert "dezembro de 2026" in t
+    r = site.get("/longo-prazo/relatorio/2026-12/pdf")
+    assert r.content.startswith(b"%PDF-") and r.headers["content-type"] == "application/pdf"
+    assert 'filename="longo-prazo-2026-12.pdf"' in r.headers["content-disposition"] and r.headers["cache-control"] == "no-store"
+    assert "/longo-prazo/relatorio/2026-12" in site.get("/longo-prazo").text
+    for mes in ("2026-11", "xx", "2026-13"):
+        assert site.get(f"/longo-prazo/relatorio/{mes}").status_code == 404
+        assert site.get(f"/longo-prazo/relatorio/{mes}/pdf").status_code == 404
+
+
+def test_texto_de_fora_no_relatorio_sai_escapado(site, relatorio, cheio):  # noqa: F811
+    sujo = json.loads(json.dumps(relatorio).replace("ALFA ENERGIA", "<img src=x onerror=alert(1)>"))
+    ciclo.guardar_relatorio(cheio, sujo)
+    html = site.get("/longo-prazo/relatorio/2026-12").text
+    assert "<img src=x" not in html and "&lt;img src=x" in html
+
+
+def test_selo_antigo_continua_com_data(site, cheio, con_m):  # noqa: F811
+    con_m.execute("DELETE FROM lp_selos WHERE ticker = 'DELT3' AND data > '2026-12-01'")
+    con_m.commit()
+    r = site.get("/longo-prazo/empresa/DELT3")
+    assert r.status_code == 200 and "20/11/2026" in _texto(r.text) and "mais de 7 dias" in _texto(r.text)
+
+
+def test_objetivo_repetido_diz_a_origem(site, cheio):  # noqa: F811
+    o = objetivo.Objetivo("2026-11", None, "fiis", 0.09, None, None, 30000)
+    objetivo.gravar(cheio, o)
+    t = _texto(_bloco(site.get("/longo-prazo").text, "pedido"))
+    assert "repeti o seu último pedido" in t
+    objetivo.gravar(cheio, replace(o, mes="2026-12"))
+    assert "repeti o seu último pedido" not in _texto(_bloco(site.get("/longo-prazo").text, "pedido"))

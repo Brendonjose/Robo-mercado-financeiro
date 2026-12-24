@@ -18,6 +18,9 @@
    data-se="chave" some quando o número não existe; data-so-se="p=datas" (ou "tipo=mes|ano") aparece só
      com esse filtro.
 
+   `publico` no JSON: dado de mercado, que o botão do olho não esconde. `formato`: "cota" (com centavos no rótulo)
+     ou "grande" (R$ 13,7 bi).
+
    O JSON vem de cerebro/web/rotas/dados.py, em centavos: aqui só se formata. Texto de dado entra
    sempre por textContent. */
 (function () {
@@ -31,7 +34,7 @@
   const semMovimento = matchMedia('(prefers-reduced-motion: reduce)');
 
   // ------------------------------------------------------------ textos
-  const escondido = () => raiz.classList.contains('esconder');
+  const escondido = (d) => !d?.publico && raiz.classList.contains('esconder');
   const cor = (nome) => getComputedStyle(raiz).getPropertyValue('--' + nome).trim();
   const milhar = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '.');
 
@@ -45,10 +48,16 @@
   function curto(centavos) {                  // rótulo de eixo: 48 mil, 1,2 mi
     const r = centavos / 100, a = Math.abs(r);
     const n = (v) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }).replace('-', '−');
+    if (a >= 1e9) return n(r / 1e9) + ' bi';
     if (a >= 1e6) return n(r / 1e6) + ' mi';
     if (a >= 1e4 || (a >= 1e3 && a % 500 === 0)) return n(r / 1e3) + ' mil';
     return n(Math.round(r));
   }
+  /** Valor na dica, na tabela e em cima da barra, conforme o `formato` do gráfico. */
+  const valorDe = (d, v) => d.formato === 'grande' && v !== null ? (v < 0 ? '−' : '') + 'R$\u00a0' + curto(Math.abs(v)) : brl(v);
+  const naBarra = (d, v) => v === null || v === undefined ? '' : d.formato === 'grande' ? curto(v)
+    : d.formato === 'cota' ? brl(v).replace('R$\u00a0', '') : semCentavos(v || 0);
+  const naTabela = (d, v) => d.publico ? (v === null ? 'Sem dado' : valorDe(d, v)) : dinheiro(v);
   const pct = (v, sinal) => v === null || v === undefined ? '—' : (v < 0 ? '−' : (sinal && v > 0 ? '+' : ''))
     + Math.abs(v).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
 
@@ -120,13 +129,13 @@
     });
     el.querySelector('.grafico-tela').after(ul);
   }
-  function dica(titulo, linhas) {             // o valor primeiro, o nome depois
+  function dica(titulo, linhas, d0) {         // o valor primeiro, o nome depois
     const d = no('div', 'dica');
     d.append(no('p', 'dica-quando', titulo));
     linhas.forEach(([valor, nome, corDaLinha, estilo]) => {
       const p = no('p'), i = no('i', 'traco-' + (estilo || 'cheia'));
       i.style.setProperty('--cor', 'var(--' + corDaLinha + ')');
-      p.append(i, no('b', '', escondido() ? '••••' : valor), ' ' + nome);
+      p.append(i, no('b', '', escondido(d0) ? '••••' : valor), ' ' + nome);
       d.append(p);
     });
     return d;
@@ -193,7 +202,7 @@
         ...estiloDica(), trigger: 'axis',
         axisPointer: { type: 'line', lineStyle: { color: cor('apoio'), width: 1, type: 'solid' } },
         formatter: (ps) => dica(quando(d.eixo[ps[0].dataIndex]), visiveis.map((s) =>
-          [brl(s.valores[ps[0].dataIndex]), s.nome, s.cor, s.estilo])),
+          [valorDe(d, s.valores[ps[0].dataIndex]), s.nome, s.cor, s.estilo]), d),
       },
       xAxis: {
         type: 'category', data: d.eixo, boundaryGap: false, axisTick: { show: false },
@@ -203,7 +212,7 @@
       },
       yAxis: {
         type: 'value', scale: true, splitNumber: 4, splitLine: { lineStyle: { color: cor('linha') } },
-        axisLabel: rotulo({ formatter: (v) => escondido() ? '••' : curto(v) }),
+        axisLabel: rotulo({ formatter: (v) => escondido(d) ? '••' : curto(v) }),
       },
       series: visiveis.map((s, k) => {
         const area = s.estilo === 'area', c = cor(s.cor);
@@ -235,18 +244,20 @@
     const pedido = valorDoFiltro(el), escolhido = d.eixo.includes(pedido) ? pedido : null;
     const visiveis = d.series.filter((s) => !s.so_tabela), n = d.eixo.length, pilha = visiveis.some((s) => s.pilha);
     const topo = (i) => pilha ? visiveis.reduce((t, s) => t + (s.valores[i] || 0), 0) : 0;
-    const textos = pilha || visiveis.length === 1 ? d.eixo.map((_, i) => semCentavos(pilha ? topo(i) : visiveis[0].valores[i] || 0)) : [];
+    const textos = pilha || visiveis.length === 1 ? d.eixo.map((_, i) => naBarra(d, pilha ? topo(i) : visiveis[0].valores[i])) : [];
     // número em cima de cada barra só quando todos cabem; aí o eixo da esquerda sobra
     const px = [13, 12].find((t) => larguraTexto(textos, t, 600) + 3 <= largura / n), cabe = textos.length > 0 && !!px;
+    const negativo = visiveis.some((s) => s.valores.some((v) => v < 0));
     const apertado = largura / n < 46;        // no celular "jan/27" encostaria nos vizinhos
     return {
       ...base(),
-      grid: { left: cabe ? 0 : 4, right: cabe ? 0 : 6, top: cabe ? 24 : 12, bottom: 4, containLabel: true },
+      grid: { left: cabe ? 0 : 4, right: cabe ? 0 : 6, top: cabe ? 24 : 12, bottom: cabe && negativo ? 24 : 4, containLabel: true },
       tooltip: {
         ...estiloDica(), trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: cor('linha'), opacity: .45 } },
         formatter: (ps) => {
           const i = ps[0].dataIndex, com = visiveis.filter((s) => s.valores[i]);
-          return dica(quando(d.eixo[i]), (com.length ? com : visiveis.slice(0, 1)).map((s) => [brl(s.valores[i] || 0), s.nome, s.cor, s.estilo]));
+          return dica(quando(d.eixo[i]), (com.length ? com : visiveis.slice(0, 1)).map((s) =>
+            [d.publico ? naTabela(d, s.valores[i]) : brl(s.valores[i] || 0), s.nome, s.cor, s.estilo]), d);
         },
       },
       xAxis: {
@@ -255,15 +266,15 @@
       },
       yAxis: {
         type: 'value', show: !cabe, splitNumber: 4, splitLine: { lineStyle: { color: cor('linha') } },
-        axisLabel: rotulo({ show: !cabe, formatter: (v) => escondido() ? '••' : curto(v) }),
+        axisLabel: rotulo({ show: !cabe, formatter: (v) => escondido(d) ? '••' : curto(v) }),
       },
       series: visiveis.map((s, k) => ({
         type: 'bar', name: s.nome, stack: s.pilha, barMaxWidth: 26, barCategoryGap: '32%', barGap: '12%', emphasis: { disabled: true },
         data: s.valores.map((v, i) => {
           const ultima = !pilha || !visiveis.slice(k + 1).some((x) => x.valores[i]);
           return {
-            value: v, itemStyle: pintura(s, ultima ? [4, 4, 0, 0] : 0, escolhido && d.eixo[i] !== escolhido),
-            label: { show: cabe && ultima && (v > 0) && !escondido(), position: 'top', distance: 6, formatter: textos[i], color: cor('texto'), fontFamily: FONTE, fontSize: px, fontWeight: 600 },
+            value: v, itemStyle: pintura(s, !ultima ? 0 : v < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0], escolhido && d.eixo[i] !== escolhido),
+            label: { show: cabe && ultima && (v > 0 || (d.publico && v < 0)) && !escondido(d), position: v < 0 ? 'bottom' : 'top', distance: 6, formatter: textos[i], color: cor('texto'), fontFamily: FONTE, fontSize: px, fontWeight: 600 },
           };
         }),
       })),
@@ -399,7 +410,7 @@
     } else {
       legenda(el, d.series.filter((s) => !s.so_tabela));
       tabelaDobrada(el, () => tabela([{ 10: 'Data', 4: 'Ano' }[d.eixo[0].length] || 'Mês', ...d.series.map((s) => s.nome)],
-        d.eixo.map((x, i) => [quando(x), ...d.series.map((s) => dinheiro(s.valores[i]))])));
+        d.eixo.map((x, i) => [quando(x), ...d.series.map((s) => naTabela(d, s.valores[i]))])));
     }
     if (d.nota) {
       nota = nota || el.insertBefore(no('p', 'nota grafico-nota'), el.querySelector(':scope > details.dobra'));

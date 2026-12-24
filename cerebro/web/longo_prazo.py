@@ -1,0 +1,450 @@
+"""O que as telas do robô de longo prazo mostram, já arrumado para os templates e os gráficos.
+
+As contas ficam em cerebro/longo_prazo: aqui só se junta, se escolhe a frase e se diz de quando é o dado.
+None continua None até a tela, que escreve "Sem dado".
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import date, datetime, time, timedelta
+from urllib.parse import urlsplit
+
+from cerebro.financas import banco as fin
+from cerebro.investimentos import carteira
+from cerebro.investimentos.banco import ErroCampo, sem_acento
+from cerebro.longo_prazo import analise, busca, ciclo, indicadores, mercado, metas, objetivo, precos, rotina, universo
+from cerebro.longo_prazo.selo import _curto, _numero, _pct, _reais, carregar_limites
+from comum.datas import data_br
+from comum.dinheiro import brl, centavos, quantidade
+from comum.estado import FUSO
+
+try:                            # os textos saem de ciclo.py para textos.py: depois disso, fica só a linha do try
+    from cerebro.longo_prazo import textos
+except ImportError:
+    textos = ciclo
+DECISOES = {"comprar": "Vou comprar", "nao_quero": "Não quero", "acompanhar": "Acompanhar"}
+
+HORA_DA_CARGA = time(22, 15)    # deploy/robo-longo-prazo.timer, de segunda a sexta
+DIAS_VELHO = 7
+MAX_ACHADOS = 12
+MAX_FATOS = 8
+PERIODOS = {"mes": "Por mês", "ano": "Por ano"}
+TIPOS = [("ambos", "Os dois"), ("acoes", "Ações"), ("fiis", "FIIs")]
+SETOR_LIVRE, SETOR_FALTA = "", "falta"
+SITUACOES = {"passou": ("ok", "Passou"), "reprovou": ("fechar", "Não passou"), "sem_dado": ("traco", "Sem dado")}
+ICONE_NIVEL = {"aprovada": "ok", "quase": "quase", "atencao": "alerta", "fora": "fechar", "sem_dados": "traco"}
+NOMES_CAMPO = {"dy_min": "dividendo"}       # campo do Objetivo -> campo do formulário
+
+
+def agora() -> datetime:
+    return datetime.now(FUSO)
+
+
+@contextmanager
+def abrir_mercado():
+    con = mercado.conectar()
+    try:
+        universo.criar_tabelas(con)
+        yield con
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------- de quando é o dado
+def velho(dia: str | None, hoje: date) -> bool:
+    return bool(dia) and (hoje - date.fromisoformat(dia[:10])).days > DIAS_VELHO
+
+
+def _datado(texto: str, conferir: str | None, hoje: date) -> dict:
+    """`conferir`: o dia que diz se o dado envelheceu."""
+    return {"texto": texto, "velho": velho(conferir, hoje)}
+
+
+def _da_cvm(con_m, fonte: str, frase: str, hoje: date) -> dict:
+    """Balanço e informe já nascem com meses de idade: o que envelhece é a última consulta à CVM."""
+    f = mercado.fontes(con_m).get(fonte)
+    if not f or not f["ultima_ok"]:
+        return _datado(frase, None, hoje)
+    return _datado(f"{frase}. Última consulta à CVM em {data_br(f['ultima_ok'][:10])}", f["ultima_ok"], hoje)
+
+
+def quando_roda(momento: datetime) -> str:
+    dia = momento.date()
+    if momento.time() >= HORA_DA_CARGA:
+        dia += timedelta(days=1)
+    while dia.weekday() > 4:
+        dia += timedelta(days=1)
+    dias = (dia - momento.date()).days
+    return {0: "hoje", 1: "amanhã"}.get(dias, "na segunda-feira") + f", às {HORA_DA_CARGA:%H:%M}"
+
+
+def primeira_carga(con_m) -> str:
+    quando = quando_roda(agora())
+    if mercado.fontes(con_m):
+        return f"Ainda sem dados do mercado: a primeira carga começou e ainda não terminou. Ela continua {quando}."
+    return f"Ainda sem dados do mercado. A primeira carga dos dados roda {quando}."
+
+
+# ---------------------------------------------------------------- selo
+def _selo(s: dict) -> dict:
+    """O selo com as marcas de cada regra e uma frase do que falta."""
+    return s | {"nome_nivel": analise.NOME_NIVEL[s["nivel"]], "motivo": textos.por_que_do_selo(s)}
+
+
+def frase_do_selo(s: dict) -> str:
+    itens = s["itens"]
+    nomes = {sit: [i["nome"] for i in itens if i["situacao"] == sit] for sit in SITUACOES}
+    partes = [f"Passa em {len(nomes['passou'])} das {len(itens)} regras."]
+    if nomes["reprovou"]:
+        partes.append(f"Não passa em: {', '.join(nomes['reprovou'])}.")
+    if nomes["sem_dado"]:
+        partes.append(f"Está sem dado em: {', '.join(nomes['sem_dado'])}.")
+    return " ".join(partes)
+
+
+def periodos_do_selo(selos: list[dict], hoje: date) -> list[dict]:
+    """Dias seguidos com o mesmo nível viram um período só, do mais antigo ao mais novo."""
+    periodos: list[dict] = []
+    for s in selos:
+        if not periodos or periodos[-1]["nivel"] != s["nivel"]:
+            periodos.append({"nivel": s["nivel"], "de": s["data"]})
+    for p, seguinte in zip(periodos, [*(p["de"] for p in periodos[1:]), hoje.isoformat()]):
+        p["ate"] = seguinte
+        p["dias"] = (date.fromisoformat(seguinte) - date.fromisoformat(p["de"])).days
+    return periodos
+
+
+# ---------------------------------------------------------------- achar um papel
+def _papeis_conhecidos(con, con_m) -> dict[str, dict]:
+    """{ticker: {"nome", "setor", "nivel"}} do que tem selo e do que está na carteira."""
+    da_carteira = rotina.papeis_da_carteira(con)
+    achados = {t: {"nome": "", "setor": None, "nivel": None} for t in da_carteira}
+    for s in rotina.selos_do_dia(con_m, da_carteira):
+        achados[s["ticker"]] = {"nome": s["nome"] or "", "setor": s["setor"], "nivel": s["nivel"]}
+    return achados
+
+
+def _palavras(texto: str) -> list[str]:
+    palavras = re.findall(r"[a-z0-9]+", sem_acento(texto).lower())
+    return ["banco" if p == "bco" else p for p in palavras if p not in ("de", "do", "da", "dos", "das", "e")]
+
+
+def procurar(con, con_m, q: str) -> list[dict]:
+    """Papéis pelo código ou pelo nome. Cada palavra digitada precisa começar uma palavra do código ou do nome."""
+    pedidas = _palavras(q[:60])
+    if not pedidas:
+        return []
+    achados = []
+    for ticker, x in _papeis_conhecidos(con, con_m).items():
+        nome = _palavras(f"{ticker} {x['nome']}")
+        if all(any(n.startswith(p) for n in nome) for p in pedidas):
+            achados.append({"ticker": ticker, **x, "nome_nivel": analise.NOME_NIVEL.get(x["nivel"], "Ainda sem selo")})
+    return sorted(achados, key=lambda a: (not a["ticker"].lower().startswith(pedidas[0]), a["ticker"]))[:MAX_ACHADOS]
+
+
+def achar(con, con_m, ticker: str) -> tuple[str, dict | None] | None:
+    """(código, selo mais novo ou None) do papel com página; None se não é conhecido."""
+    ticker = ticker.strip().upper()
+    selo = rotina.selo_atual(con_m, ticker)
+    return (ticker, selo) if selo or ticker in rotina.papeis_da_carteira(con) else None
+
+
+def _papel(con_m, ticker: str) -> universo.Papel:
+    return next(p for p in universo.papeis(con_m, {ticker}) if p.ticker == ticker)
+
+
+# ---------------------------------------------------------------- pedido do mês
+def campos_do_pedido(o: objetivo.Objetivo) -> dict[str, str]:
+    def pct(v):
+        return "" if v is None else _curto(v * 100)
+    return {"setor": SETOR_FALTA if o.o_que_falta else o.setor or SETOR_LIVRE, "tipo": o.tipo, "dividendo": pct(o.dy_min),
+            "periodo": "ano", "pl_max": "" if o.pl_max is None else _curto(o.pl_max), "roe_min": pct(o.roe_min),
+            "valor": brl(o.valor).removeprefix("R$ ")}
+
+
+def opcoes_de_setor(selos: list[dict], atual: objetivo.Objetivo) -> list[tuple[str, str]]:
+    nomes = sorted({analise.setor_do_selo(s) for s in selos} - {analise.SEM_SETOR}, key=sem_acento)
+    juntos = [(atual.setor, " ou ".join(busca.setores_pedidos(atual)))] if atual.setor and atual.setor not in nomes else []
+    return [(SETOR_LIVRE, "Qualquer um"), (SETOR_FALTA, "O que falta na minha carteira"), *juntos, *((n, n) for n in nomes)]
+
+
+def _numero_digitado(campos: dict, nome: str) -> float | None:
+    """Vazio = tanto faz."""
+    texto = campos.get(nome, "").strip().removesuffix("%").strip()
+    if not texto:
+        return None
+    try:
+        return float(quantidade(texto))
+    except ValueError as e:
+        raise ErroCampo(nome, str(e)) from None
+
+
+def ler_pedido(campos: dict, mes: str, setores: list[tuple[str, str]]) -> objetivo.Objetivo:
+    """O pedido do formulário. ErroCampo com o nome do campo da tela."""
+    setor = campos.get("setor", "")
+    if setor not in dict(setores):
+        raise ErroCampo("setor", "escolha um setor da lista")
+    dy, pl, roe = (_numero_digitado(campos, n) for n in ("dividendo", "pl_max", "roe_min"))
+    if dy is not None:
+        dy = round(dy * (12 if campos.get("periodo") == "mes" else 1) / 100, 6)
+    if not campos.get("valor", "").strip():
+        raise ErroCampo("valor", "falta preencher o valor do mês")
+    try:
+        valor = centavos(campos["valor"])
+    except ValueError as e:
+        raise ErroCampo("valor", str(e)) from None
+    return objetivo.Objetivo(mes, None if setor in (SETOR_LIVRE, SETOR_FALTA) else setor, campos.get("tipo", ""), dy, pl,
+                             None if roe is None else round(roe / 100, 6), valor, o_que_falta=setor == SETOR_FALTA)
+
+
+# ---------------------------------------------------------------- relatórios e decisões
+def meses_com_relatorio(con) -> list[str]:
+    ciclo.criar_tabelas(con)
+    return [r[0] for r in con.execute("SELECT mes FROM lp_relatorios ORDER BY mes DESC")]
+
+
+def decisao_aberta(con) -> dict:
+    """O relatório mais novo, o único em que ainda se decide: {"mes", "papeis", "anotadas"}."""
+    meses = meses_com_relatorio(con)
+    if not meses:
+        return {"mes": None, "papeis": [], "anotadas": {}}
+    return {"mes": meses[0], "papeis": ciclo.ler_relatorio(con, meses[0])["papeis"], "anotadas": ciclo.decisoes(con, meses[0])}
+
+
+def _arrumar(rel: dict) -> dict:
+    """O relatório (de agora ou guardado) com o que a tela precisa a mais."""
+    a, m, alvo = rel["analise"], rel["medidas"], rel["metas"]
+    dividendo, cresceu = m["dividendo_mes"], m["crescimento_12m"]
+    o = rel["objetivo"]
+    return rel | {
+        "lista": [_selo(s) for s in rel["lista"]], "proximos": [_selo(s) for s in rel["proximos"]],
+        "pedido": textos.linhas_do_pedido(o), "origem": textos.origem_do_pedido(o),
+        "total_compras": sum(c["total"] for c in rel["compras"]),
+        "faltam": list(dict.fromkeys([*m["faltam"], *a["faltam"]])),
+        "grupos": [("O que falta", a["falta"], "Nada a apontar."), ("O que passou do limite", a["passou"], "Nada passou do limite."),
+                   ("O que piorou", a["piorou"], "Nenhum selo piorou em 30 dias.")],
+        "meta": {
+            "dividendo": None if dividendo is None else _pct(dividendo), "alvo_dividendo": _pct(alvo["dividendo_mes"]),
+            "andamento": None if dividendo is None else min(100, round(100 * dividendo / alvo["dividendo_mes"])),
+            "bate_dividendo": dividendo is not None and dividendo >= alvo["dividendo_mes"],
+            "crescimento": None if cresceu is None else _com_sinal(cresceu),
+            "faixa": f"{_pct(alvo['crescimento_min'])} a {_pct(alvo['crescimento_max'])}",
+            "lugar": None if cresceu is None else "abaixo da meta" if cresceu < alvo["crescimento_min"]
+            else "acima da meta" if cresceu > alvo["crescimento_max"] else "na meta",
+            "parte_dividendo": None if m["parte_dividendo"] is None else _com_sinal(m["parte_dividendo"]),
+            "parte_preco": None if m["parte_preco"] is None else _com_sinal(m["parte_preco"]),
+            "recebido": None if m["recebido_mes"] is None else _pct(m["recebido_mes"]), "valor": m["valor"],
+            "inflacao": _pct(alvo["inflacao"])},
+        "linhas_fontes": [textos.linha_da_fonte(f) for f in rel["fontes"]]}
+
+
+def _com_sinal(fracao: float) -> str:
+    n = round(100 * fracao, 1)
+    return ("+" if n > 0 else "−" if n < 0 else "") + _curto(abs(n)) + "%"
+
+
+def inicio(con, con_m, hoje: date) -> dict:
+    """A página principal, com os dados de agora."""
+    rel = _arrumar(ciclo.montar_relatorio(con, con_m, hoje))
+    o = objetivo.efetivo(con, rel["mes"])
+    selos = ciclo.ler_selos(con, con_m)
+    datas = {"selos": _datado(f"Selos de {data_br(rel['data_selos'])}", rel["data_selos"], hoje)} if selos else {}
+    if rel["compras"]:
+        dia = min(c["data_preco"] for c in rel["compras"])
+        datas["compras"] = _datado(f"Preços de {data_br(dia)}", dia, hoje)
+    elif selos:
+        datas["compras"] = datas["selos"]
+    return {"rel": rel, "tem_selos": bool(selos), "datas": datas, "sem_carga": None if selos else primeira_carga(con_m),
+            "campos": campos_do_pedido(o), "setores": opcoes_de_setor(selos, o), "respondeu": o.origem == "brendon",
+            "projecoes": metas.projecoes(rel["medidas"]["valor"], o.valor, hoje), "aporte": o.valor,
+            "decisao": decisao_aberta(con), "relatorios": meses_com_relatorio(con)}
+
+
+def relatorio(con, mes: str) -> dict | None:
+    rel = ciclo.ler_relatorio(con, mes)
+    if rel is None:
+        return None
+    aberta = decisao_aberta(con)
+    anotadas = ciclo.decisoes(con, mes)
+    return {"rel": _arrumar(rel), "tem_selos": bool(rel["data_selos"]), "relatorios": meses_com_relatorio(con),
+            "decisao": aberta if aberta["mes"] == mes else {"mes": None, "papeis": [], "anotadas": anotadas},
+            "datas": {"selos": {"texto": f"Selos de {data_br(rel['data_selos'])}", "velho": False}} if rel["data_selos"] else {}}
+
+
+# ---------------------------------------------------------------- empresa
+def link_da_cvm(link: str | None) -> str | None:
+    """O próprio link, só se for https de um endereço da CVM."""
+    if not link or re.search(r"[\s\\\x00-\x1f]", link):
+        return None
+    try:
+        partes = urlsplit(link)
+        porta = partes.port
+    except ValueError:
+        return None
+    casa = partes.hostname or ""
+    certo = partes.scheme == "https" and porta in (None, 443) and "@" not in partes.netloc
+    return link if certo and (casa == "cvm.gov.br" or casa.endswith(".cvm.gov.br")) else None
+
+
+def grande(reais: float | None) -> str | None:
+    """'R$ 13,7 bilhões'."""
+    if reais is None:
+        return None
+    for tamanho, nome in ((1e9, "bilhões"), (1e6, "milhões"), (1e3, "mil")):
+        if abs(reais) >= tamanho:
+            return f"{'−' if reais < 0 else ''}R$ {_numero(abs(reais) / tamanho, 1).removesuffix(',0')} {nome}"
+    return f"{'−' if reais < 0 else ''}{_reais(abs(reais))}"
+
+
+def _ou_nada(v, formato):
+    return None if v is None else formato(v)
+
+
+def _vezes(v: float) -> str:
+    return _numero(v, 1)
+
+
+def _quadros(ind: dict) -> list[dict]:
+    """Os indicadores de hoje em grupos: [{"nome", "itens": [(rótulo, valor ou None, explicação)]}]."""
+    if ind["tipo"] == "fii":
+        vp = ind["preco"] / ind["pvp"] if ind["preco"] and ind["pvp"] else None
+        return [{"nome": "Preço", "itens": [
+            ("P/VP", _ou_nada(ind["pvp"], _numero), "Preço dividido pelo valor patrimonial da cota"),
+            ("Valor patrimonial da cota", _ou_nada(vp, _reais), "Quanto vale a parte de cada cota no fundo")]},
+            {"nome": "Rendimento", "itens": [
+                ("Rendimento em 12 meses", _ou_nada(ind["dy_12m"], _pct), "Pago por cota, sobre o preço de hoje"),
+                ("Meses com pagamento", _ou_nada(ind["meses_pagos_12"], lambda n: f"{n} de 12"), "Nos últimos 12 meses")]}]
+    preco = {"nome": "Preço", "itens": [
+        ("P/L", _ou_nada(ind["pl"], _vezes), "Preço dividido pelo lucro por ação: em quantos anos o lucro paga o preço"),
+        ("P/VP", _ou_nada(ind["pvp"], _vezes), "Preço dividido pelo patrimônio por ação")]}
+    rentabilidade = {"nome": "Rentabilidade", "itens": [
+        ("ROE", _ou_nada(ind["roe"], _pct), "Lucro sobre o patrimônio, por ano"),
+        ("Lucro em 12 meses", grande(ind["lucro_12m"]), "")]}
+    lucros = ind["lucros_anuais"]
+    cresceu = lucros[-1] / lucros[0] - 1 if len(lucros) == indicadores.ANOS and lucros[0] > 0 else None
+    crescimento = {"nome": "Crescimento", "itens": [
+        ("Lucro em 5 anos", _ou_nada(cresceu, _com_sinal), "Último ano fechado contra o primeiro dos cinco"),
+        ("Patrimônio", grande(ind["patrimonio"]), "")]}
+    if ind["tipo"] == "financeira":
+        return [preco, rentabilidade, crescimento]
+    caixa = ind["divida_liquida"] is not None and ind["divida_liquida"] <= 0
+    return [preco, rentabilidade, {"nome": "Dívida", "itens": [
+        ("Dívida líquida / EBITDA", "Caixa maior que a dívida" if caixa else _ou_nada(ind["divida_ebitda"], _vezes),
+         "Quantos anos de geração de caixa pagam a dívida"),
+        ("Dívida líquida", grande(ind["divida_liquida"]), "Dívida menos o dinheiro em caixa")]}, crescimento]
+
+
+def _historico(con_m, papel, hoje: date) -> list[dict]:
+    """Os 5 anos em texto; vazio se nenhum ano tem dado de balanço."""
+    linhas = indicadores.historico(con_m, papel, hoje)
+    if all(x["lucro"] is None and x["patrimonio"] is None for x in linhas):
+        return []
+    return [{"ano": x["ano"], "receita": grande(x["receita"]), "lucro": grande(x["lucro"]), "patrimonio": grande(x["patrimonio"]),
+             "roe": _ou_nada(x["roe"], _pct), "divida": _ou_nada(x["divida_ebitda"], _vezes),
+             "dividendo": _ou_nada(x["dividendo"], _reais)} for x in linhas]
+
+
+def _fatos(con_m, cnpj: str | None) -> list[dict]:
+    if not cnpj:
+        return []
+    return [{"data": f["data"], "assunto": f["assunto"] or "Sem assunto informado", "link": link_da_cvm(f["link"])}
+            for f in con_m.execute("SELECT data, assunto, link FROM lp_fatos WHERE cnpj = ? ORDER BY data DESC, protocolo DESC "
+                                   "LIMIT ?", (cnpj, MAX_FATOS))]
+
+
+def _justo(ind: dict) -> dict:
+    justo, preco = ind["preco_justo"], ind["preco"]
+    dif = preco / justo - 1 if justo and preco else None
+    return {"bazin": _ou_nada(ind["bazin"], _reais), "graham": _ou_nada(ind["graham"], _reais), "media": _ou_nada(justo, _reais),
+            "frase": None if dif is None else f"O preço está {_pct(abs(round(dif, 3)))} {'abaixo' if dif < 0 else 'acima'} da média."}
+
+
+def _na_carteira(con, ticker: str, ind: dict | None, valor: int, tipo: str | None, hoje: date) -> dict:
+    limite = carregar_limites()["carteira"]["ativo_max"]
+    c = metas.com_a_compra(con, ticker, ind and ind["preco"], valor, hoje)
+
+    def pct(v: float) -> str:
+        return _numero(100 * v, 1) + "%"
+    return c | {"texto_parte": pct(c["parte"]), "texto_depois": pct(c["parte_depois"]), "limite": _pct(limite),
+                "passa": c["parte_depois"] > limite, "ja_passa": c["parte"] > limite, "valor_do_mes": valor,
+                "unidade": "cotas" if tipo == "fii" else "ações"}
+
+
+def empresa(con, con_m, ticker: str, selo: dict | None, hoje: date) -> dict:
+    """A página de um papel. Sem selo ainda, só o que já se sabe da carteira."""
+    decisao, valor = decisao_aberta(con), objetivo.efetivo(con, hoje.isoformat()[:7]).valor
+    base = {"ticker": ticker, "decisao": decisao, "listada": ticker in decisao["papeis"],
+            "carteira": _na_carteira(con, ticker, selo and selo["indicadores"], valor, selo and selo["tipo"], hoje)}
+    if selo is None:
+        return base | {"selo": None, "nome": "", "sem_carga": primeira_carga(con_m)}
+    ind, papel, fontes = selo["indicadores"], _papel(con_m, ticker), mercado.fontes(con_m)
+    fii = selo["tipo"] == "fii"
+    dia_preco, fatos_ate = ind.get("data_preco"), (fontes[rotina.FATOS]["dados_ate"] if rotina.FATOS in fontes else None)
+    pagos = indicadores.pagamentos(con_m, papel, hoje)
+    guardados = [dict(r) for r in con_m.execute("SELECT data, nivel FROM lp_selos WHERE ticker = ? ORDER BY data", (ticker,))]
+    do_selo = f"Selo calculado em {data_br(selo['data'])}"
+    de_preco = f"Preço de {data_br(dia_preco)}" if dia_preco else "Sem data do preço"
+    balanco = f"{'Informe do fundo' if fii else 'Balanço'} de {data_br(ind['data_balanco'])}" if ind["data_balanco"] else "Sem balanço"
+    volume_min = carregar_limites()["negociacao"]["volume_min_dia"]
+    return base | {
+        "selo": _selo(selo), "nome": selo["nome"] or ticker, "setor": selo["setor"], "fii": fii, "frase": frase_do_selo(selo),
+        "preco": _ou_nada(ind["preco"], _reais), "dia_preco": dia_preco, "dy": _ou_nada(ind["dy_12m"], textos.dividendo_nos_dois),
+        "dy_curto": _ou_nada(ind["dy_12m"], _pct), "dy_mes": _ou_nada(ind["dy_12m"], lambda v: _pct(v / 12)),
+        "dificil": ind["volume_medio"] is not None and ind["volume_medio"] < volume_min, "volume_min": grande(volume_min),
+        "volume": grande(ind["volume_medio"]), "quadros": _quadros(ind), "historico": [] if fii else _historico(con_m, papel, hoje),
+        "justo": _justo(ind), "pagos": pagos, "fatos": _fatos(con_m, papel.cnpj),
+        "periodos": periodos_do_selo(guardados, max(hoje, date.fromisoformat(selo["data"]))),
+        "datas": {
+            "regras": _datado(do_selo, selo["data"], hoje),
+            "indicadores": _da_cvm(con_m, rotina.INFORMES if fii else rotina.BALANCOS, balanco, hoje),
+            "dividendos": _datado(f"Pagamentos até {data_br(pagos['ate'])}", pagos["ate"], hoje) if pagos else None,
+            "justo": _datado(de_preco, dia_preco, hoje),
+            "fatos": _datado(f"Fatos até {data_br(fatos_ate)}", fatos_ate, hoje) if fatos_ate else None}}
+
+
+# ---------------------------------------------------------------- gráficos
+def _grafico(eixo: list[str], series: list[dict], frase: str | None = None, **campos) -> dict:
+    """`publico`: dado de mercado, que o botão de esconder valores não esconde."""
+    return {"numeros": {}, "frase": frase, "nota": None, "publico": True, "eixo": eixo, "series": series, **campos}
+
+
+def _centavos(reais: float | None) -> int | None:
+    return None if reais is None else round(100 * reais)
+
+
+def grafico_preco(con_m, ticker: str, selo: dict | None, hoje: date) -> dict:
+    dias = precos.fechamentos(con_m, ticker, hoje)
+    if len(dias) < 2:
+        return _grafico([], [], "Ainda não há preços guardados deste papel para desenhar.")
+    series = [{"nome": "Preço", "cor": "c1", "estilo": "area", "valores": [_centavos(v) for _, v in dias]}]
+    justo = selo and selo["indicadores"]["preco_justo"]
+    if justo:
+        series.append({"nome": "Preço justo de hoje", "cor": "c3", "estilo": "tracejada", "valores": [_centavos(justo)] * len(dias)})
+    return _grafico([d for d, _ in dias], series, passo="dia", formato="cota")
+
+
+def grafico_dividendos(con_m, ticker: str, passo: str, hoje: date) -> dict:
+    pagos = indicadores.pagamentos(con_m, _papel(con_m, ticker), hoje)
+    if pagos is None:
+        return _grafico([], [], "Sem dado dos dividendos deste papel.")
+    linhas = pagos["meses" if passo == "mes" else "anos"]
+    if not any(v for _, v in linhas):
+        return _grafico([], [], "Não pagou nada nos últimos 12 meses." if passo == "mes" else f"Não pagou nada desde {linhas[0][0]}.")
+    nota = None if passo == "mes" else f"{linhas[-1][0]} vai até {data_br(pagos['ate'])}."
+    return _grafico([q for q, _ in linhas], [{"nome": "Pago por papel", "cor": "c2", "valores": [_centavos(v) for _, v in linhas]}],
+                    passo=passo, formato="cota", nota=nota)
+
+
+def grafico_resultado(con_m, ticker: str, conta: str, hoje: date) -> dict:
+    linhas = indicadores.historico(con_m, _papel(con_m, ticker), hoje)
+    nome, cor = ("Patrimônio", "c5") if conta == "patrimonio" else ("Lucro", "c1")
+    valores = [_centavos(x["patrimonio" if conta == "patrimonio" else "lucro"]) for x in linhas]
+    if all(v is None for v in valores):
+        return _grafico([], [], f"Sem dado de {nome.lower()} nos últimos 5 anos.")
+    faltam = [str(x["ano"]) for x, v in zip(linhas, valores) if v is None]
+    return _grafico([str(x["ano"]) for x in linhas], [{"nome": nome, "cor": cor, "valores": valores}], passo="ano",
+                    formato="grande", nota=f"Sem dado de {', '.join(faltam)}." if faltam else None)

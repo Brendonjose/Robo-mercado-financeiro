@@ -18,6 +18,9 @@ DIAS_COTACAO_VELHA = 10
 MINIMO_LANCADO = 0.80
 MINIMO_LANCADO_BDR = 0.60
 MAXIMO_CITADOS = 5
+# da simulação que a tela mostra
+TAXAS_PROJECAO = (0.08, 0.10, 0.12, 0.15)
+ANOS_PROJECAO = (2040, 2045)
 
 
 def um_ano_antes(hoje: date | str) -> str:
@@ -224,3 +227,26 @@ def projetar(valor: float, aporte: float, taxa_ano: float, anos: int, inflacao: 
     patrimonio = valor * cresce + aportes
     renda = patrimonio * metas["dividendo_mes"]
     return {"patrimonio": patrimonio, "renda_mes": renda, "renda_mes_hoje": renda / (1 + inflacao) ** anos}
+
+
+def projecoes(valor: int, aporte: int, hoje: date) -> list[dict]:
+    """A simulação para cada ano e rendimento da tela: [{"ano", "linhas": [{"taxa", ...projetar, em centavos}]}]."""
+    limites = carregar_limites()
+
+    def linha(taxa: float, anos: int) -> dict:
+        p = projetar(valor / 100, aporte / 100, taxa, anos, limites=limites)
+        return {"taxa": taxa} | {k: round(100 * v) for k, v in p.items()}
+    return [{"ano": ano, "linhas": [linha(t, ano - hoje.year) for t in TAXAS_PROJECAO]}
+            for ano in ANOS_PROJECAO if ano > hoje.year]
+
+
+def com_a_compra(con, ticker: str, preco: float | None, valor: int, hoje: date) -> dict:
+    """Quanto o papel pesa na carteira hoje e com uma compra de até `valor` (centavos) pelo `preco` (reais)."""
+    posicoes = carteira.calcular(con, ate=str(hoje)[:10])
+    tem = next((p for p in posicoes if p.ticker == ticker), None)
+    total, atual = sum(p.valor_atual for p in posicoes), tem.valor_atual if tem else 0
+    cotas = int(valor / round(100 * preco)) if preco and round(100 * preco) else 0
+    compra = cotas * round(100 * preco) if cotas else 0
+    return {"quantidade": tem.quantidade if tem else 0, "valor": atual, "cotas": cotas, "compra": compra,
+            "parte": atual / total if total else 0, "valor_depois": atual + compra,
+            "parte_depois": (atual + compra) / (total + compra) if total + compra else 0}

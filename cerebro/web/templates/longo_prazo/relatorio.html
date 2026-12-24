@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "_campos.html" as f with context %}
+{% import "longo_prazo/_pecas.html" as lp with context %}
+{% block titulo %}Relatório de {{ rel.mes|mes_longo }}{% endblock %}
+{% block conteudo %}
+{{ f.titulo('Relatório de ' ~ rel.mes|mes_longo, '/longo-prazo', 'Longo prazo', 'Como estava em ' ~ rel.feito_em|data ~ '. Os números não mudam depois.') }}
+<p class="acoes acoes-relatorio"><a class="botao" href="/longo-prazo/relatorio/{{ rel.mes }}/pdf">Baixar em PDF</a></p>
+<div class="grade">
+  {% call p.bloco('Metas', '', 'larga-7', 'metas') %}{% set m = rel.meta %}
+  <dl class="ficha-ativo">
+    <div><dt>Dividendos por mês</dt><dd>{{ m.dividendo or 'Sem dado' }}<small>Meta: {{ m.alvo_dividendo }} ao mês</small></dd></div>
+    <div><dt>Crescimento em 12 meses</dt><dd>{{ m.crescimento or 'Sem dado' }}<small>Meta: {{ m.faixa }} ao ano</small></dd></div>
+    <div><dt>Só do preço</dt><dd>{{ m.parte_preco or 'Sem dado' }}</dd></div>
+    <div><dt>Caiu na conta</dt><dd>{{ m.recebido or 'Sem dado' }}<small>ao mês, em média</small></dd></div>
+  </dl>
+  {% endcall %}
+  {% call p.bloco('Pedido', '', 'larga-5', 'pedido') %}
+  {% if rel.origem %}<p class="sub">{{ rel.origem }}</p>{% endif %}
+  {{ lp.pedido(rel) }}
+  {% if tem_selos %}<p class="nota">{{ rel.dentro_da_meta }}</p>{% endif %}
+  {% endcall %}
+  {% call p.bloco('Quem atendia ao pedido', '', 'larga-7 ao-alto', 'lista') %}{{ lp.lista(rel, decisao, 'relatorio') }}{{ lp.datado(datas.selos) }}{% endcall %}
+  {% call p.bloco('Sugestão de compra', '', 'larga-5 ao-alto', 'compras') %}{{ lp.compras(rel, decisao, 'relatorio') }}{% endcall %}
+  {% call p.bloco('Sua carteira', '', 'larga-12', 'carteira') %}{{ lp.carteira(rel) }}{% endcall %}
+</div>
+<div class="rodape-lp"><p>{{ aviso_fixo }}</p>{{ lp.fontes(rel) }}</div>
+{% endblock %}

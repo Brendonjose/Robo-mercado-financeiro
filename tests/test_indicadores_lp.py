@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from cerebro.longo_prazo import indicadores, mercado, universo
-from cerebro.longo_prazo.indicadores import bazin, calcular, graham, historico, media_dos_que_existem
+from cerebro.longo_prazo.indicadores import bazin, calcular, graham, historico, media_dos_que_existem, pagamentos
 from comum.config import PASTA_CONFIG, ErroConfiguracao
 
 HOJE = date(2026, 12, 23)
@@ -535,9 +535,24 @@ def test_historico_de_cinco_anos_com_buraco_sem_dado(con):
     dividendos(con, [("2024-05-10", 0.5), ("2024-08-10", 0.25), ("2026-05-10", 9.0)])
     linhas = historico(con, papel(), HOJE)
     assert [l["ano"] for l in linhas] == [2021, 2022, 2023, 2024, 2025]
-    assert linhas[3] == {"ano": 2024, "lucro": 100, "receita": 900, "roe": 0.1, "divida_ebitda": 2.0, "dividendo": 0.75}
-    assert linhas[4] == {"ano": 2025, "lucro": None, "receita": None, "roe": None, "divida_ebitda": None, "dividendo": 0}
+    assert linhas[3] == {"ano": 2024, "lucro": 100, "receita": 900, "patrimonio": 1000, "roe": 0.1,
+                         "divida_ebitda": 2.0, "dividendo": 0.75}
+    assert linhas[4] == {"ano": 2025, "lucro": None, "receita": None, "patrimonio": None, "roe": None,
+                         "divida_ebitda": None, "dividendo": 0}
     assert historico(con, papel("financeira"), HOJE)[3]["divida_ebitda"] is None
+
+
+def test_pagamentos_por_ano_e_por_mes(con):
+    dividendos(con, [("2021-03-01", 1.0), ("2025-05-01", 0.5), ("2025-05-20", 0.25), ("2026-01-10", 0.3)])
+    p = pagamentos(con, papel(), HOJE)
+    assert p["ate"] == HOJE.isoformat()
+    assert p["anos"] == [("2021", 1.0), ("2022", 0), ("2023", 0), ("2024", 0), ("2025", 0.75), ("2026", 0.3)]
+    assert len(p["meses"]) == 12 and p["meses"][-1][0] == HOJE.isoformat()[:7]
+    assert dict(p["meses"])["2026-01"] == 0.3 and dict(p["meses"])["2026-02"] == 0
+
+
+def test_pagamentos_sem_busca_nao_viram_zero(con):
+    assert pagamentos(con, papel(), HOJE) is None
 
 
 def test_historico_sem_busca_de_dividendos(con):

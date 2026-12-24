@@ -364,7 +364,25 @@ def historico(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict |
         r = anuais.get(ano)
         linhas.append({
             "ano": ano, "lucro": r and r["lucro"], "receita": r and r["receita"],
+            "patrimonio": r and r["patrimonio"],
             "roe": _dividir(r["lucro"], r["patrimonio"]) if r else None,
             "divida_ebitda": _dividir(_divida_liquida(r), _ebitda(r)) if r and papel.tipo == "comum" else None,
             "dividendo": pagamentos.no_ano(ano)})
     return linhas
+
+
+def pagamentos(con: sqlite3.Connection, papel: Papel, hoje: date, limites: dict | None = None) -> dict | None:
+    """Dividendo por papel: {"ate", "anos": 5 fechados e o atual, "meses": os 12 últimos}, em [(quando, reais)].
+
+    None = a busca não foi feita ou é velha demais. Zero só quando não pagou."""
+    limites = limites or carregar_limites()
+    d = _Dividendos(con, papel.ticker, hoje, limites["busca_dias_max"])
+    if not d.buscou:
+        return None
+
+    def somar(quando: str) -> float:
+        return sum(v for dia, v in d.pagos if dia.startswith(quando))
+    fim = 12 * d.ate.year + d.ate.month - 1
+    meses = [f"{m // 12}-{m % 12 + 1:02d}" for m in range(fim - 11, fim + 1)]
+    return {"ate": d.ate.isoformat(), "anos": [(str(a), somar(str(a))) for a in (*d.anos, d.ate.year)],
+            "meses": [(m, somar(m)) for m in meses]}

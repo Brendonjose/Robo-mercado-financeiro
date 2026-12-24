@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% import "_pecas.html" as p with context %}
+{% import "longo_prazo/_pecas.html" as lp with context %}
+{% block titulo %}{{ ticker }}{% endblock %}
+{% block cabeca %}<script defer src="{{ estatico('longo_prazo.js') }}"></script>{% endblock %}
+
+{% block topo %}
+<section class="topo topo-empresa" aria-label="{{ ticker }}">
+  <div class="largura">
+    <div class="topo-principal">
+      <p class="topo-voltar"><a href="/longo-prazo">Longo prazo</a></p>
+      <h1 class="empresa-nome">{{ ticker }}{% if nome %} <small>{{ nome }}</small>{% endif %}</h1>
+      {% if selo %}
+      <p class="topo-numero">{{ preco or 'Sem dado' }}</p>
+      <p class="topo-nota">{% if dia_preco %}Preço de {{ dia_preco|data }}{% endif %}{% if setor %}{{ ', setor ' if dia_preco else 'Setor ' }}{{ setor }}{% endif %}</p>
+      {% endif %}
+    </div>
+    <div class="topo-selo">
+      {% if selo %}{{ lp.selo(selo.nivel) }}<p>{{ frase }}</p>
+      {% else %}<p>Este papel está na sua carteira e ainda não tem selo.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% macro valor(v) %}{% if v is none %}<span class="sem-dado">Sem dado</span>{% else %}{{ v }}{% endif %}{% endmacro %}
+
+{% block conteudo %}
+{{ lp.busca() }}
+{% if listada %}<div class="decisao-solta"><p>Está no relatório de {{ decisao.mes|mes_longo }}. O que você decide?</p>{{ lp.decidir(ticker, decisao, 'empresa') }}</div>{% endif %}
+{% if selo and dificil %}<p class="lembrete lembrete-alto">{{ icone('alerta') }}<span>Pouco negociado: {{ volume }} por dia, menos que {{ volume_min }}. Pode ser difícil de vender quando você quiser.</span></p>{% endif %}
+<div class="grade">
+{% if selo %}
+  {% call p.bloco('Por que este selo', '', 'larga-12', 'regras') %}
+  {% if selo.alertas %}<ul class="alertas-selo">{% for a in selo.alertas %}<li class="lembrete">{{ icone('alerta') }}<span>{{ a }}</span></li>{% endfor %}</ul>{% endif %}
+  <table class="tabela regras"><thead><tr><th scope="col">Regra</th><th scope="col">Valor</th><th scope="col">Limite</th><th scope="col">Situação</th></tr></thead>
+    <tbody>{% for i in selo['itens'] %}{% set icone_, palavra = situacoes[i.situacao] %}
+    <tr data-regra><th scope="row"><b>{{ i.nome }}</b><small>{{ i.porque }}</small></th><td data-rotulo="Valor">{{ i.valor[:1]|upper }}{{ i.valor[1:] }}</td><td data-rotulo="Limite">{{ i.limite[:1]|upper }}{{ i.limite[1:] }}</td><td class="regra-situacao"><span class="situacao sit-{{ i.situacao }}">{{ icone(icone_) }}{{ palavra }}</span></td></tr>
+    {% endfor %}</tbody></table>
+  <h3>Histórico do selo</h3>
+  <div class="faixa-selo" aria-hidden="true">{% for x in periodos %}<i class="nivel-{{ x.nivel }}" style="flex-grow:{{ [x.dias, 1]|max }}"></i>{% endfor %}</div>
+  <ol class="periodos-selo">{% for x in periodos|reverse %}<li>{{ lp.selo(x.nivel) }}<span>{% if loop.first %}Desde {{ x.de|data }}{% else %}De {{ x.de|data }} a {{ x.ate|data }}{% endif %}</span></li>{% endfor %}</ol>
+  {{ lp.datado(datas.regras) }}
+  {% endcall %}
+
+  {% call p.bloco('Indicadores', '', 'larga-12', 'indicadores') %}
+  <div class="quadros">{% for q in quadros %}
+    <div><h3>{{ q.nome }}</h3><dl>{% for rotulo, v, explica in q['itens'] %}<div><dt>{{ rotulo }}</dt><dd>{{ valor(v) }}</dd>{% if explica %}<dd class="explica">{{ explica }}</dd>{% endif %}</div>{% endfor %}</dl></div>
+  {% endfor %}</div>
+  {% if historico %}
+  <div class="dois-lados graficos-dois">
+    <div><h3>Lucro por ano</h3>{{ p.grafico('barras', '/dados/longo-prazo/resultado/' ~ ticker ~ '?conta=lucro', 'grafico-lucro', 'Lucro dos últimos 5 anos', 220, fixo=true) }}</div>
+    <div><h3>Patrimônio por ano</h3>{{ p.grafico('barras', '/dados/longo-prazo/resultado/' ~ ticker ~ '?conta=patrimonio', 'grafico-patrimonio', 'Patrimônio dos últimos 5 anos', 220, fixo=true) }}</div>
+  </div>
+  <details class="dobra"><summary>Ver os 5 anos em tabela</summary><div class="tabela-rolagem"><table class="tabela"><thead><tr><th scope="col">Ano</th>{% for c in ('Receita', 'Lucro', 'Patrimônio', 'ROE', 'Dívida / EBITDA', 'Dividendo por papel') %}<th scope="col" class="num">{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for x in historico|reverse %}<tr><td>{{ x.ano }}</td>{% for v in (x.receita, x.lucro, x.patrimonio, x.roe, x.divida, x.dividendo) %}<td class="num">{{ valor(v) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+  {% endif %}
+  {{ lp.datado(datas.indicadores) }}
+  {% endcall %}
+
+  {% call p.bloco('Dividendos', '', 'larga-6', 'dividendos') %}
+  <p class="sub">{% if dy %}Pagou {{ dy }} nos últimos 12 meses, sobre o preço de hoje.{% else %}Sem dado do que pagou nos últimos 12 meses.{% endif %}</p>
+  {% if pagos %}<form class="filtros" data-filtros="#dividendos">{{ p.chips('passo', periodos_dividendo, 'ano', 'Por mês ou por ano') }}</form>{% endif %}
+  {{ p.grafico('barras', '/dados/longo-prazo/dividendos/' ~ ticker, 'grafico-dividendos', 'Dividendo pago por papel', 240) }}
+  {{ lp.datado(datas.dividendos) }}
+  {% endcall %}
+
+  {% call p.bloco('Preço justo', '', 'larga-6', 'justo') %}
+  {% if fii %}<p class="sub">Para fundo imobiliário, a conta de preço justo não se aplica: o que vale é o P/VP, nos indicadores.</p>
+  {% else %}
+  <p class="sub">{% if justo.frase %}{{ justo.frase }} {% endif %}É uma estimativa, não uma previsão.</p>
+  <dl class="justo">
+    <div><dt>Bazin<small>Pelo dividendo médio de 5 anos</small></dt><dd>{{ valor(justo.bazin) }}</dd></div>
+    <div><dt>Graham<small>Pelo lucro e pelo patrimônio</small></dt><dd>{{ valor(justo.graham) }}</dd></div>
+    <div class="justo-media"><dt>Média<small>A que conta para o selo</small></dt><dd>{{ valor(justo.media) }}</dd></div>
+  </dl>
+  {% endif %}
+  <h3>Preço em 12 meses</h3>
+  {{ p.grafico('linha', '/dados/longo-prazo/preco/' ~ ticker, 'grafico-preco', 'Preço de fechamento em 12 meses' ~ (' e o preço justo de hoje' if justo.media else ''), 240, fixo=true) }}
+  {{ lp.datado(datas.justo) }}
+  {% endcall %}
+
+  {% call p.bloco('Fatos relevantes', '', 'larga-7 ao-alto', 'fatos') %}
+  {% if fatos %}<ul class="acontecimentos">{% for x in fatos %}<li><time datetime="{{ x.data }}">{{ x.data|data }}</time>{% if x.link %}<a href="{{ x.link }}" rel="noopener noreferrer" target="_blank">{{ x.assunto }}<span class="so-leitor"> (abre o documento da CVM)</span></a>{% else %}<b>{{ x.assunto }}</b>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="frase">Nenhum fato relevante guardado{% if fii %}. Os avisos de fundos imobiliários ainda não são lidos{% endif %}.</p>{% endif %}
+  {{ lp.datado(datas.fatos) }}
+  {% endcall %}
+{% else %}
+  <section class="bloco larga-7"><h2>Ainda sem selo</h2><p class="sub">{{ sem_carga if not decisao.papeis else 'Este papel ainda não foi avaliado.' }}</p></section>
+{% endif %}
+
+  {% call p.bloco('Na sua carteira', '', 'larga-5 ao-alto', 'na-carteira') %}{% set c = carteira %}
+  {% if c.quantidade %}<p class="sub">Você tem {{ c.quantidade|cotas }} {{ c.unidade }}, que {{ 'valem' if c.quantidade != 1 else 'vale' }} {{ c.valor|dinheiro }}.</p>{% else %}<p class="sub">Você ainda não tem este papel.</p>{% endif %}
+  <dl class="dados">
+    <dt>Parte da carteira hoje</dt><dd>{{ c.texto_parte }}</dd>
+    {% if c.cotas %}<dt>Comprando {{ c.cotas }} por {{ c.compra|dinheiro }}</dt><dd>{{ c.texto_depois }}</dd>{% endif %}
+    <dt>Limite por ativo</dt><dd>{{ c.limite }}</dd>
+  </dl>
+  {% if c.ja_passa %}<p class="lembrete">{{ icone('alerta') }}<span>Este papel já passa do limite. Prefira outros nos próximos aportes.</span></p>
+  {% elif c.passa %}<p class="lembrete">{{ icone('alerta') }}<span>Com essa compra, o papel passaria do limite.</span></p>{% endif %}
+  <p class="nota">{% if c.cotas %}A conta usa o valor do seu pedido do mês, {{ c.valor_do_mes|dinheiro }}.{% elif selo and preco %}Com {{ c.valor_do_mes|dinheiro }}, o valor do seu pedido do mês, não dá para comprar uma unidade.{% else %}Sem preço, não dá para simular a compra.{% endif %}</p>
+  {% endcall %}
+</div>
+<div class="rodape-lp"><p>{{ aviso_fixo }}</p></div>
+{% endblock %}
