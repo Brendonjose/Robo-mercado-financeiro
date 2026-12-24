@@ -395,6 +395,15 @@ def test_primeiros_alterna_acao_e_fii_e_completa_com_o_outro_grupo():
     assert busca.primeiros(QUALQUER, []) == []
 
 
+def test_primeiros_so_alterna_dentro_do_mesmo_selo():
+    selos = [selo("AAAA3"), selo("BBBB3", "quase", 0.7), selo("CCCC3", "quase", 0.6), selo("DDDD3", "atencao", 0.5),
+             *(selo(f"FUN{c}11", tipo="fii") for c in "ABC"), selo("FUND11", "quase", 0.7, tipo="fii")]
+    passaram = busca.filtrar(QUALQUER, selos, VAZIA)
+    assert codigos(busca.primeiros(QUALQUER, passaram)) == [
+        "AAAA3", "FUNA11", "FUNB11", "FUNC11", "BBBB3", "FUND11", "CCCC3", "DDDD3"]
+    assert codigos(busca.primeiros(QUALQUER, passaram, n=4)) == ["AAAA3", "FUNA11", "FUNB11", "FUNC11"]
+
+
 def test_contar():
     selos = [selo("AAAA3"), selo("BBBB3", "quase"), selo("FUNA11", tipo="fii")]
     assert busca.contar(selos) == {"total": 3, "aprovadas": 2}

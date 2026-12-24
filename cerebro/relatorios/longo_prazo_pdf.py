@@ -89,7 +89,7 @@ def _compras(pdf: _Pdf, rel: dict) -> None:
         pdf.paragrafo(c["motivo"])
         if ia.get(c["ticker"]):
             _texto_da_ia(pdf, ia[c["ticker"]])
-    pdf.paragrafo(textos.POR_QUE_DIFERE)
+    pdf.paragrafo(textos.por_que_difere(rel["objetivo"]))
     pdf.paragrafo("O robô não compra nada. Depois de comprar na corretora, lance no Telegram com a quantidade e o preço que "
                   f"pagou, por exemplo: {textos.como_lancar(rel['compras'][0])}")
 
@@ -113,7 +113,7 @@ def _empresas(pdf: _Pdf, rel: dict) -> None:
         return
     if passaram:
         _secao(pdf, "Quem atende ao pedido", f"{textos.contagem(rel['total'], rel.get('aprovadas'))}. Na ordem do selo e depois da nota"
-                f"{', alternando ação e FII' if rel['objetivo']['tipo'] == 'ambos' else ''}. Dividendo e ROE são por ano.", 30)
+                f"{'; no mesmo selo, ação e FII alternados' if rel['objetivo']['tipo'] == 'ambos' else ''}. Dividendo e ROE são por ano.", 30)
     else:
         _secao(pdf, "Os mais próximos do pedido", "Ninguém atende a tudo. Embaixo de cada um, o que faltou.", 30)
     colunas = [("Ativo", 84, False), ("Dividendo", 25, True), ("P/L", 18, True), ("ROE", 21, True), ("Preço", 32, True)]

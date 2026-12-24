@@ -48,7 +48,7 @@ def test_pdf_mostra_contagem_ressalva_e_por_que_a_sugestao_difere(con, con_m, se
     rel = ciclo.montar_relatorio(con, con_m, date(2027, 1, 20))
     texto, _ = _texto(rel)
     assert "4 com selo Aprovada, de 5 que cabem no pedido" in texto
-    assert CAI in texto and textos.POR_QUE_DIFERE in texto
+    assert CAI in texto and textos.por_que_difere(rel["objetivo"]) in texto and "alterna ações" in texto
     velho = {k: v for k, v in rel.items() if k not in ("aprovadas", "ressalvas")}
     assert "5 cabem no pedido" in _texto(velho)[0]
 

@@ -200,12 +200,16 @@ def filtrar(o: Objetivo, selos: list[dict], analise: dict | None, limites: dict 
 
 
 def primeiros(o: Objetivo, passaram: list[dict], n: int = 10) -> list[dict]:
-    """Os `n` primeiros da lista. Pedido com os dois tipos: uma ação, um FII, uma ação..., cada grupo na ordem que
-    já tinha. Sem isso os FIIs, que pagam mais dividendo, tomam a lista toda. Quando um grupo acaba, segue o outro."""
+    """Os `n` primeiros da lista. Pedido com os dois tipos: dentro de cada selo, uma ação, um FII, uma ação..., cada
+    grupo na ordem que já tinha. Sem isso os FIIs, que pagam mais dividendo, tomam a lista toda. Quando um grupo acaba,
+    segue o outro. O selo vem antes: nenhum "Quase lá" passa na frente de um Aprovada."""
     if o.tipo != "ambos":
         return passaram[:n]
-    acoes, fiis = ([s for s in passaram if (s["tipo"] == "fii") == fii] for fii in (False, True))
-    return [s for par in zip_longest(acoes, fiis) for s in par if s is not None][:n]
+    lista = []
+    for nivel in NIVEIS:
+        acoes, fiis = ([s for s in passaram if s["nivel"] == nivel and (s["tipo"] == "fii") == fii] for fii in (False, True))
+        lista += [s for par in zip_longest(acoes, fiis) for s in par if s is not None]
+    return lista[:n]
 
 
 def contar(passaram: list[dict]) -> dict:

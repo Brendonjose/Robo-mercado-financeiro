@@ -503,13 +503,17 @@ def test_lista_alterna_acao_e_fii_e_a_sugerida_de_fora_mantem_os_botoes(con, con
     assert [s["tipo"] == "fii" for s in rel["lista"]] == [False, True] * 5
     assert [c["ticker"] for c in rel["compras"]] == ["BARA3"] and "BARA3" not in [s["ticker"] for s in rel["lista"]]
     assert rel["papeis"][-1] == "BARA3" and len(rel["papeis"]) == 11
-    assert "BARA3: comprar" in str(textos.botoes_decisao(rel)) and textos.POR_QUE_DIFERE in texto
+    assert "BARA3: comprar" in str(textos.botoes_decisao(rel)) and "podem não ser as primeiras" in texto
+    assert "No mesmo selo, a lista alterna ações e fundos imobiliários." in texto
     assert texto.count("pagamento só") == 1                         # a ressalva da compra sai uma vez
 
 
 def test_por_que_difere_so_com_compra(con, con_m, selos):
     selos[:] = [selo("CARA3", "quase", 0.7)]
-    assert textos.POR_QUE_DIFERE not in _relatorio(con, con_m)[1]
+    assert "podem não ser as primeiras" not in _relatorio(con, con_m)[1]
+    selos[:] = [selo("AAAA3")]
+    texto = _relatorio(con, con_m, replace(JANEIRO, tipo="acoes"))[1]
+    assert "podem não ser as primeiras" in texto and "alterna" not in texto         # só um tipo: nada a alternar
 
 
 def test_ressalva_do_dividendo_ao_lado_de_quem_esta_na_lista(con, con_m, selos):

@@ -225,7 +225,7 @@ def test_pedido_impossivel_mostra_os_mais_proximos():
     r = tocar(r, "tanto faz")
     r = cmd.responder_texto("2")
     r = tocar(tocar(r, "tanto faz"), "tanto faz")
-    assert "nenhum passa" in r.texto.lower() and "você pediu no máximo 2" in r.texto
+    assert "Hoje nenhum ativo passa nesse pedido." in r.texto and "você pediu no máximo 2" in r.texto
     assert dado(r, "Afrouxar") and dado(r, "Manter") and dado(r, "Refazer") and "Confirmar" not in str(r.botoes)
 
 
@@ -342,12 +342,18 @@ def test_resumo_longoprazo(con):  # noqa: F811
     assert texto.index("BBAS3") < texto.index("FUNA11") < texto.index("TAEE11")        # a mesma ordem do relatório
 
 
+def test_longoprazo_sem_ninguem_no_pedido(con):  # noqa: F811
+    objetivo.gravar(con, replace(JANEIRO, tipo="acoes", pl_max=2.0))
+    texto = cmd.texto_resumo()
+    assert "🏢 Hoje nenhum ativo passa nesse pedido." in texto and "de 0" not in texto
+
+
 def test_ressalva_do_dividendo_na_conversa(selos):  # noqa: F811
     selos[:] = [selo("PLAN3", dy=0.1128, dy_12m_em_30_dias=0.0, maior_pagamento_12m=1.0)]
     assert "⚠️ Dividendo cai de 11,28% para 0%" in cmd.texto_resumo()
     ate("pl")
     r = tocar(tocar(cmd.responder_texto("2"), "tanto faz"), "tanto faz")
-    assert "nenhum passa" in r.texto.lower() and "⚠️ Dividendo cai de 11,28% para 0%" in r.texto
+    assert "Hoje nenhum ativo passa nesse pedido." in r.texto and "⚠️ Dividendo cai de 11,28% para 0%" in r.texto
 
 
 # ---------- no bot: só o chat autorizado ----------

@@ -246,7 +246,7 @@ def _resumo_do_pedido(c: Conversa, dados: _Dados) -> str:
     if passaram:
         linhas.append(f"Hoje: {textos.contagem(**busca.contar(passaram))}.")
     elif dados.selos:
-        linhas.append("Hoje nenhum passa.")
+        linhas.append(textos.NINGUEM_PASSA)
         proximos = busca.mais_proximos(o, dados.selos, ciclo.MAX_PROXIMOS, dados.analise)
         linhas += ["Os mais próximos:"] if proximos else []
         linhas += [f"• {s['ticker']}: {'; '.join(s['faltou'])}{textos.ressalva_curta(busca.ressalva_dividendo(s, limites))}"
@@ -570,7 +570,8 @@ def texto_resumo() -> str:
         linhas += filter(None, [textos.origem_do_pedido(vars(o))])
         linhas += ["", "🏁 Metas", *(f"{nome}: {atual} (meta {meta})" for nome, atual, meta in
                                      textos.linhas_das_metas(metas.medir(con, _agora().date()), limites["metas"]))]
-        linhas += ["", f"🏢 Hoje: {textos.contagem(**busca.contar(passaram))}" if dados.selos else "🏢 Ainda sem dados do mercado."]
+        hoje = f"Hoje: {textos.contagem(**busca.contar(passaram))}" if passaram else textos.NINGUEM_PASSA
+        linhas += ["", f"🏢 {hoje if dados.selos else 'Ainda sem dados do mercado.'}"]
         linhas += [f"{textos.ICONES[s['nivel']]} {s['ticker']}, {regras.NOME_NIVEL[s['nivel']]}"
                    + textos.ressalva_curta(busca.ressalva_dividendo(s, limites))
                    for s in busca.primeiros(o, passaram, ciclo.MAX_LISTA)]

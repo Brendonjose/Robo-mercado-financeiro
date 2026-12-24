@@ -22,6 +22,12 @@ DECISOES = {"comprar": "Vou comprar", "nao_quero": "Não quero", "acompanhar": "
 
 POR_QUE_DIFERE = ("As sugestões podem não ser as primeiras da lista: a lista segue o selo e a nota, e a sugestão escolhe o que "
                   "ajuda a sua carteira e cabe no valor do mês.")
+NINGUEM_PASSA = "Hoje nenhum ativo passa nesse pedido."
+
+
+def por_que_difere(o: dict) -> str:
+    alterna = " No mesmo selo, a lista alterna ações e fundos imobiliários." if o["tipo"] == "ambos" else ""
+    return POR_QUE_DIFERE + alterna
 
 
 def contagem(total: int, aprovadas: int | None) -> str:
@@ -135,7 +141,7 @@ def _cabeca(rel: dict, n: int) -> list[str]:
         if ia.get(c["ticker"]):
             linhas.append(f"  🤖 Texto escrito por IA: {_cortar(ia[c['ticker']], n)}")
     total = sum(c["total"] for c in rel["compras"])
-    return [*linhas, f"Total: {brl(total)} de {brl(o['valor'])}.", POR_QUE_DIFERE,
+    return [*linhas, f"Total: {brl(total)} de {brl(o['valor'])}.", por_que_difere(o),
             f"Depois de comprar na corretora, lance com {como_lancar(rel['compras'][0])}"]
 
 
