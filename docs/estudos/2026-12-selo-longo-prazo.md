@@ -1,6 +1,7 @@
 # O selo do robô de longo prazo teria ajudado? Teste com dados antigos
 
-**Situação:** protocolo escrito em 24/12/2026, **antes de calcular qualquer rendimento**. Os resultados entram depois, no fim deste arquivo.
+**Situação:** protocolo escrito em 24/12/2026, **antes de calcular qualquer rendimento**. Os resultados do período aberto estão na
+seção 10. O cofre continua fechado.
 O que já tinha sido visto quando ele foi escrito: só quantos papéis e documentos existem em cada fonte. Nenhum retorno.
 
 ## 1. A pergunta
@@ -137,3 +138,108 @@ Principal; data da primeira versão do balanço; pessimista 1; pessimista 1 e 2 
 
 Depois da revisão do período aberto, com o Brendon, uma vez só: as mesmas contas, com o mesmo código e os mesmos limites, de janeiro/2023 em
 diante, mais o teste H2 com os prazos que cabem. Nada do que está acima muda entre uma coisa e outra.
+
+## 10. Resultado do período aberto (até 31/12/2022)
+
+### Em uma frase
+
+**Sem prova.** Nesses dez anos e nove meses a carteira do selo rendeu mais do que as comparações, mas não o bastante para descartar a sorte, pelo
+critério escrito antes de fazer a conta: ficou acima de 91% dos sorteios (precisava de 95%), e a faixa da diferença para "partes iguais" inclui o zero.
+
+### Carteira de R$ 500 por mês, abril/2012 a dezembro/2022 (R$ 64.500 aplicados)
+
+| | Rendimento ao ano | Patrimônio final | Pior queda | Selo a mais, por ano (faixa de 90%) |
+|---|---|---|---|---|
+| **Selo** | **12,5%** | R$ 148.660 | -45% | |
+| Partes iguais | 8,5% | R$ 117.361 | -49% | +3,6 pontos (-3,3 a +11,1) |
+| Sorteio (meio; de 5% a 95%) | 8,0% (2,7% a 13,8%) | R$ 114.041 | -51% | acima de 91% dos sorteios |
+| Ibovespa | 5,9% | R$ 102.261 | -47% | +6,3 (0,0 a +13,0) |
+| CDI, sem imposto | 8,5% | R$ 100.285 | 0% | +3,7 (-6,6 a +15,1) |
+
+### Os tratamentos do protocolo
+
+| Tratamento | Selo ao ano | Partes iguais | Diferença (faixa de 90%) | Acima de quantos sorteios |
+|---|---|---|---|---|
+| Principal, desde abril/2012 | 12,5% | 8,5% | +3,6 (-3,3 a +11,1) | 91% |
+| Só com balanço da CVM, desde abril/2014 | 14,6% | 11,4% | +2,8 (-5,5 a +12,4) | 86% |
+| Data da primeira versão do balanço (vaza futuro) | 12,8% | 8,5% | +3,9 (-3,1 a +11,4) | 92% |
+| Pessimista 1: quem sai da bolsa perde mais 30% | 11,9% | 7,5% | +4,0 (-3,1 a +11,6) | 92% |
+| Pessimista 1 e 2: papel sem dado neste estudo vira 🟢 | 9,8% | 7,5% | +2,1 (-5,2 a +10,0) | 84% |
+| Dinheiro parado sem render | 12,4% | 8,5% | +3,5 (-3,4 a +10,8) | não sorteado |
+
+Nenhum tratamento chega a "ajudou", e nenhum chega a "não ajudou". Os balanços corrigidos pesam pouco: 0,3 ponto por ano.
+
+### Rendimento depois do selo (H2)
+
+Quanto cada nível rendeu a mais, em pontos, do que a média de todos os papéis de boa negociação do mesmo mês (faixa de 90%).
+
+| Nível | 12 meses | 24 meses | 36 meses |
+|---|---|---|---|
+| 🟢 Aprovada | **+5,5** (+0,6 a +10,3) | +8,9 (-2,2 a +20,2) | +17,1 (-8,4 a +42,5) |
+| Quase | -3,1 (-7,6 a +1,3) | -7,6 (-16,1 a +0,7) | -15,6 (-30,2 a -1,3) |
+| Atenção | +2,3 (+0,6 a +4,1) | +3,8 (-0,5 a +9,0) | +11,0 (-1,8 a +25,8) |
+| Fora | -1,6 (-4,9 a +1,8) | -1,7 (-5,3 a +1,9) | -7,5 (-10,5 a -4,6) |
+| Sem dados | +9,0 (-2,0 a +19,8) | +22,8 (-2,4 a +47,4) | +47,1 (-5,6 a +104,0) |
+
+- O 🟢 foi o melhor dos níveis com dado, e em 12 meses a diferença passa do zero por pouco. São 15 faixas nesta tabela: uma ou outra passaria por sorte.
+- **A escada não é uma escada.** "Quase" foi pior do que "Atenção". Os níveis abaixo de 🟢 não ordenam o rendimento.
+- "Sem dados" é puxado por poucas empresas novas que subiram muito. As faixas de 36 meses vêm de menos de 3 períodos independentes: são só indicação.
+
+### Dividendos (H3) e metas (H4)
+
+- **O 🟢 continuou pagando melhor.** Nos 12 meses seguintes, 58% dos 🟢 mantiveram pelo menos 80% do dividendo. Entre os que também pagavam 6% ou mais
+  e não eram 🟢, foram 38%. Diferença de 21 pontos (12 a 30). Pagaram 7,5% ao ano contra 6,5% (diferença de 0,9 ponto; 0,2 a 1,6). É o resultado mais firme do estudo.
+  Mesmo assim, 4 em cada 10 🟢 cortaram mais de um quinto do dividendo.
+- **Meta de 0,8% ao mês: não.** O normal foi 0,58% ao mês; a meta só foi atingida em 8% dos meses.
+- **Meta de 8% a 15% ao ano: na média sim, ano a ano não.** Em 44% dos meses o ganho de 12 meses estava abaixo de 8%, em 14% dentro da faixa e em 43% acima.
+- **"Espere" nunca saiu** (0 de 129 meses). Sempre havia algum 🟢 (7 num mês comum). O selo não protegeu das quedas: a pior foi de 45%, de setembro/2014 a janeiro/2016.
+- O ganho é concentrado: FESA4, CPLE3 e CGAS5 deram perto de 40% dele. Com três nomes pesando tanto, a sorte tem espaço.
+
+### Exploratório: selo parcial, janeiro/2001 a dezembro/2022
+
+Só as duas regras de dividendo. **Não é o selo do robô e não muda a conclusão.**
+
+| | Ao ano | Pior queda | Selo parcial a mais (faixa de 90%) |
+|---|---|---|---|
+| Selo parcial | 17,6% | -55% | |
+| Partes iguais | 13,4% | -57% | +3,6 (+0,4 a +7,2) |
+| Ibovespa | 8,7% | -60% | +8,1 (+3,5 a +12,9) |
+| CDI | 11,6% | 0% | +5,3 (-3,3 a +14,8) |
+
+Ficou acima de 99% dos sorteios. Em 22 anos, comprar quem paga dividendo com constância foi melhor do que comprar qualquer papel. Cuidados: os dados de antes de
+2010 são piores (muitos grupamentos de 1.000 para 1 tiveram de ser deduzidos do preço), e dois erros desses (ELPL4 e TOYB) só foram achados **depois** da primeira
+conta, que dava 21,4% ao ano para o selo parcial e 20,9% para partes iguais. A correção foi feita porque os saltos eram falsos, e muda a leitura.
+
+### Exploratório: FIIs
+
+**Não dá para concluir nada.** Até o meio de 2021 havia de 0 a 7 FIIs 🟢 por mês (11 em março/2020), e em 2018 só 10 a 14 tinham boa negociação. Em 12 meses, os 127 casos de 🟢 (em 29 meses)
+renderam 1,4 ponto a menos que a média (-4,5 a +2,5). Para 24 e 36 meses não há dois períodos independentes.
+
+## 11. Problemas de dados e o tamanho deles
+
+| Problema | Tamanho | O que foi feito |
+|---|---|---|
+| O arquivo da CVM só guarda os números da última versão | 21% dos balanços anuais e 11% dos trimestrais têm correção posterior | Vale só depois da correção. Efeito medido: 0,3 ponto por ano |
+| Ações em recuperação judicial fora do arquivo de preços | 37 dos 388 papéis avaliados passaram por essa lista | Baixados à parte, só para o valor da carteira |
+| Yahoo não conhece empresa que saiu da bolsa | 128 dos 388 papéis | Lista oficial da B3 |
+| Sem nenhuma fonte de dividendos | 16 papéis, 2% dos casos. Vários de fato nunca pagaram | Ficam "sem dado"; o pessimista 2 os põe como 🟢 |
+| Sem ligação com a CVM | nenhum, depois de 28 códigos ligados à mão pelo nome | |
+| Desdobramentos que nenhuma fonte traz | cerca de 40, conferidos no preço | Lista em `base.py`. Um erro ali muda o papel, não a regra |
+| Dividendos de FII no Yahoo | faltam de dezembro/2017 a março/2022 | Informe mensal da CVM |
+
+Não corrigido: imposto de 15% sobre juros sobre capital próprio, imposto do CDI, ações em tesouraria e a composição de algumas units antigas.
+
+## 12. O que dá e o que não dá para concluir
+
+- **Dá para dizer:** o selo escolheu pagadores de dividendo mais firmes; não há sinal de que tenha atrapalhado; ele não protege de queda da bolsa nem entrega 0,8% ao mês.
+- **Não dá para dizer** que ele rende mais do que comprar um pouco de tudo. Com 129 meses, a incerteza é de uns 7 pontos por ano para cada lado: este teste só enxergaria uma
+  vantagem desse tamanho para cima. A que apareceu foi de 3,6.
+- **As regras foram escritas em 2026**, por quem já sabia que pagar dividendo e ter lucro firme tinha dado certo no Brasil. Isso favorece o selo em qualquer teste com o passado.
+- **O cofre sozinho também não vai provar.** São 4 anos: a faixa será mais larga ainda. Ele pode desmentir (se o selo perder feio) ou manter a dúvida.
+
+## 13. O que abrir o cofre vai rodar
+
+1. `montar --ate <último dia> --abrir-cofre`, para as três partes, e a conferência dos saltos de preço de 2023 em diante **antes** de olhar qualquer selo.
+2. `medir --ate <último dia> --abrir-cofre`: as mesmas tabelas das seções 10 e 11, com compras de janeiro/2023 em diante, carteira começando do zero, e o mesmo critério da seção 1.
+
+O caminho do cofre ainda não foi executado com dados de verdade, de propósito.

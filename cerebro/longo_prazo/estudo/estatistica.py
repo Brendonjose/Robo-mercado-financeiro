@@ -48,9 +48,12 @@ def _blocos(n: int, bloco: int, sorteios: int, semente: int) -> np.ndarray:
 
 
 def intervalo_da_media(serie: np.ndarray, bloco: int, sorteios: int = SORTEIOS, semente: int = 1) -> tuple[float, float]:
-    """Faixa de 90% da média. `serie`: um valor por mês, na ordem; NaN = mês sem medida."""
+    """Faixa de 90% da média. `serie`: um valor por mês, na ordem; NaN = mês sem medida.
+    Com menos de 2 blocos não há o que sortear: devolve NaN em vez de uma faixa falsa."""
     serie = np.asarray(serie, float)
-    medias = np.nanmean(serie[_blocos(len(serie), min(bloco, len(serie)), sorteios, semente)], axis=1)
+    if len(serie) < 2 * bloco:
+        return float("nan"), float("nan")
+    medias = np.nanmean(serie[_blocos(len(serie), bloco, sorteios, semente)], axis=1)
     fora = (1 - CONFIANCA) / 2
     return tuple(float(x) for x in np.nanquantile(medias, [fora, 1 - fora]))
 

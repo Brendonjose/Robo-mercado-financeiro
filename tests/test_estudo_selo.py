@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cerebro.longo_prazo.estudo import base, cofre, estatistica, mercado_total, prazo, simular
+from cerebro.longo_prazo.estudo import base, cofre, estatistica, mercado_total, prazo, rodar, simular
 from cerebro.longo_prazo.estudo.momento import Historico, Opcoes
 from cerebro.longo_prazo.selo import carregar_limites
 
@@ -240,6 +240,10 @@ def test_faixa_da_media_cobre_a_verdade():
     assert 45 <= dentro <= 60
 
 
+def test_sem_dois_blocos_nao_ha_faixa():
+    assert np.isnan(estatistica.intervalo_da_media(np.ones(23), 12)).all()
+
+
 # ---------- leitura ----------
 
 def test_capital_vale_o_aprovado_ate_o_dia():
@@ -261,3 +265,33 @@ def test_desdobramento_grande_precisa_do_salto_no_preco():
 def test_yahoo_volta_para_a_quantidade_da_epoca():
     assert base._na_quantidade_da_epoca([("2017-01-10", 0.5), ("2019-01-10", 0.5)], [("2018-01-01", 2.0)]) == {
         "2017-01-10": 1.0, "2019-01-10": 0.5}
+
+
+def test_grupamento_antigo_aparece_no_preco_e_na_quantidade():
+    dias = pregoes(date(2005, 1, 3), date(2005, 4, 29))
+    corte = date(2005, 3, 1)
+    df = pd.DataFrame({"data": pd.to_datetime(dias), "fechamento": [0.02 if d < corte else 20.4 for d in dias],
+                       "quantidade": [1e9 if d < corte else 1e6 for d in dias]})
+    assert base.desdobramentos_antigos(df, []) == [("2005-03-01", 1 / 1000, "preco")]
+    assert base.desdobramentos_antigos(df, [("2005-03-02", 0.001, "b3")]) == []
+    assert base.desdobramentos_antigos(df.assign(quantidade=1e6), []) == []      # subiu de verdade
+
+
+def test_acoes_recebidas_em_cisao_entram_em_dinheiro_e_nao_como_dividendo(tmp_path):
+    dias = pregoes(date(2018, 1, 2), date(2018, 6, 29))
+    caminho = banco(tmp_path / "t.db")
+    with sqlite3.connect(caminho) as con:
+        con.execute("INSERT INTO em_acoes VALUES ('ABCD3', '2018-03-01', 'WXYZ3', 0.5, 'CIS RED CAP')")
+    tab = mercado_total.montar(caminho, tabela_de_precos({t: {d: 10.0 for d in dias} for t in ("ABCD3", "WXYZ3")}),
+                               cofre.ABERTO_ATE)
+    assert tab.pago[:, tab.ativos["ABCD3"]].sum() == pytest.approx(5)
+    assert tab.dividendo.sum() == 0
+
+
+def test_selo_parcial_so_olha_os_dividendos():
+    def selo(constancia: str, alertas=()) -> dict:
+        itens = [{"chave": "dividendos", "situacao": "passou"}, {"chave": "constancia", "situacao": constancia},
+                 {"chave": "lucro", "situacao": "reprovou"}]
+        return _selo("ABCD3", None, "fora") | {"itens": itens, "alertas": list(alertas)}
+    niveis = [s["nivel"] for s in rodar.so_dividendos([[selo("passou"), selo("reprovou"), selo("passou", ["x"])]])[0]]
+    assert niveis == ["aprovada", "fora", "fora"]

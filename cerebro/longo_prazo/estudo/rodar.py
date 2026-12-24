@@ -69,6 +69,7 @@ class Parte:
         df = base.ler_precos(p.precos, p.ate)
         if self.nome == "parcial":
             velhos = base.ler_precos(p.baixado / "acoes_antigas", p.ate)
+            velhos = velhos[(velhos["ticker"] != "ELPL4") | (velhos["data"] > "2006-12-31")]    # ver montar_parcial
             df = pd.concat([velhos[velhos["data"] >= "1998-03-16"], df], ignore_index=True)
         return df
 

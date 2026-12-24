@@ -22,7 +22,7 @@ import sqlite3
 import zipfile
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 
@@ -86,6 +86,7 @@ DESDOBRAMENTOS_A_MAO = {
     "RANI3": [("2012-04-20", 20)], "RLOG3": [("2016-06-10", 0.25)], "RNEW11": [("2018-11-22", 0.1)],
     "SGPS3": [("2015-10-22", 0.25)], "SQIA3": [("2019-10-01", 4)], "TELB4": [("2011-01-24", 0.0001)],
     "TERI3": [("2015-11-26", 0.02)], "TESA3": [("2013-05-16", 0.1), ("2015-10-21", 1 / 30)],
+    "TOYB3": [("2015-08-27", 1 / 250_000)], "TOYB4": [("2015-08-26", 1 / 250_000)],
     "UGPA3": [("2011-08-05", 4)], "UGPA4": [("2011-02-17", 4)]}
 
 # Reorganizações em que o dono recebeu papéis que a lista não avalia: em dinheiro, por ação, igual à queda do dia.
@@ -469,7 +470,10 @@ def montar_parcial(destino: Path, baixado: Path, precos: Path, ate: date, abrir_
     destino.unlink(missing_ok=True)
     con = sqlite3.connect(destino)
     con.executescript(TABELAS)
-    df = pd.concat([ler_precos(baixado / "acoes_antigas", ate, COLUNAS),
+    velhos = ler_precos(baixado / "acoes_antigas", ate, COLUNAS)
+    # a ELPL4 de até 2006 virou outra classe; o código voltou em 2010, com a empresa já grupada em 250 para 1
+    velhos = velhos[(velhos["ticker"] != "ELPL4") | (velhos["data"] > "2006-12-31")]
+    df = pd.concat([velhos,
                     ler_precos_todos(precos, baixado / "b3_especial", ate, COLUNAS)], ignore_index=True)
     baixados = Baixados(baixado, desde="1995-01-01")
     for _ in _guardar_papeis(con, df[df["data"] >= "1998-03-16"], baixados,
