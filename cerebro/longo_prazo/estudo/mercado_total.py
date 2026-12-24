@@ -55,7 +55,6 @@ def montar(banco: Path, precos: pd.DataFrame, ate: date, abrir_cofre: bool = Fal
     for ativo, dia, f in con.execute("SELECT ativo, data, fator FROM desdobramentos"):
         if ativo in colunas:
             fator[dias.searchsorted(pd.Timestamp(dia)):, colunas[ativo]] *= f
-    cheio = preco.ffill().to_numpy()
 
     def receber(ativo: str, dia: str, valor: float, onde: np.ndarray = pago) -> None:
         n = dias.searchsorted(pd.Timestamp(dia))
@@ -76,7 +75,7 @@ def montar(banco: Path, precos: pd.DataFrame, ate: date, abrir_cofre: bool = Fal
             receber(ativo, dia, por_papel * valor)
         else:
             sem_preco.add((ativo, dia))
-    unidade = cheio * fator
+    unidade = (preco * fator).ffill().to_numpy()        # sem negócio, vale a última unidade, não o último preço
     for ativo, dia in sem_preco:            # por último: a queda já sem o que foi pago no mesmo dia
         n, j = dias.searchsorted(pd.Timestamp(dia)), colunas.get(ativo)
         if j is None or not primeiro[j] < n < len(dias):
@@ -87,7 +86,7 @@ def montar(banco: Path, precos: pd.DataFrame, ate: date, abrir_cofre: bool = Fal
     con.close()
     ultimo = np.array([np.flatnonzero(c)[-1] for c in preco.notna().to_numpy().T])
     limite = dias.searchsorted(dias[-1] - timedelta(days=DIAS_SEM_NEGOCIO))
-    return Tabelas([d.date() for d in dias], colunas, cheio * fator, medio.to_numpy() * fator, pago, dividendo, fator,
+    return Tabelas([d.date() for d in dias], colunas, unidade, medio.to_numpy() * fator, pago, dividendo, fator,
                    np.where(ultimo < limite, ultimo, -1))
 
 

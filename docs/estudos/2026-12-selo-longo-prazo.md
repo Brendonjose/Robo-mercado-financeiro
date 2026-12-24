@@ -321,19 +321,32 @@ Todos os números que mudaram, um a um: `2026-12-selo-antes-e-depois.csv`, nesta
 - **Recebido em papel fora da base:** CREM3 (2016), TMAR (2012) e outras no aberto; PCAR3 (2023) e OPCT3 (2026) depois.
 - **Desdobramentos:** 3 acertados no aberto (ATOM3 e ADHM3, pelo número de ações na CVM); um falso evitado (RPMG4). A composição das units IGTI11 e BMGB11 foi preenchida.
 
-**Saltos depois de 2022.** O programa `saltos.py` aponta 358 saltos acima de 35% nas ações (e 3 a mais na parte parcial), só com papel, dia e fator:
-- 27 têm evento anotado perto do dia. Dez eventos foram postos à mão (AMER3, AZUL3, BRPR3 duas vezes, JFEN3, LIQO3, NGRD3, PDGR3 duas vezes, SEQL3), pela lista da B3, pelo
-  Yahoo ou pelo número de ações na CVM.
+**Saltos depois de 2022.** O programa `saltos.py` aponta 356 saltos acima de 35% nas ações (e 3 a mais na parte parcial), só com papel, dia e fator:
+- 28 têm evento anotado perto do dia. Doze eventos foram postos à mão (AMER3, AZUL3, BRPR3 duas vezes, JFEN3, LIQO3, NGRD3, NUTR3, PDGR3 duas vezes, SEQL3 e SGPS3), pela lista da
+  B3, pelo Yahoo, pelo número de ações na CVM ou pelo comunicado da empresa.
 - 81 são do mesmo dia, 26/10/2026, em que o próprio Ibovespa também saltou. Quatro desdobramentos falsos desse dia foram tirados.
-- 250 não têm evento nas listas da B3 e do Yahoo, e ficam como alta ou queda de verdade. Em 56 deles o fator parecia redondo: comparei com o número de ações na CVM, e nenhum
-  mostrou desdobramento que faltasse. Em 13 desses 56 a CVM ainda não tinha a contagem de depois; os outros 194 não foram conferidos um a um.
+- 247 não têm evento, e ficam como alta ou queda de verdade.
+
+**Segunda conferência, de todos os saltos sem evento** (última rodada, em 24/12/2026, pedida pela revisão). Comparei o número de ações na CVM antes e depois, tirando os eventos já
+anotados, e procurei grupamento, desdobramento e bonificação no índice de comunicados da CVM (IPE) de todas as empresas da base:
+- **Faltavam dois eventos, agora anotados.** SGPS3: grupamento de 5 por 1 em 02/07/2024 (comunicado da empresa de 29/05/2024, e 50 milhões de ações viraram 10 milhões). NUTR3:
+  desdobramento de 1 por 100 em 02/05/2023 (proposta da empresa, lista da B3 e CVM). A lista da B3 mostrou ainda um grupamento da NUTR3 de 100 por 1 em 21/08/2015, dentro do período aberto.
+- **AZEV3 em 03/02/2025 não é evento.** O número de ações triplicou porque a empresa emitiu ações novas nas incorporações (comunicados de 10/10/2024 e 20/02/2025). Nada foi anotado.
+- **Dos 247 que sobraram:** em 136 o número de ações é o mesmo. Em 59 mudou, mas sem comunicado nem evento da B3 que falte: o padrão é de emissão de ações, data de atualização da CVM diferente da data
+  da bolsa, ou erro de digitação no balanço (GSHP3). Em 52 a CVM só tem a contagem de um lado.
+- **Desses 52,** 49 são de empresas com lista da B3 em dia e sem evento que explique. **Ficam em aberto três:** BRPR3 em 02, 03 e 04/10/2023, porque a empresa saiu da bolsa e a lista
+  dela na B3 está vazia. O comunicado de grupamento que existe é o de agosto, já anotado.
+- **Um defeito do estudo apareceu nessa conferência:** quando o evento caía num dia sem negócio, o papel valia o preço velho com a quantidade nova até o negócio seguinte. Desde
+  2010 isso só acontecia na NUTR3. Consertado, com teste.
+- **O período aberto foi refeito e nenhum número mudou.**
 
 - Nos FIIs, 35 saltos. Dois eram desdobramentos que faltavam, provados pelo número de cotas no informe da CVM: SADI11 (10 por 1, 2024) e BLMO11 (262 por 1, 2023). Os outros não
   têm mudança redonda no número de cotas; ERCR11 e VVMR11 não têm informe para comparar.
 
 **O que se viu do cofre nessa conferência, e que deve ser dito:** o fator de um salto é, na prática, o tamanho aproximado da alta ou queda daquele papel naquele dia. Então vi
 de forma grosseira a queda da AMER3 em janeiro/2023 e saltos de outros papéis, o dia 26/10/2026, e quais 8 papéis pagaram de uma vez mais de 20% do preço. Para acertar a BRPR3,
-a FASA3 e a ECOM3, olhei também a razão aproximada entre os preços da véspera e do dia (na BRPR3, em seis dias de 2023). Não vi série de preço, selo, carteira nem rendimento acumulado. As regras, os limites e o
+a FASA3 e a ECOM3, olhei também a razão aproximada entre os preços da véspera e do dia (na BRPR3, em seis dias de 2023). Na segunda conferência vi, em 52 saltos, quanto mudou a quantidade negociada, e
+se o salto da NUTR3 em maio/2023 combinava com 100 por 1. Não vi série de preço, selo, carteira nem rendimento acumulado. As regras, os limites e o
 critério de sucesso não mudaram depois disso; o que mudou foi só a lista de eventos acima.
 
 A troca da PETZ3 pela AUAU3 (2026) segue ligada 1 para 1, sem a parte paga em ação resgatável.
@@ -362,13 +375,14 @@ diante. O motivo foi o buraco do Yahoo. A mudança deveria ter sido anotada na h
 
 ## 17. Congelado em 24/12/2026
 
-A impressão digital (sha256) de cada peça. O arquivo `2026-12-selo-congelado.json`, nesta pasta, é o que o programa confere antes de medir o cofre: se algo mudou, ele recusa.
-O código e a configuração são os desta pasta de trabalho (`frente-estudo`); juntar com outra versão do robô muda a impressão digital e trava a rodada.
+A impressão digital (sha256) de cada peça, refeita depois da última rodada de consertos; a anterior, do commit `779d7d1`, não vale mais. O arquivo `2026-12-selo-congelado.json`,
+nesta pasta, é o que o programa confere antes de medir o cofre: se algo mudou, ele recusa. O código e a configuração são os desta pasta de trabalho (`frente-estudo`); juntar com
+outra versão do robô muda a impressão digital e trava a rodada.
 
 | Peça | sha256 |
 |---|---|
 | ate | 2026-12-23 |
-| codigo e configuracao | `a8c445c9bff6f173a84a4522f4b0d65bcadd14f2f635777b788807a952335963` |
+| codigo e configuracao | `9502593f650e468ef42f5095af8f62000d0fc4dabadd22c90929b2b3d0a1cef3` |
 | config/ativos.yaml | `82ccd71761855b5c79cc74b3a749f32844741f47f6c4d36bdc05be51c94fd316` |
 | config/custos.yaml | `f912710e6e6cd07d3b357b931b0e31d1aa47e5a913c15af936ebf05f3945e461` |
 | config/horarios.yaml | `cb9acc62b3dd9358b93b129d73aa012bf5ec295736bdeb559df1470eef319363` |
@@ -394,17 +408,21 @@ O código e a configuração são os desta pasta de trabalho (`frente-estudo`); 
 | b3div | `8cda9c8bacfc1ab8e3291ece2aff691c62c683c15dd93ecf3cf13b3534583e63` |
 | b3nome | `8036c4b5994c03e3c5c9c0844ecfa7746a29e72c7e50e34d4071e926d1c68762` |
 | yahoo | `6c6c9367a9df8fd4be8587e5f25045f625ef8896641b54062a09706c253ea2f6` |
-| cofre/base.db | `032aea5830d07e6463271491d42be23133e9771631874166209ebaeaa011f4b0` |
+| cofre/base.db | `17267fac5a78dff911609e71f6ca803fef66171d53c8ce8aa598b121ea4c989a` |
 | cofre/base_fii.db | `674c486bdfd9263cd5c70d322e584bc11e63d9154f864e611ed431dbc1e9e597` |
-| cofre/base_parcial.db | `2f992205dfc9d482a24914cd015b3ede43c03a303da030781ec90d87111f80f1` |
+| cofre/base_parcial.db | `4c1958a0f77d9c2aecfa7deaca86d1310488f689ce37d02d13245ee6eb017ef6` |
 
-Os selos guardados foram apagados. Os três comandos, um por vez, da raiz da cópia `rob-estudo`:
+Os selos guardados foram apagados. A rodada única, com as três partes ao mesmo tempo:
 
 ```
-S=/tmp/claude-0/s/532146007551/scratchpad/estudo-selo
+cd /home/user/rob-estudo
+set -o noclobber
+S=/tmp/claude-0/s/532146007551/scratchpad/estudo-selo; D=$(date +%F_%H%M%S)
 for P in principal parcial fiis; do
-  .venv/bin/python -m cerebro.longo_prazo.estudo.rodar medir --parte $P --baixado $S --publico $S/publico --ate 2026-12-23 --abrir-cofre > $S/cofre_$P.txt
-done
+  nohup .venv/bin/python -m cerebro.longo_prazo.estudo.rodar medir --parte $P --baixado $S --publico $S/publico --ate 2026-12-23 --abrir-cofre > $S/cofre_${P}_$D.txt 2> $S/cofre_${P}_$D.err &
+done; wait
 ```
 
-O veredito sai só da parte principal, no tratamento principal. Se um comando cair no meio, antes de gravar o resultado, ele pode ser repetido igual.
+No período aberto, as três juntas levaram 21 minutos, e a memória da máquina ficou abaixo de 5 GB. O nome do arquivo de texto leva o dia e a hora, e o `noclobber` impede
+apagar um que já exista. O resultado é gravado ao lado e só então troca de nome: se um comando cair no meio, ele pode ser repetido igual. Depois de gravado, o programa recusa repetir.
+O veredito sai só da parte principal, no tratamento principal.

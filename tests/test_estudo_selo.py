@@ -509,3 +509,28 @@ def test_cofre_so_mede_o_que_foi_congelado_e_uma_vez(tmp_path, monkeypatch):
     (p.saida / "resultado_principal.pkl").write_bytes(b"x")
     with pytest.raises(rodar.NaoCongelado, match="uma vez"):
         rodar.conferir_congelado(p, parte, papel)
+
+
+def test_gravacao_cortada_no_meio_nao_deixa_resultado_pela_metade(tmp_path, monkeypatch):
+    destino = tmp_path / "resultado_principal.pkl"
+
+    def cortada(self, dados):
+        with open(self, "wb") as f:
+            f.write(dados[:2])
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_bytes", cortada)
+        with pytest.raises(KeyboardInterrupt):
+            rodar.gravar(destino, b"resultado")
+    assert not destino.exists()
+    rodar.gravar(destino, b"resultado")
+    assert destino.read_bytes() == b"resultado" and list(tmp_path.iterdir()) == [destino]
+
+
+def test_grupamento_em_dia_sem_negocio_nao_inventa_salto(tmp_path):
+    dias = pregoes(date(2018, 1, 1), date(2018, 1, 31))
+    velho = {d: 1.0 if d < date(2018, 1, 10) else 10.0 for d in dias if d not in (date(2018, 1, 10), date(2018, 1, 11))}
+    tab = mercado_total.montar(
+        banco(tmp_path / "t.db", (), (), [("2018-01-10", 0.1)]),
+        tabela_de_precos({"ABCD3": velho, "WXYZ3": {d: 5.0 for d in dias}}), date(2018, 1, 31))
+    assert tab.preco[:, tab.ativos["ABCD3"]] == pytest.approx(1.0)

@@ -176,6 +176,13 @@ def conferir_congelado(p: Pastas, parte: Parte, papel: Path = CONGELADO) -> None
         raise NaoCongelado("o cofre só se abre uma vez, e esta parte já foi medida")
 
 
+def gravar(destino: Path, dados: bytes) -> None:
+    """Escreve ao lado e só então troca o nome: um programa cortado no meio não deixa arquivo pela metade."""
+    provisorio = destino.with_name(destino.name + ".provisorio")
+    provisorio.write_bytes(dados)
+    provisorio.replace(destino)
+
+
 def _selos_de(dias: list[date], p: Pastas, parte: Parte, opcoes: Opcoes) -> list[list[dict]]:
     h = Historico(p.saida / parte.banco, parte.precos_do_robo(p), p.ate, p.abrir_cofre, opcoes, parte.tipo)
     return [h.selos_em(d) for d in dias]
@@ -200,7 +207,7 @@ def calcular_selos(p: Pastas, parte: Parte, tab: mercado_total.Tabelas, calendar
     if arquivo.exists():
         return pickle.loads(arquivo.read_bytes())
     selos = _calcular(dias, p, parte, opcoes)
-    arquivo.write_bytes(pickle.dumps(selos))
+    gravar(arquivo, pickle.dumps(selos))
     return selos
 
 
@@ -363,7 +370,7 @@ def main(argumentos: list[str] | None = None) -> int:
     if p.abrir_cofre:
         conferir_congelado(p, parte)
     r = medir(p, parte, a.sorteios)
-    (p.saida / f"resultado_{parte.nome}.pkl").write_bytes(pickle.dumps(r))
+    gravar(p.saida / f"resultado_{parte.nome}.pkl", pickle.dumps(r))
     sem_series = {k: {c: v for c, v in x.items() if c != "_series"} if isinstance(x, dict) else x for k, x in r.items()}
     print(json.dumps(sem_series, indent=1, ensure_ascii=False, default=float))
     return 0
