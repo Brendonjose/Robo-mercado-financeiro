@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from cerebro.coleta import atualizar
@@ -115,3 +117,15 @@ def test_resto_da_lista_separada_so_depois_da_decisao(monkeypatch, tmp_path):
 def test_erro_na_lista_separada_aparece_no_resumo():
     texto = atualizar.montar_resumo({"Preços ajustados": {"ativos": 1, "status": {}, "erro_lista": "OSError: disco"}}, {})
     assert texto.startswith("⚠️") and "lista separada" in texto and "disco" in texto
+
+
+def test_fiis_sem_arquivo_em_dia_sem_bolsa_nao_e_falha(monkeypatch):
+    class Hoje(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 26)
+    monkeypatch.setattr(atualizar, "date", Hoje)
+    r = {"ultima_data": "2026-12-23", "dias_baixados": [], "dias_sem_arquivo": ["2026-12-24", "2026-12-25"]}
+    assert atualizar._conferir_fiis(r) == "2026-12-23"
+    with pytest.raises(RuntimeError, match="nenhum dos 1 "):        # 23/12 teve bolsa: aí a falta é falha
+        atualizar._conferir_fiis({**r, "ultima_data": "2026-12-22", "dias_sem_arquivo": ["2026-12-23", "2026-12-24"]})

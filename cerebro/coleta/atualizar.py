@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from cerebro.coleta import bcb, cotahist, ibovespa, yahoo
 from cerebro.dados import precos
 from comum import avisos
+from comum.calendario import tem_pregao
 from comum.config import carregar_env
 from comum.logs import configurar_logs
 
@@ -141,10 +142,11 @@ def _conferir_fiis(r: dict) -> str:
     """Data dos preços dos FIIs. Erro se não veio nada ou se estão velhos."""
     if not r["ultima_data"]:
         raise RuntimeError("nenhum pregão guardado")
-    if r["dias_sem_arquivo"] and not r["dias_baixados"]:
-        raise RuntimeError(f"a B3 não tinha nenhum dos {len(r['dias_sem_arquivo'])} arquivo(s) pedidos")
+    faltou = [d for d in r["dias_sem_arquivo"] if tem_pregao(date.fromisoformat(d))]     # sem bolsa não há arquivo
+    if faltou and not r["dias_baixados"]:
+        raise RuntimeError(f"a B3 não tinha nenhum dos {len(faltou)} arquivo(s) pedidos")
     ultima = date.fromisoformat(r["ultima_data"])
-    if len(cotahist.dias_uteis(ultima + timedelta(days=1), date.today())) > FIIS_ATRASO_MAX:
+    if sum(map(tem_pregao, cotahist.dias_uteis(ultima + timedelta(days=1), date.today()))) > FIIS_ATRASO_MAX:
         raise RuntimeError(f"preços parados em {r['ultima_data']}")
     return r["ultima_data"]
 
