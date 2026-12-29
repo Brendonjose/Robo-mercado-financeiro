@@ -147,7 +147,9 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         data         TEXT NOT NULL,         -- dia da saída (liquidação)
         quantidade   REAL NOT NULL,
         ordem        INTEGER NOT NULL,      -- 1, 2... para saídas iguais no mesmo dia
+        certo        INTEGER NOT NULL DEFAULT 0,    -- 1 = havia linha de empréstimo por perto
         devolvido_em TEXT,
+        perguntado_em TEXT,                 -- entrada maior que virou dúvida: depois desse dia, só uma igual levanta outra
         UNIQUE (ticker, data, quantidade, ordem)
     );
     -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais
@@ -445,6 +447,15 @@ def normalizar_corretora(texto) -> str | None:
         if t == chave.strip() or t.startswith(chave):
             return nome
     return str(texto).strip()[:40]
+
+
+NOMES_CORRETORA = re.compile(r"\b(?:(?P<XP>xp)|(?P<Rico>rico)|(?P<Nu>nu|nuinvest|easynvest)|(?P<Clear>clear)|(?P<BTG>btg)|(?P<Inter>inter))\b")
+
+
+def corretora_da_lista(texto) -> str:
+    """O primeiro nome conhecido em qualquer lugar do texto ("BANCO INTER S/A", "RICO INVESTIMENTOS - GRUPO XP"), ou vazio."""
+    m = NOMES_CORRETORA.search(sem_acento(texto))
+    return m.lastgroup if m else ""
 
 
 def dispensar_desdobramento(con, ticker: str, data: str) -> None:

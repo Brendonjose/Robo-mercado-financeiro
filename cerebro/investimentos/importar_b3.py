@@ -179,7 +179,7 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
 
     A entrada só é compra se não puder ser a volta de ações que saíram sem preço, neste arquivo ou num anterior."""
     ops, devolucoes = [], []
-    for r in con.execute("SELECT * FROM inv_emprestimos WHERE devolvido_em IS NULL").fetchall():
+    for r in con.execute("SELECT * FROM inv_emprestimos WHERE devolvido_em IS NULL AND NOT certo").fetchall():
         if _a_mao(con, r["ticker"], "venda", dia_do_negocio(r["data"]), r["quantidade"]):        # a pessoa respondeu: foi venda
             con.execute("DELETE FROM inv_emprestimos WHERE id = ?", (r["id"],))
     por_ativo = defaultdict(list)
@@ -187,7 +187,7 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
         por_ativo[x["ticker"]].append(x)
     for ticker, linhas in por_ativo.items():
         # as que saíram e ainda não voltaram. As de um arquivo anterior nunca dão certeza: pode faltar um pedaço no meio
-        fora = [{"id": r["id"], "dia": r["data"], "quantidade": r["quantidade"], "certo": False} for r in con.execute(
+        fora = [{"id": r["id"], "dia": r["data"], "quantidade": r["quantidade"], "certo": False, "perguntado": r["perguntado_em"]} for r in con.execute(
             "SELECT * FROM inv_emprestimos WHERE ticker = ? AND data < ? AND (devolvido_em IS NULL OR devolvido_em >= ?) ORDER BY data, id",
             (ticker, inicio, inicio))]
         ja_saiu, ordem = bool(fora), Counter()
@@ -202,11 +202,14 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
             if x["operacao"] == "venda" and x["preco"] is not None:
                 ops.append(x)
             elif x["operacao"] == "venda":
-                certo = perto(dia)
+                ordem[dia, q] += 1
+                saiu = _anotar_saida(con, ticker, dia, q, ordem[dia, q], perto(dia))
+                certo = saiu["certo"]
                 if certo or not _a_mao(con, ticker, "venda", x["data"], q):
                     ja_saiu = True
-                    ordem[dia, q] += 1
-                    fora.append({"id": _anotar_saida(con, ticker, dia, q, ordem[dia, q]), "dia": dia, "quantidade": q, "certo": certo})
+                    fora.append(saiu)
+                else:                                               # a pessoa respondeu: foi venda
+                    con.execute("DELETE FROM inv_emprestimos WHERE id = ?", (saiu["id"],))
                 if certo:
                     rel["emprestimos"].append(f"{dia_br(dia)}: {quantidade_br(q)} {ticker} emprestadas")
                 else:
@@ -216,21 +219,27 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
             elif _a_mao(con, ticker, "compra", x["data"], q):       # a pessoa respondeu: foi compra
                 ops.append(x)
             else:
-                volta, por = _que_voltaram(fora, q), f" a {brl(x['preco'])}" if x["preco"] else ""
-                if volta and all(f["certo"] for f in volta):
+                ativos = [f for f in fora if not _ja_perguntou(f, dia)]
+                volta, por = _que_voltaram(fora, ativos, q), f" a {brl(x['preco'])}" if x["preco"] else ""
+                if volta and all(f["certo"] and f in ativos for f in volta):
                     rel["voltaram"].append(f"{quantidade_br(q)} {ticker}{por}, em {dia_br(dia)}. Se era compra, a data dela é "
                                            f"{dia_br(x['data'])}.")
                     devolucoes.append(x)
                     motivo = None
                 else:
-                    motivo = _por_que_nao_e_compra(x, volta, fora, talvez, saidas, perto(dia) or (not ja_saiu and any(
+                    motivo = _por_que_nao_e_compra(x, volta, ativos, talvez, saidas, perto(dia) or (not ja_saiu and any(
                         s <= dia for s in sinais[ticker])) or (not ja_saiu and sinais[ticker] and any(s["quantidade"] == q for s in saidas)))
                 if volta:
                     partes = []
-                elif fora and q < sum(f["quantidade"] for f in fora):
+                elif ativos and q < sum(f["quantidade"] for f in ativos):
                     partes.append(q)
-                    if volta := _que_voltaram(fora, sum(partes)):       # em partes, voltou tudo
+                    if volta := _que_voltaram(ativos, ativos, sum(partes)):     # em partes, voltou tudo
                         partes, talvez = [], talvez + [f["quantidade"] for f in volta]
+                elif ativos:                    # maior: pergunta uma vez. O que já está no site não vira pergunta
+                    if not _no_site(con, ticker, "compra", x["data"], q):
+                        for f in ativos:
+                            f["perguntado"] = dia
+                        con.executemany("UPDATE inv_emprestimos SET perguntado_em = ? WHERE id = ?", [(dia, f["id"]) for f in ativos])
                 elif q in talvez:
                     talvez.remove(q)
                 fora = [f for f in fora if f not in volta]
@@ -243,19 +252,27 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
     return ops, devolucoes
 
 
-def _que_voltaram(fora: list[dict], q: float) -> list[dict]:
-    """As saídas que uma entrada de `q` fecha: uma do mesmo tamanho, ou todas juntas."""
-    iguais = sorted((f for f in fora if abs(f["quantidade"] - q) < 1e-6), key=lambda f: not f["certo"])
+def _ja_perguntou(f: dict, dia: str) -> bool:
+    """Uma entrada maior, de um dia anterior, já virou dúvida: ela pode ter sido a volta. As do mesmo dia ainda perguntam."""
+    return bool(f["perguntado"]) and f["perguntado"] < dia
+
+
+def _que_voltaram(fora: list[dict], ativos: list[dict], q: float) -> list[dict]:
+    """As saídas que uma entrada de `q` fecha: uma do mesmo tamanho, ou todas as ativas juntas."""
+    iguais = sorted((f for f in fora if abs(f["quantidade"] - q) < 1e-6), key=lambda f: (f not in ativos, not f["certo"]))
     if iguais:
         return iguais[:1]
-    return list(fora) if fora and abs(sum(f["quantidade"] for f in fora) - q) < 1e-6 else []
+    return list(ativos) if ativos and abs(sum(f["quantidade"] for f in ativos) - q) < 1e-6 else []
+
+
+def _no_site(con, ticker: str, operacao: str, dia: str, q: float) -> list:
+    return [r for r in con.execute("SELECT data, origem FROM inv_operacoes WHERE ticker = ? AND operacao = ? AND quantidade = ?",
+                                   (ticker, operacao, q)) if vizinhos(r["data"], dia)]
 
 
 def _a_mao(con, ticker: str, operacao: str, dia: str, q: float) -> bool:
     """A pessoa lançou essa operação: a palavra dela vale mais do que a suspeita de empréstimo."""
-    return any(vizinhos(r["data"], dia) for r in con.execute(
-        "SELECT data FROM inv_operacoes WHERE ticker = ? AND operacao = ? AND quantidade = ? AND origem NOT IN ('b3', 'planilha')",
-        (ticker, operacao, q)))
+    return any(r["origem"] not in ("b3", "planilha") for r in _no_site(con, ticker, operacao, dia, q))
 
 
 def _por_que_nao_e_compra(x: dict, volta: list[dict], fora: list[dict], talvez: list[float], saidas: list[dict], sinal: bool) -> str:
@@ -275,10 +292,14 @@ def _por_que_nao_e_compra(x: dict, volta: list[dict], fora: list[dict], talvez: 
     return "" if x["preco"] else "Elas vieram sem preço."
 
 
-def _anotar_saida(con, ticker: str, dia: str, q: float, ordem: int) -> int:
+def _anotar_saida(con, ticker: str, dia: str, q: float, ordem: int, certo: bool) -> dict:
+    """`certo` vale para sempre: outro arquivo pode cortar a linha do empréstimo."""
     chave = (ticker, dia, q, ordem)
     con.execute("INSERT OR IGNORE INTO inv_emprestimos (ticker, data, quantidade, ordem) VALUES (?, ?, ?, ?)", chave)
-    return con.execute("SELECT id FROM inv_emprestimos WHERE ticker = ? AND data = ? AND quantidade = ? AND ordem = ?", chave).fetchone()[0]
+    r = con.execute("SELECT * FROM inv_emprestimos WHERE ticker = ? AND data = ? AND quantidade = ? AND ordem = ?", chave).fetchone()
+    if certo and not r["certo"]:
+        con.execute("UPDATE inv_emprestimos SET certo = 1 WHERE id = ?", (r["id"],))
+    return {"id": r["id"], "dia": dia, "quantidade": q, "certo": bool(certo or r["certo"]), "perguntado": r["perguntado_em"]}
 
 
 def _devolucao_que_virou_compra(con, inicio: str, fim: str, rel) -> None:

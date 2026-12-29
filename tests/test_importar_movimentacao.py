@@ -129,8 +129,8 @@ def test_volta_enviada_antes_da_ida_e_mostrada(con, mov):  # noqa: F811
 def test_compra_durante_o_emprestimo(con, mov):  # noqa: F811
     r = mov(emprestimo("02/02/2026", "ABCD3", 3), saida("02/02/2026", "ABCD3", 3), compra("16/03/2026", "ABCD3", 10, 21),
             compra("17/04/2026", "ABCD3", 2, 21), compra("20/05/2026", "ABCD3", 3, 21))
-    assert _cotas(con) == 0 and len(r["duvidas"]) == 2          # 10: desdobramento no meio; 2: devolução em partes
-    assert len(r["voltaram"]) == 1                              # a volta das 3 continua certa
+    assert _cotas(con) == 2 and len(r["duvidas"]) == 2          # 10: desdobramento no meio; 2: já perguntou; 3: pode ser a volta
+    assert "14/04/2026" not in _duvidas(r) and "18/05/2026" in _duvidas(r)
 
 
 # ---------------------------------------------------------------- nada em dobro: compras e vendas
@@ -511,3 +511,89 @@ def test_tipos_iguais_casam_antes_do_bruto(con, mov):  # noqa: F811
     banco.registrar_provento(con, "2026-03-16", "ABCD3", "JCP", 1000)
     mov(dividendo("16/03/2026", "ABCD3", 8.5, "Juros Sobre Capital Próprio"), dividendo("16/03/2026", "ABCD3", 10))
     assert [p[2:] for p in _provs(con)] == [("JCP", 1000), ("Dividendo", 1000)]
+
+
+# ---------------------------------------------------------------- segunda revisão
+def test_venda_a_mao_nao_apaga_emprestimo_confirmado(con, mov):  # noqa: F811
+    banco.registrar_operacao(con, "2026-01-05", "ABCD3", "compra", 6, 2000)
+    mov(emprestimo("02/02/2026", "ABCD3", 3), saida("02/02/2026", "ABCD3", 3))
+    banco.registrar_operacao(con, "2026-01-29", "ABCD3", "venda", 3, 2000)
+    mov(saida("02/02/2026", "ABCD3", 3))                        # sem a linha do empréstimo: vale o que já se sabia
+    r = mov(compra("16/04/2026", "ABCD3", 3, 21))
+    assert _cotas(con) == 3 and "14/04/2026" in _duvidas(r)
+
+
+@pytest.mark.parametrize("no_site, na_b3", [
+    ("BTG", "BANCO BTG PACTUAL S/A"), ("Inter", "BANCO INTER S/A"), ("Outra", "ITAU CORRETORA DE VALORES"), ("Outra", "BANCO INTER S/A"),
+    ("Clear", "CLEAR CORRETORA - GRUPO XP"), ("Rico", "RICO INVESTIMENTOS - GRUPO XP"), ("Itaú", "ITAU CORRETORA DE VALORES")])
+def test_a_mesma_corretora_com_outro_nome(con, mov, no_site, na_b3):  # noqa: F811
+    banco.registrar_operacao(con, "2026-03-10", "ABCD3", "compra", 10, 2000, corretora=no_site)
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 850, corretora=no_site)
+    r = mov(_na(na_b3, compra("12/03/2026", "ABCD3", 10, 20)), _na(na_b3, dividendo("16/03/2026", "ABCD3", 8.5)))
+    assert (len(_ops(con)), len(_provs(con)), r["duvidas"]) == (1, 1, [])
+
+
+def test_corretora_fora_da_lista_nao_repete_mas_pergunta(con, mov):  # noqa: F811
+    linhas = [compra("12/03/2026", "ABCD3", 10, 20), dividendo("16/03/2026", "ABCD3", 8.5)]
+    itau = [_na("ITAU CORRETORA DE VALORES", x) for x in linhas]
+    mov(*linhas)
+    r = mov(*itau)
+    assert (len(_ops(con)), len(_provs(con)), len(r["duvidas"])) == (1, 1, 2) and "ITAU" in _duvidas(r) and "XP" in _duvidas(r)
+    banco.registrar_operacao(con, "2026-03-10", "ABCD3", "compra", 10, 2000, corretora="ITAU CORRETORA DE VALORES")      # eram duas
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 850, corretora="ITAU CORRETORA DE VALORES")
+    for arquivo in (linhas, itau, linhas + itau):
+        assert mov(*arquivo)["duvidas"] == [] and (len(_ops(con)), len(_provs(con))) == (2, 2)
+
+
+def test_duas_corretoras_no_arquivo_uma_fora_da_lista(con, mov):  # noqa: F811
+    x, d = compra("12/03/2026", "ABCD3", 10, 20), dividendo("16/03/2026", "ABCD3", 8.5)
+    mov(x, d)
+    r = mov(_na("ITAU CORRETORA DE VALORES", x), x, _na("ITAU CORRETORA DE VALORES", d), d)
+    assert (len(_ops(con)), len(_provs(con)), r["duvidas"]) == (2, 2, [])
+
+
+@pytest.mark.parametrize("ida", [[emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100)], [saida("02/02/2026", "ABCD3", 100)]])
+@pytest.mark.parametrize("juntos", [True, False])
+def test_emprestimo_que_nao_fecha_pergunta_uma_vez(con, mov, ida, juntos):  # noqa: F811
+    banco.registrar_operacao(con, "2026-01-05", "ABCD3", "compra", 100, 2000)
+    maior = compra("16/04/2026", "ABCD3", 200, 10)
+    depois = [compra("15/06/2026", "ABCD3", 10, 10), compra("15/07/2026", "ABCD3", 300, 10), compra("17/08/2026", "ABCD3", 50, 10)]
+    if juntos:
+        r = mov(*ida, maior, *depois)
+        assert "14/04/2026" in _duvidas(r)
+    else:
+        mov(*ida)
+        assert "14/04/2026" in _duvidas(mov(maior))
+        for x in depois:
+            assert mov(x)["duvidas"] == []
+    assert _cotas(con) == 460
+    r = mov(maior, *depois)
+    assert _cotas(con) == 460 and len(r["duvidas"]) == 1        # a mesma pergunta, e só ela
+    r = mov(compra("15/09/2026", "ABCD3", 100, 10))
+    assert _cotas(con) == 460 and "11/09/2026" in _duvidas(r)   # do tamanho exato do empréstimo: ainda pode ser a volta
+
+
+def test_volta_maior_em_duas_linhas_no_mesmo_dia(con, mov):  # noqa: F811
+    r = mov(emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("16/04/2026", "ABCD3", 120, 10),
+            compra("16/04/2026", "ABCD3", 80, 10))
+    assert _ops(con) == [] and len(r["duvidas"]) == 2
+
+
+def test_compra_que_a_planilha_ja_tem_nao_gasta_a_pergunta(con, mov, tmp_path):  # noqa: F811
+    importar.importar_arquivo(con, planilha(tmp_path / "p.xlsx", [("Compra", "10/03/2026", "ABCD3", 200, 20)]))
+    r = mov(emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("12/03/2026", "ABCD3", 200, 20),
+            compra("16/04/2026", "ABCD3", 300, 10))
+    assert _cotas(con) == 200 and len(r["duvidas"]) == 1 and "14/04/2026" in _duvidas(r)
+
+
+def test_valor_parecido_com_outro_tipo_e_duvida(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "WXYZ11", "Dividendo", 853)
+    r = mov(dividendo("16/03/2026", "WXYZ11", 8.5, "Rendimento"))
+    assert len(_provs(con)) == 1 and "R$ 8,53" in _duvidas(r)
+
+
+def test_compra_dobrada_de_antes_continua_em_duvida(con, mov):  # noqa: F811
+    """A versão antiga gravou a da planilha (sem corretora) e a da B3."""
+    banco.registrar_operacao(con, "2026-03-10", "ABCD3", "compra", 10, 2000, origem="planilha", chave="a")
+    banco.registrar_operacao(con, "2026-03-10", "ABCD3", "compra", 10, 2000, origem="b3", chave="b", corretora="XP")
+    assert "20" in _duvidas(mov(compra("12/03/2026", "ABCD3", 10, 20)))

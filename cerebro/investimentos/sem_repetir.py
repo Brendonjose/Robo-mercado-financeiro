@@ -9,7 +9,8 @@ Compras e vendas: o que se compara é o TOTAL do ativo no dia, porque a B3 pode 
   do site e não mostra nada nele. Se não cobre, podem ser duas compras: dúvida.
 - Se por perto sobra no site algo que o arquivo devia mostrar e não mostra, também é dúvida. Com a mesma quantidade, até uma
   semana.
-- Corretoras conhecidas e diferentes: não é a mesma. Grava e mostra, a não ser que o arquivo tenha as duas.
+- Corretoras da lista do site e diferentes: não é a mesma. Grava e mostra, a não ser que o arquivo tenha as duas. Se uma delas está
+  fora da lista, o nome pode ser só outro jeito de escrever: já existe, e os nomes diferentes viram dúvida.
 - Linhas novas num dia em que todas as antigas, da mesma fonte, continuam iguais: grava as que faltam.
 
 Dividendos: mesmo dia, valor igual com folga de 1 centavo e mesmo ativo, ou ativo vazio num dos lados (o que está no site
@@ -65,11 +66,29 @@ def _mesmas(novas, antigas) -> bool:
 
 
 def _corretoras(linhas) -> set[str]:
-    return {banco.sem_acento(banco.normalizar_corretora(x["corretora"])) for x in linhas}
+    """As da lista do site; vazio para "Outra", para nome fora da lista e para quem não diz."""
+    return {banco.corretora_da_lista(x["corretora"]) for x in linhas}
+
+
+def _nome_corretora(x) -> str:
+    nome = banco.sem_acento(x["corretora"])
+    return banco.corretora_da_lista(nome) or ("" if nome == "outra" else nome)
+
+
+def _nomes_diferentes(novas, antigas) -> str:
+    """Os dois nomes, se nenhum pode ser o outro abreviado. Vazio se podem ser a mesma, ou se falta algum."""
+    a, b = ({_nome_corretora(x) for x in linhas} for linhas in (novas, antigas))
+    if "" in a | b or any(set(x.split()) <= set(y.split()) or set(y.split()) <= set(x.split()) for x in a for y in b):
+        return ""
+    return f"No arquivo a corretora é {_onde(novas)}; no site, {_onde(antigas)}"
+
+
+def _onde(linhas) -> str:
+    return " e ".join(sorted({x["corretora"] for x in linhas}))
 
 
 def _outra_corretora(novas, antigas) -> bool:
-    """Todas conhecidas, e nenhuma em comum."""
+    """Todas da lista do site, e nenhuma em comum."""
     a, b = _corretoras(novas), _corretoras(antigas)
     return bool(a and b) and "" not in a | b and not a & b
 
@@ -83,7 +102,7 @@ def _da_mesma_corretora(novas, antigas) -> list:
 def _que_faltam(novas, antigas, origem: str) -> list | None:
     """As linhas novas de um dia em que as antigas são da mesma fonte e continuam todas lá. None se não é esse o caso."""
     def chave(x):
-        return x["quantidade"], x["preco"], *_corretoras([x])
+        return x["quantidade"], x["preco"], _nome_corretora(x)
     tinha = Counter(map(chave, antigas))
     if any(o["origem"] != origem for o in antigas) or tinha - Counter(map(chave, novas)):
         return None
@@ -159,9 +178,15 @@ def _conferir_ativo(con, ticker: str, nome: str, dias: dict[str, list], no_site:
     def casar(dia: str, dia_site: str) -> bool:
         certas = [x for x in dias[dia] if not x.get("suspeita")]
         for grupo in (dias[dia], certas):
-            for antigas in (no_site[dia_site], _da_mesma_corretora(grupo, no_site[dia_site])):
+            nomes = {_nome_corretora(x) for x in grupo}
+            # as outras do dia só ficam de lado se dizem que são de outra corretora
+            do_nome = [o for o in no_site[dia_site] if _nome_corretora(o) in nomes] if all(map(_nome_corretora, no_site[dia_site])) else []
+            for antigas in (no_site[dia_site], do_nome, _da_mesma_corretora(grupo, no_site[dia_site])):
                 if grupo and antigas and not _outra_corretora(grupo, antigas) and _mesmas(grupo, antigas):
                     rel["operacoes_ja_existiam"] += len(grupo)
+                    if nomes := _nomes_diferentes(grupo, antigas):
+                        duvida(rel, f"{ticker}, {nome} em {dia_br(dia)}", f"{_quanto(grupo)}. {nomes}. Contei como a mesma e não gravei.",
+                               f"Se é a mesma, {NAO_FACA_NADA}. Se foram duas, lance à mão a do arquivo, com a corretora dela.")
                     tirar(dia_site, antigas)
                     dias[dia] = [] if grupo is dias[dia] else [x for x in dias[dia] if x.get("suspeita")]
                     return True
@@ -198,8 +223,8 @@ def _conferir_ativo(con, ticker: str, nome: str, dias: dict[str, list], no_site:
                 coberto(d) and dias_entre(d, dia) <= DIAS_PARECIDO or d in liquidacao and no_site[d][0]["origem"] != "b3"))] if certas else []
         if certas and dia in no_site and _outra_corretora(certas, no_site[dia]):
             _gravar(con, certas, origem, rel)
-            aqui, la = (" e ".join(sorted({x["corretora"] for x in linhas})) for linhas in (certas, no_site[dia]))
-            duvida(rel, titulo, f"Gravei {_quanto(certas)} ({aqui}), mas no site já havia {_quanto(no_site[dia])} no mesmo dia ({la}).",
+            duvida(rel, titulo, f"Gravei {_quanto(certas)} ({_onde(certas)}), mas no site já havia {_quanto(no_site[dia])} no mesmo dia "
+                   f"({_onde(no_site[dia])}).",
                    f"Se foram duas, {NAO_FACA_NADA}. Se é a mesma, apague uma das duas em Compras e vendas.")
         elif certas and dia in no_site:
             duvida(rel, titulo, f"No arquivo: {_quanto(certas)}. No site: {_quanto(no_site[dia])}. Não gravei.",
@@ -265,7 +290,7 @@ def _semelhanca(novo: dict, ja: dict) -> tuple | None:
         return None
     if _outra_corretora([novo], [ja]) or not _mesmo_valor([novo], [ja]):
         return None
-    return ativo, novo["tipo"] != ja["tipo"], abs(novo["valor"] - ja["valor"]), novo["quantidade"] != ja["quantidade"]
+    return ativo, _nome_corretora(novo) != _nome_corretora(ja), novo["tipo"] != ja["tipo"], abs(novo["valor"] - ja["valor"]), novo["quantidade"] != ja["quantidade"]
 
 
 def _somados(faltam: list[dict], sobras: list[dict]) -> tuple[list[dict], list[dict]] | None:
@@ -312,7 +337,12 @@ def gravar_proventos(con, linhas: list[dict], origem: str, rel: dict) -> None:
         if i not in casados and j not in usados:
             casados.add(i)
             usados.add(j)
-            _ja_existe(con, [linhas[i]], [site[j]], rel)
+            x = linhas[i]
+            if nomes := _nomes_diferentes([x], [site[j]]):
+                duvida(rel, f"{x['ticker'] or 'Sem ativo'}, dividendo de {brl(x['valor'])} em {dia_br(x['data'])}",
+                       f"{nomes}. Contei como o mesmo e não gravei.",
+                       f"Se é o mesmo, {NAO_FACA_NADA}. Se são dois, lance à mão o do arquivo, com a corretora dele.")
+            _ja_existe(con, [x], [site[j]], rel)
     faltam = [x for i, x in enumerate(linhas) if i not in casados]
     sobras = [p for j, p in enumerate(site) if j not in usados]
     while somados := _somados(faltam, sobras):
@@ -321,7 +351,7 @@ def gravar_proventos(con, linhas: list[dict], origem: str, rel: dict) -> None:
         sobras = [p for p in sobras if not any(p is y for y in somados[1])]
     for x in faltam:
         titulo = f"{x['ticker'] or 'Sem ativo'}, dividendo de {brl(x['valor'])} em {dia_br(x['data'])}"
-        if parecido := next((p for p in sobras if _valor_parecido(x, p, origem)), None):
+        if parecido := min((p for p in sobras if _valor_parecido(x, p, origem)), key=lambda p: p["tipo"] != x["tipo"], default=None):
             sobras.remove(parecido)
             duvida(rel, titulo, f"No arquivo: {brl(x['valor'])}. No site, no mesmo dia: {brl(parecido['valor'])}. Não gravei.",
                    f"Se é o mesmo pagamento, {NAO_FACA_NADA}. Se são dois, lance à mão o de {brl(x['valor'])}.")
@@ -337,7 +367,7 @@ def gravar_proventos(con, linhas: list[dict], origem: str, rel: dict) -> None:
 
 def _valor_parecido(novo: dict, ja: dict, origem: str) -> bool:
     """Digitado com um errinho. Entre duas linhas da B3 a diferença é de verdade."""
-    return (all(novo[k] == ja[k] for k in ("data", "ticker", "tipo")) and not origem == ja["origem"] == "b3"
+    return (all(novo[k] == ja[k] for k in ("data", "ticker")) and not origem == ja["origem"] == "b3"
             and not _outra_corretora([novo], [ja]) and abs(novo["valor"] - ja["valor"]) <= max(PARECIDO_CENTAVOS, PARECIDO * ja["valor"]))
 
 
