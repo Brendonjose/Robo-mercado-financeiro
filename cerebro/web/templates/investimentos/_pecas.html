@@ -47,21 +47,3 @@
 
 {# Vai em todo formulário da página: guarda os filtros para a volta. #}
 {% macro filtros_da_tela(volta) %}<input type="hidden" name="volta" value="{{ volta }}">{% endmacro %}
-
-{# Arquivo da B3: onde baixar e o envio. #}
-{% macro importar_b3() %}
-<ol class="passos">
-  <li>Entre na <a href="https://www.investidor.b3.com.br" rel="noopener">Área do Investidor da B3</a> com o seu CPF. É de graça.</li>
-  <li>Abra Extratos e depois Movimentação.</li>
-  <li>Escolha o período e baixe em Excel.</li>
-  <li>Envie o arquivo aqui. O que já está lançado não entra de novo.</li>
-</ol>
-{{ envio('b3', 'Importar da B3') }}
-{% endmacro %}
-
-{% macro envio(fonte, botao) %}
-<form method="post" action="/investimentos/importar/{{ fonte }}" enctype="multipart/form-data" class="envio">
-  <label class="campo"><span>Arquivo em Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx" required {{ campo_arquivo|xmlattr }}></label>
-  <button class="botao">{{ botao }}</button>
-</form>
-{% endmacro %}

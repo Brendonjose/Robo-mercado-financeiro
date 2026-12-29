@@ -80,5 +80,5 @@
 
 {# Aviso de provento velho, ao lado de rendimento e dividendos. #}
 {% macro aviso_provento(ultimo, complemento) %}
-{% if ultimo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ ultimo|data }}. {{ complemento }} <a href="/investimentos/importar">Importar da B3</a></span></p>{% endif %}
+{% if ultimo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ ultimo|data }}. {{ complemento }} <a href="/investimentos#importar">Importar investimentos</a></span></p>{% endif %}
 {% endmacro %}

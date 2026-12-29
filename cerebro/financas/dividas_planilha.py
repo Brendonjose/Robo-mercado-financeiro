@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import hashlib
 
-import openpyxl
-
 from cerebro.financas import banco, dividas
-from cerebro.investimentos.importar_comum import (achar_cabecalho, chave_coluna, coluna, ler_centavos, ler_data,
-                                                  ler_numero, valor_em)
+from cerebro.investimentos.importar_comum import (ErroArquivo, achar_cabecalho, chave_coluna, coluna, ler_abas, ler_centavos,
+                                                  ler_data, ler_numero, valor_em)
 from comum.dinheiro import MAXIMO
 
 ABA = "Controle Financeiro"
@@ -22,20 +20,14 @@ COLUNAS = {"data": "data", "valor": "valor parcelas", "qtd": "qnt. parcelas", "d
 
 
 def _abrir(caminho) -> list[tuple]:
-    # arquivo estragado falha de muitos jeitos dentro do openpyxl (zip, XML, tipo), na abertura ou só ao ler as linhas
     try:
-        wb = openpyxl.load_workbook(caminho, data_only=True, read_only=True)
-        try:
-            aba = next((n for n in wb.sheetnames if chave_coluna(n) == chave_coluna(ABA)), None)
-            linhas = list(wb[aba].iter_rows(values_only=True)) if aba else None
-        finally:
-            wb.close()
-    except Exception:
+        abas = ler_abas(caminho, lambda titulo: chave_coluna(titulo) == chave_coluna(ABA))
+    except ErroArquivo:
         raise ValueError("Não consegui abrir o arquivo: ele não é uma planilha do Excel ou está incompleto. Salve a "
                          "planilha de novo em Excel (.xlsx) e envie outra vez.") from None
-    if linhas is None:
+    if not abas:
         raise ValueError(f'A planilha não tem a aba "{ABA}".')
-    return linhas
+    return abas[0][1]
 
 
 def _texto(v) -> str:

@@ -40,7 +40,7 @@
     {{ p.numero('Previsto', none, chave='previsto') }}
     {{ p.numero('Total', none, chave='total') }}
   </div>
-  {% if provento_antigo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ provento_antigo|data }}. O que entrou depois não aparece como recebido. <a href="#importar-b3">Trazer da B3</a></span></p>{% endif %}
+  {% if provento_antigo %}<p class="lembrete">{{ icone('alerta') }}<span>Último provento lançado em {{ provento_antigo|data }}. O que entrou depois não aparece como recebido. <a href="/investimentos#importar">Importar investimentos</a></span></p>{% endif %}
   {{ p.grafico('barras', '/dados/dividendos?ano=' ~ ano, 'grafico-meses', 'Dividendos recebidos e previstos em cada mês', 320, clique='mes') }}
   {% else %}
   {{ p.vazio('Nenhum dividendo recebido ou previsto ainda. Traga os que você já recebeu com o arquivo da B3 ou lance um por um.', '/investimentos#lancar-provento', 'Lançar dividendo') }}
@@ -94,7 +94,8 @@
   {% endif %}
 
   {% call p.bloco('Trazer dividendos da B3', 'O arquivo Movimentação tem tudo o que caiu na sua conta, de todas as corretoras', 'larga-12' if tem_dividendo else 'larga-5', 'importar-b3') %}
-  {{ inv.importar_b3() }}
+  <p class="nota">O envio fica em Investimentos, num lugar só: o mesmo arquivo traz as compras, as vendas e os dividendos.</p>
+  <p class="acao"><a class="botao secundario" href="/investimentos#importar">Importar investimentos</a></p>
   {% endcall %}
 </div>
 {% endblock %}

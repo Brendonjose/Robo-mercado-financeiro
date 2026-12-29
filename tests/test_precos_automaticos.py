@@ -79,7 +79,7 @@ def _textos(con):  # noqa: F811
 def _importar(site, tmp_path):  # noqa: F811
     planilha_sintetica(tmp_path / "plan.xlsx")
     with open(tmp_path / "plan.xlsx", "rb") as f:
-        return site.post("/investimentos/importar/planilha", files={"arquivo": ("plan.xlsx", f)}, follow_redirects=False)
+        return site.post("/investimentos/importar", files={"arquivo": ("plan.xlsx", f)}, follow_redirects=False)
 
 
 # ---------------------------------------------------------------- horário
@@ -131,7 +131,7 @@ def test_importar_com_yahoo_fora_so_anota(site, con, yahoo, tmp_path, caplog):  
 
 
 def test_arquivo_sem_nada_nao_busca(site, yahoo):  # noqa: F811
-    site.post("/investimentos/importar/planilha", files={"arquivo": ("x.xlsx", b"nada")}, follow_redirects=False)
+    site.post("/investimentos/importar", files={"arquivo": ("x.xlsx", b"nada")}, follow_redirects=False)
     assert cotacoes.atualizador.esperar(5) and not yahoo.pedidos
 
 

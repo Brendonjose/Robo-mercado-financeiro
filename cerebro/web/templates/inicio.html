@@ -83,7 +83,7 @@
   {% if precos_parados %}<p class="lembrete">{{ icone('alerta') }}<span>Preços parados em {{ precos_parados.desde|data }}: {{ precos_parados.tickers[:5]|join(', ') }}{% if precos_parados.tickers|length > 5 %} e mais {{ precos_parados.tickers|length - 5 }}{% endif %}. A tela usa o último preço conhecido. <a href="/investimentos">Atualizar preços</a></span></p>{% endif %}
   {{ p.grafico('linha', '/dados/evolucao', 'grafico-evolucao', 'Evolução do patrimônio no período escolhido', 320) }}
   {% else %}
-  {{ p.vazio('Você ainda não lançou investimentos. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra.', '/investimentos/importar', 'Importar investimentos') }}
+  {{ p.vazio('Você ainda não lançou investimentos. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra.', '/investimentos#importar', 'Importar investimentos') }}
   {% endif %}
   {% endcall %}
 

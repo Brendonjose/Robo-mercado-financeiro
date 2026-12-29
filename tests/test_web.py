@@ -18,7 +18,7 @@ from comum.dinheiro import brl
 
 HOJE = date(2026, 12, 22)
 PAGINAS = ["/", "/apagar", "/gastos", "/gastos/contas", "/gastos/importar", "/investimentos",
-           "/investimentos/lancamentos", "/investimentos/importar", "/dividendos", "/relatorios", "/robo", "/longo-prazo", "/longo-prazo/buscar"]
+           "/investimentos/lancamentos", "/investimentos/importar/resultado", "/dividendos", "/relatorios", "/robo", "/longo-prazo", "/longo-prazo/buscar"]
 
 
 @pytest.fixture
@@ -246,7 +246,7 @@ def test_aviso_de_provento_antigo(site, con):
     topo = _texto(re.search(r'<section class="topo".*?</section>', site.get("/").text, re.S)[0])
     assert "Último provento lançado em 14/02/2026" in topo
     assert "Previsto: mais" not in topo or "(estimativa)" in topo
-    assert "/investimentos/importar" in site.get("/").text
+    assert "/investimentos#importar" in site.get("/").text
     inv.registrar_provento(con, (HOJE - timedelta(days=45)).isoformat(), "ALFA3", "Dividendo", 1_000)
     assert "Último provento lançado" not in _texto(site.get("/").text)
 
@@ -333,8 +333,7 @@ def test_arquivo_grande_tem_o_mesmo_aviso_no_navegador_e_no_servidor(site, con):
     """O navegador avisa antes de enviar, com o texto que o servidor daria."""
     vistos = set()
     for pagina, destino in (("/gastos/importar", "/gastos/importar"), ("/apagar/dividas/planilha", "/apagar/dividas/planilha"),
-                            ("/investimentos/importar", "/investimentos/importar/planilha"),
-                            ("/investimentos/importar", "/investimentos/importar/b3")):
+                            ("/investimentos", "/investimentos/importar")):
         form = re.search(rf'<form[^>]*action="{destino}".*?</form>', site.get(pagina).text, re.S)[0]
         campo = re.search(r'<input type="file"[^>]*>', form)[0]
         limite, aviso = int(re.search(r'data-limite="(\d+)"', campo)[1]), re.search(r'data-limite-aviso="([^"]+)"', campo)[1]
@@ -345,8 +344,6 @@ def test_arquivo_grande_tem_o_mesmo_aviso_no_navegador_e_no_servidor(site, con):
 
 
 def test_importar_investimentos_tem_um_nome_so(site, con):
-    vazio = site.get("/investimentos").text
-    _investir(con)
-    for html in (vazio, site.get("/investimentos").text):
-        nomes = {_texto(t).strip() for t in re.findall(r'<a[^>]*href="/investimentos/importar"[^>]*>(.*?)</a>', html, re.S)}
+    for url in ("/", "/investimentos", "/investimentos/lancamentos", "/dividendos"):
+        nomes = {_texto(t).strip() for t in re.findall(r'<a[^>]*href="/investimentos#importar"[^>]*>(.*?)</a>', site.get(url).text, re.S)}
         assert nomes == {"Importar investimentos"}

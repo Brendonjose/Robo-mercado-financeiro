@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% import "investimentos/_pecas.html" as inv with context %}
+{% block titulo %}Resultado da importação{% endblock %}
+{% block classe %}estreita{% endblock %}
+
+{% macro gravada(o) %}
+<li class="conta">
+  <span class="conta-dia"><b>{{ o.data[8:10] }}</b>{{ o.data|mes_curto }}</span>
+  <span class="conta-texto"><a href="/investimentos?p=tudo&amp;ativo={{ o.ticker|urlencode }}"><span class="conta-nome">{{ o.ticker }}</span></a>
+    <span class="conta-detalhe">{{ inv.nome_operacao(o) }} em {{ o.data|data }}, {{ o.quantidade|cotas }}{% if o.preco %} a {{ o.preco|dinheiro }}{% endif %}</span></span>
+  <span class="conta-valor">{% if o.valor %}{{ o.valor|dinheiro }}{% else %}Sem custo{% endif %}</span>
+</li>
+{% endmacro %}
+
+{% block conteudo %}
+<div class="abertura">
+  <p class="voltar"><a href="/investimentos">{{ icone('antes') }}Investimentos</a></p>
+  <h1>Resultado da importação</h1>
+  {% if r %}<p class="sub">{{ r.fonte }}. O saldo das contas não mudou.</p>{% endif %}
+</div>
+{% if not r %}
+<section class="bloco">
+  <p>Este resultado não está mais guardado: ele some depois de duas horas. O que foi gravado continua em Compras e vendas. Se precisar rever as dúvidas, envie o mesmo arquivo de novo.</p>
+  <p class="acoes"><a class="botao" href="/investimentos/lancamentos">Ver compras e vendas</a><a class="botao secundario" href="/investimentos#importar">Importar outro arquivo</a></p>
+</section>
+{% else %}
+{% set ops, provs = r.operacoes, r.proventos %}
+<section class="bloco">
+  <ul class="lista-simples lista-resultado">
+    <li>{% if ops %}{{ '1 compra ou venda gravada' if ops|length == 1 else ops|length ~ ' compras e vendas gravadas' }}{% else %}Nenhuma compra ou venda nova{% endif %}</li>
+    <li>{% if provs %}{{ '1 dividendo gravado' if provs|length == 1 else provs|length ~ ' dividendos gravados' }}{% else %}Nenhum dividendo novo{% endif %}</li>
+    {% if r.duvidas %}<li>{{ '1 dúvida para você conferir' if r.duvidas|length == 1 else r.duvidas|length ~ ' dúvidas para você conferir' }}</li>{% endif %}
+  </ul>
+</section>
+
+{% if r.duvidas %}
+<section class="bloco" id="duvidas">
+  <h2>Dúvidas</h2>
+  <p class="sub">O site não teve certeza. Confira cada uma.</p>
+  <ul class="duvidas">{% for d in r.duvidas %}<li class="lembrete">{{ icone('alerta') }}<div><b>{{ d.titulo|com_valores }}</b><p>{{ d.texto|com_valores }}</p><p>{{ d.fazer|com_valores }}</p></div></li>{% endfor %}</ul>
+  <p class="acoes"><a class="botao secundario" href="/investimentos#lancar">Lançar à mão</a><a class="botao secundario" href="/investimentos/lancamentos?p=tudo">Ver compras e vendas</a></p>
+</section>
+{% endif %}
+
+<section class="bloco" id="compras">
+  <h2>Compras e vendas</h2>
+  {% if ops %}<ul class="contas">{% for o in ops[:a_vista] %}{{ gravada(o) }}{% endfor %}</ul>
+  {% if ops|length > a_vista %}<details class="dobra"><summary>{{ 'Ver a outra' if ops|length == a_vista + 1 else 'Ver as outras ' ~ (ops|length - a_vista) }}</summary>
+    <ul class="contas">{% for o in ops[a_vista:] %}{{ gravada(o) }}{% endfor %}</ul></details>{% endif %}
+  {% else %}<p class="nota">Nenhuma nova foi gravada.</p>{% endif %}
+  {% if r.operacoes_ja %}<p class="nota">{{ '1 linha do arquivo já estava no site e não entrou de novo.' if r.operacoes_ja == 1 else r.operacoes_ja ~ ' linhas do arquivo já estavam no site e não entraram de novo.' }}</p>{% endif %}
+  {% if r.outro_dia %}<details class="dobra"><summary>{{ 'Uma já estava no site com outra data' if r.outro_dia|length == 1 else r.outro_dia|length ~ ' já estavam no site com outra data' }}</summary>
+    <ul class="pontos">{% for x in r.outro_dia %}<li>{{ x|com_valores }}</li>{% endfor %}</ul>
+    <p class="nota">Contei como a mesma. Se foram duas, lance a outra à mão.</p></details>{% endif %}
+</section>
+
+<section class="bloco" id="dividendos">
+  <h2>Dividendos</h2>
+  {% if provs %}{{ inv.dividendos(provs, a_vista) }}{% else %}<p class="nota">Nenhum novo foi gravado.</p>{% endif %}
+  {% if r.proventos_ja %}<p class="nota">{{ '1 já estava no site e não entrou de novo' if r.proventos_ja == 1 else r.proventos_ja ~ ' já estavam no site e não entraram de novo' }}{% if r.completados %}. {{ 'Um estava sem o ativo, e o site completou' if r.completados == 1 else r.completados ~ ' estavam sem o ativo, e o site completou' }}{% endif %}.</p>{% endif %}
+</section>
+
+{% if r.observacoes %}
+<section class="bloco">
+  <h2>Sobre a planilha</h2>
+  <ul class="pontos pontos-texto">{% for x in r.observacoes %}<li>{{ x|com_valores }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if r.fora %}
+<section class="bloco" id="fora">
+  <h2>O que ficou de fora</h2>
+  <ul class="pontos pontos-texto">{% for f in r.fora %}<li>{{ f.motivo }} ({{ '1 linha' if f.qtd == 1 else f.qtd ~ '\u00a0linhas' }}).
+    {% if f['itens'] %}<details class="dobra"><summary>Ver quais ações</summary><ul class="pontos">{% for x in f['itens'] %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<p class="acoes"><a class="botao" href="/investimentos">Ver a carteira</a><a class="botao secundario" href="/investimentos#importar">Importar outro arquivo</a></p>
+{% endif %}
+{% endblock %}

@@ -14,7 +14,6 @@ from cerebro.investimentos.dividendos import provento_antigo
 from cerebro.web import filtros
 from cerebro.web.base import templates
 from cerebro.web.rotas import dados
-from cerebro.web.rotas.investimentos import CAMPO_ARQUIVO
 
 router = APIRouter()
 
@@ -60,7 +59,6 @@ def pagina(request: Request, ano: str = "", mes: str = "", tipo: str = "", ativo
     tipos_presentes = {*lancados.values(), *(x.tipo for x in posicoes)}
     antes, depois = fin.somar_meses(escolhido, -1), fin.somar_meses(escolhido, 1)
     return templates.TemplateResponse(request, "dividendos.html", {
-        "campo_arquivo": CAMPO_ARQUIVO,
         **ctx, "hoje": hoje.isoformat(), "ano_atual": hoje.year, "tem_dividendo": bool(anos),
         "anos": [(str(a), str(a)) for a in sorted({*anos, n_ano or hoje.year})] + [("tudo", "Tudo")],
         "ano": str(n_ano) if n_ano else "tudo", "mes": escolhido, "mes_pedido": escolhido if mes else "",

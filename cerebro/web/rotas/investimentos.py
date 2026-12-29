@@ -21,10 +21,7 @@ from cerebro.financas import banco as fin
 from cerebro.investimentos import banco, carteira, cotacoes, desdobramentos, dividendos, evolucao
 from cerebro.investimentos.banco import ErroCampo
 from cerebro.investimentos.dividendos import provento_antigo
-from cerebro.investimentos.importar_b3 import importar_b3
-from cerebro.investimentos.importar_b3 import texto_relatorio as texto_b3
-from cerebro.investimentos.importar_planilha import importar_planilha
-from cerebro.investimentos.importar_planilha import texto_relatorio as texto_planilha
+from cerebro.investimentos.importar import importar_arquivo
 from cerebro.web import envios, filtros
 from cerebro.web.base import com_valores, templates
 from cerebro.web.rotas import dados
@@ -34,7 +31,8 @@ from comum.dinheiro import centavos, quantidade, quantidade_br as cotas
 router = APIRouter()
 LIMITE_ARQUIVO = 15 * 1024 * 1024
 CONSELHO = "Confira se escolheu o arquivo certo."
-CAMPO_ARQUIVO = envios.campo_arquivo(CONSELHO, LIMITE_ARQUIVO)      # Dividendos tem o mesmo formulário
+CAMPO_ARQUIVO = envios.campo_arquivo(CONSELHO, LIMITE_ARQUIVO)
+IMPORTAR = "/investimentos#importar"
 ESPERA_BOTAO = 45               # segundos que "Atualizar preços agora" espera o Yahoo
 LINHAS_A_VISTA = 6              # operações e dividendos mostrados antes do "ver os outros"
 
@@ -201,7 +199,7 @@ def _tela(request: Request, q: dict[str, str], forms: dict | None = None):
         "medida": filtros.escolha(medida, dados.MEDIDAS, "pct"), "colunas": COLUNAS, "ordem": ordem,
         "ordens": ORDENS if ordem in dict(ORDENS) else [(ordem, "Coluna escolhida"), *ORDENS],
         "a_vista": LINHAS_A_VISTA, "tipos_ativo": banco.TIPOS_ATIVO, "tipos_provento": banco.TIPOS_PROVENTO,
-        "corretoras": banco.CORRETORAS, "nota_previsto": dados.NOTA_PREVISTO,
+        "corretoras": banco.CORRETORAS, "campo_arquivo": CAMPO_ARQUIVO, "nota_previsto": dados.NOTA_PREVISTO,
         "renda_fixa": [x for x in posicoes if x.tipo == "Renda fixa"]}, status_code=422 if forms else 200)
 
 
@@ -422,9 +420,17 @@ def apagar_provento(id_: int):
 
 # ---------------------------------------------------------------- importação
 @router.get("/investimentos/importar")
-def pagina_importar(request: Request):
-    return templates.TemplateResponse(request, "investimentos/importar.html", {
-        **_base(request), "campo_arquivo": CAMPO_ARQUIVO})
+@router.get("/investimentos/importar/b3")
+@router.get("/investimentos/importar/planilha")
+def endereco_antigo():
+    """O envio fica dentro de Investimentos."""
+    return RedirectResponse(IMPORTAR, status_code=303)
+
+
+@router.get("/investimentos/importar/resultado")
+def resultado(request: Request, envio: str = ""):
+    return templates.TemplateResponse(request, "investimentos/resultado.html", {
+        **_base(request), "r": envios.ler(envio), "a_vista": LINHAS_A_VISTA})
 
 
 async def _salvar_temporario(arquivo: UploadFile) -> Path:
@@ -439,36 +445,25 @@ async def _salvar_temporario(arquivo: UploadFile) -> Path:
     return Path(tmp.name)
 
 
-def _importar(fonte: str, caminho: Path) -> tuple[str, int]:
-    """O que dizer e quantas linhas foram lidas."""
+def _importar(caminho: Path, nome: str) -> dict:
     with _con() as con:
-        if fonte == "planilha":
-            rel = importar_planilha(con, caminho)
-            texto = texto_planilha(rel)
-            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
-        else:
-            rel = importar_b3(con, caminho)
-            texto = texto_b3(rel)
-            houve = rel["operacoes_lidas"] or rel["proventos_lidos"]
-        desdobramentos.rever(con)
-        texto += "".join(f" {frase}" for a in carteira.automaticos(con) if (frase := desdobramentos.compras_parecidas(a)))
-        if any(d["suspenso"] for d in carteira.desdobramentos_pendentes(con)):
-            texto += " Um desdobramento que o site tinha lançado ficou em dúvida e saiu da conta: veja o aviso em Investimentos."
-    return texto, houve
+        return importar_arquivo(con, caminho, nome)
 
 
-@router.post("/investimentos/importar/{fonte}")
-async def importar(fonte: str, arquivo: UploadFile = File(...)):
-    if fonte not in ("planilha", "b3"):
-        return _volta("/investimentos/importar", "Tipo de importação desconhecido.", erro=True)
+@router.post("/investimentos/importar")
+@router.post("/investimentos/importar/b3")          # página aberta antes da mudança
+@router.post("/investimentos/importar/planilha")
+async def importar(arquivo: UploadFile = File(...)):
     try:
         caminho = await _salvar_temporario(arquivo)
     except ValueError as e:
-        return _volta("/investimentos/importar", str(e), erro=True)
+        return _volta("/investimentos", str(e), erro=True)
     try:                        # fora da linha que atende o site: ler o arquivo e conferir demora
-        texto, houve = await run_in_threadpool(_importar, fonte, caminho)
+        r = await run_in_threadpool(_importar, caminho, arquivo.filename or "")
     finally:
         caminho.unlink(missing_ok=True)
-    if houve:
+    if r["erro"]:
+        return _volta("/investimentos", r["erro"], erro=True)
+    if r["lidas"]:
         cotacoes.atualizador.garantir()         # em segundo plano: a resposta não espera o Yahoo
-    return _volta("/investimentos/importar", texto, erro=not houve)
+    return RedirectResponse(f"/investimentos/importar/resultado?envio={envios.guardar(r)}", status_code=303)

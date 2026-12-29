@@ -70,7 +70,7 @@
   {{ p.aviso_provento(provento_antigo, 'O rendimento e a comparação com o CDI estão sem os proventos depois dessa data.') }}
   {{ p.grafico('linha', '/dados/evolucao', 'grafico-evolucao', 'Valor da carteira, quanto você colocou e quanto teria no CDI', 320) }}
   {% else %}
-  {{ p.vazio('Nenhuma operação lançada ainda. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra. Para começar do zero, lance uma compra no fim desta página.', '/investimentos/importar', 'Importar investimentos') }}
+  {{ p.vazio('Nenhuma operação lançada ainda. Importe a sua planilha ou os arquivos da B3 e a evolução aparece desde a primeira compra. Para começar do zero, lance uma compra no fim desta página.', '/investimentos#importar', 'Importar investimentos') }}
   {% endif %}
   {% endcall %}
 
@@ -172,6 +172,27 @@
   {% endcall %}
   {% endif %}
 
+  {% call p.bloco('Importar compras, vendas e dividendos', 'Um envio só. O site descobre qual é o arquivo e grava o que ainda não está aqui.', 'larga-12', 'importar') %}
+  <ol class="passos">
+    <li>Entre na <a href="https://www.investidor.b3.com.br" rel="noopener">Área do Investidor da B3</a> com o seu CPF. É de graça.</li>
+    <li>Abra Extratos e depois Movimentação.</li>
+    <li>Escolha o período e baixe em Excel.</li>
+    <li>Envie o arquivo aqui. O que já está lançado não entra de novo.</li>
+  </ol>
+  <form method="post" action="/investimentos/importar" enctype="multipart/form-data" class="envio">
+    <label class="campo"><span>Arquivo em Excel (.xlsx)</span><input type="file" name="arquivo" accept=".xlsx" required {{ campo_arquivo|xmlattr }}></label>
+    <button class="botao">Importar</button>
+  </form>
+  <details class="dobra"><summary>Quais arquivos servem e o que entra</summary>
+    <ul class="pontos">
+      <li>Movimentação da B3: compras, vendas e dividendos de todas as corretoras. Transferência entre corretoras, empréstimo de ações e bonificação ficam de fora.</li>
+      <li>Negociação da B3: só compras e vendas.</li>
+      <li>Sua planilha Controle de Patrimônio: abas Operações - B3 e Proventos - B3. A aba Consolidado - B3 serve para conferir. Compra com preço zero soma cotas sem mudar o custo.</li>
+      <li>Você pode enviar os três, em qualquer ordem e mais de uma vez. Quando o arquivo e o site não combinam, nada é gravado e o resultado mostra a dúvida.</li>
+      <li>O saldo das contas não muda.</li>
+    </ul></details>
+  {% endcall %}
+
   {% set r = registrar %}
   {% call p.bloco('Lançar compra ou venda', '', 'larga-7', 'lancar') %}
   {% if r %}<p class="lembrete">{{ icone('alerta') }}<span>Confira as cotas novas de {{ r.ticker }} no extrato da corretora e grave. O preço fica em zero porque elas não custaram nada.</span></p>{% endif %}
@@ -207,12 +228,6 @@
     <button class="botao larga">Gravar dividendo</button>
   </form>
   {% endcall %}
-  {% if tem_operacao %}
-  {% call p.bloco('Trazer de um arquivo', '', '', 'importar') %}
-  <p class="nota">Sua planilha ou os arquivos da B3 trazem várias compras, vendas e dividendos de uma vez.</p>
-  <p class="acao"><a class="botao secundario" href="/investimentos/importar">Importar investimentos</a></p>
-  {% endcall %}
-  {% endif %}
   </div>
 </div>
 <datalist id="lista-ativos">{% for t, _ in ativos %}<option value="{{ t }}">{% endfor %}</datalist>

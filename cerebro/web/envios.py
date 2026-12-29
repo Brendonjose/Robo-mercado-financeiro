@@ -1,5 +1,7 @@
 """Arquivos enviados (extrato e planilha) enquanto a pessoa confere.
 
+O resultado da importação de investimentos também fica aqui, para a página poder ser recarregada.
+
 O arquivo em si nunca é gravado: guardamos só as linhas lidas dele, numa pasta temporária que só o dono do
 serviço abre. Some ao gravar ou cancelar; o que for abandonado é apagado depois de duas horas.
 """

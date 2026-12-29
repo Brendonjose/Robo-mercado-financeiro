@@ -3,13 +3,36 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from datetime import date, datetime
+
+import openpyxl
 
 from cerebro.investimentos.banco import sem_acento
 from comum.dinheiro import centavos
 
 RE_TICKER = re.compile(r"[A-Z]{4}\d{1,2}")
+
+
+class ErroArquivo(ValueError):
+    """O arquivo não abre como Excel."""
+
+
+def ler_abas(caminho, quer=lambda titulo: True, ate: int | None = None) -> list[tuple[str, list[tuple]]]:
+    """[(título, linhas)] das abas em que `quer(título)` vale, até a linha `ate`."""
+    # arquivo estragado falha de muitos jeitos dentro do openpyxl (zip, XML, tipo), na abertura ou só ao ler as linhas
+    try:
+        wb = openpyxl.load_workbook(caminho, data_only=True, read_only=True)
+        try:
+            abas = []
+            for ws in wb.worksheets:
+                if quer(ws.title):
+                    ws.reset_dimensions()       # o arquivo da B3 diz que a aba só tem a célula A1
+                    abas.append((ws.title, [tuple(r) for r in ws.iter_rows(max_row=ate, values_only=True)]))
+            return abas
+        finally:
+            wb.close()
+    except Exception as e:
+        raise ErroArquivo("Não consegui abrir o arquivo como Excel (.xlsx). Ele é de outro tipo ou está incompleto.") from e
 
 
 def chave_coluna(texto) -> str:
@@ -69,10 +92,20 @@ def ler_data(v) -> str | None:
     return None
 
 
-def contagem(assunto: str, novo: str, novos: int, ja_existiam: int) -> str:
-    """'Operações: 1 nova, 3 já existiam.' (`novo`: "novo" ou "nova")."""
-    return (f"{assunto}: {novos} {novo}{'' if novos == 1 else 's'}, "
-            f"{ja_existiam} já {'existia' if ja_existiam == 1 else 'existiam'}.")
+def dia_br(dia: str) -> str:
+    return f"{dia[8:10]}/{dia[5:7]}/{dia[:4]}"
+
+
+def relatorio() -> dict:
+    """O que uma importação conta, para a página de resultado. `duvidas`: {"titulo", "texto", "fazer"}, nada disso foi
+    gravado ou precisa de conferência; `outro_dia`: já existiam, com a data diferente em um pregão."""
+    return {"operacoes_lidas": 0, "operacoes_novas": 0, "operacoes_ja_existiam": 0, "proventos_lidos": 0, "proventos_novos": 0,
+            "proventos_ja_existiam": 0, "proventos_completados": 0, "operacoes": [], "proventos": [], "duvidas": [], "outro_dia": [],
+            "erros": []}
+
+
+def duvida(rel: dict, titulo: str, texto: str, fazer: str) -> None:
+    rel["duvidas"].append({"titulo": titulo, "texto": texto, "fazer": fazer})
 
 
 def ler_numero(v) -> float | None:
@@ -103,18 +136,6 @@ def ticker_valido(v) -> str | None:
     if re.fullmatch(r"[A-Z]{4}\d{1,2}F", s):          # fracionário
         return s[:-1]
     return None
-
-
-class Ocorrencias:
-    """Numera repetições da mesma chave dentro de um arquivo: 2 compras iguais no mesmo dia
-    viram ...|1 e ...|2. Assim, importar o arquivo de novo gera as mesmas chaves."""
-
-    def __init__(self) -> None:
-        self.cont: Counter = Counter()
-
-    def chave(self, base: str) -> str:
-        self.cont[base] += 1
-        return f"{base}|{self.cont[base]}"
 
 
 def chave_operacao(data: str, ticker: str, operacao: str, quantidade: float, preco: int) -> str:

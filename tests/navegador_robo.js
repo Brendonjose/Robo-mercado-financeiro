@@ -65,7 +65,7 @@ const { chromium } = require('playwright');
 
   // arquivo acima do limite: avisa antes de enviar, com o texto do servidor
   for (const [url, forma] of [['gastos/importar', '/gastos/importar'], ['apagar/dividas/planilha', '/apagar/dividas/planilha'],
-                              ['investimentos/importar', '/investimentos/importar/planilha'], ['investimentos/importar', '/investimentos/importar/b3']]) {
+                              ['investimentos', '/investimentos/importar']]) {
     await p.goto(base + url); await parado();
     const form = p.locator(`form[action="${forma}"]`), campo = form.locator('input[type=file]');
     const limite = +await campo.getAttribute('data-limite'), aviso = await campo.getAttribute('data-limite-aviso');

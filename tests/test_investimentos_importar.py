@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from cerebro.investimentos import banco, carteira
 from cerebro.investimentos.importar_b3 import importar_b3
-from cerebro.investimentos.importar_planilha import importar_planilha, texto_relatorio
+from cerebro.investimentos.importar_planilha import importar_planilha, observacoes
 from comum import pessoal_db
 from tests.test_web import _texto
 
@@ -91,7 +91,7 @@ def test_importar_planilha_sintetica(con, tmp_path):
     assert por["BETA11"] == 500 + 500 + 500 + 250       # deduzido pela quantidade (5 cotas) + código BETA11L
     assert por["ALFA3"] == 180                          # JCP: 18 cotas na data
     assert por[None] == 30                              # reembolso sem quantidade
-    assert "Sem código" in texto_relatorio(rel)
+    assert any("Sem código" in x for x in observacoes(rel))
 
 
 def test_importar_planilha_duas_vezes_nao_duplica(con, tmp_path):
@@ -129,7 +129,7 @@ def b3_sintetico(caminho):
     mov.append(["Credito", "20/03/2025", "Dividendo", "BBAS3 - BANCO DO BRASIL S/A", "XP INVESTIMENTOS", 207, 0.1, 20.7])
     mov.append(["Credito", "21/03/2025", "Juros Sobre Capital Próprio", "BBAS3 - BANCO DO BRASIL S/A", "XP INVESTIMENTOS", 207, 0.05, "10,35"])
     mov.append(["Credito", "14/04/2025", "Rendimento", "HGLG11 - PATRIA LOG FDO INV IMOB", "XP INVESTIMENTOS", 2, 1.1, 2.2])
-    mov.append(["Credito", "11/02/2025", "Transferência - Liquidação", "BBAS3 - BANCO DO BRASIL S/A", "RICO", 100, 26, 2600])
+    mov.append(["Credito", "13/02/2025", "Transferência - Liquidação", "BBAS3 - BANCO DO BRASIL S/A", "RICO", 200, 26, 5200])
     mov.append(["Debito", "11/02/2025", "Dividendo", "BBAS3 - BANCO DO BRASIL S/A", "RICO", 1, "-", "-"])
     wb.save(caminho)
 
@@ -138,7 +138,7 @@ def test_importar_b3(con, tmp_path):
     arq = tmp_path / "b3.xlsx"
     b3_sintetico(arq)
     rel = importar_b3(con, arq)
-    assert len(rel["abas"]) == 2
+    assert len(rel["abas"]) == 2 and rel["duvidas"] == []          # a mesma compra nas duas abas conta uma vez
     assert rel["operacoes_novas"] == 4 and rel["proventos_novos"] == 3
     assert rel["linhas_ignoradas"].get("Mercado de opções/termo/futuro") == 1
     pos = {p.ticker: p for p in carteira.calcular(con)}
@@ -174,7 +174,6 @@ def test_paginas_investimentos(con, tmp_path):
     assert "BBAS3" in t and "R$ 255,00" in t and "R$ 3,21" in t
     r = c.get("/investimentos/lancamentos")
     assert r.status_code == 200 and "BBAS3" in r.text
-    assert c.get("/investimentos/importar").status_code == 200
     r = c.post("/investimentos/operacao/1/apagar", follow_redirects=False)
     assert "apagada" in r.headers["location"]
     assert con.execute("SELECT COUNT(*) FROM inv_operacoes").fetchone()[0] == 0
@@ -186,13 +185,13 @@ def test_upload_planilha_e_b3(con, tmp_path):
     b3_sintetico(tmp_path / "b3.xlsx")
     c = TestClient(app)
     with open(tmp_path / "plan.xlsx", "rb") as f:
-        r = c.post("/investimentos/importar/planilha", files={"arquivo": ("plan.xlsx", f)}, follow_redirects=False)
+        r = c.post("/investimentos/importar", files={"arquivo": ("plan.xlsx", f)}, follow_redirects=False)
     assert r.status_code == 303 and "erro" not in r.headers["location"]
     with open(tmp_path / "b3.xlsx", "rb") as f:
-        r = c.post("/investimentos/importar/b3", files={"arquivo": ("b3.xlsx", f)}, follow_redirects=False)
+        r = c.post("/investimentos/importar", files={"arquivo": ("b3.xlsx", f)}, follow_redirects=False)
     assert r.status_code == 303 and "erro" not in r.headers["location"]
     r = c.get(r.headers["location"])
-    assert "novas" in r.text
+    assert "4 compras e vendas gravadas" in r.text and "3 dividendos gravados" in r.text
     assert "ALFA3" in c.get("/investimentos").text
 
 

@@ -158,14 +158,11 @@ def test_voltar_depois_de_salvar_nao_diz_que_nada_foi_gravado(site, con, corrent
 
 # ---------------------------------------------------------------- 12. resumo da importação
 def test_resumo_da_planilha_em_lista_com_o_ativo_que_difere():
-    from cerebro.investimentos.importar_planilha import texto_relatorio
-    rel = {"operacoes_novas": 1, "operacoes_ja_existiam": 2, "proventos_novos": 2, "proventos_ja_existiam": 1,
-           "proventos_repetidos_na_planilha": 1, "proventos_sem_ativo": 1, "operacoes_sem_codigo": {"EMPRESA X": 1}, "erros": [],
+    from cerebro.investimentos.importar_planilha import observacoes
+    rel = {"proventos_repetidos_na_planilha": 1, "proventos_sem_ativo": 1, "operacoes_sem_codigo": {"EMPRESA X": 1}, "erros": [],
            "conferencia": [{"ticker": "BBAS3", "cotas_calculadas": 10, "cotas_planilha": 12.5, "pm_calculado": 20.0, "pm_planilha": 20.0},
                            {"ticker": "HGLG11", "cotas_calculadas": 3, "cotas_planilha": 3, "pm_calculado": 160.5, "pm_planilha": 161.0}]}
-    linhas = texto_relatorio(rel).split("\n")
-    assert linhas[0] == "Operações: 1 nova, 2 já existiam."
-    assert linhas[1] == "Proventos: 2 novos, 1 já existia."
+    linhas = observacoes(rel)
     assert any(x.startswith("1 linha de provento repetida") and "foi ignorada" in x for x in linhas)
     assert any(x.startswith("1 provento ficou sem ativo") for x in linhas)
     assert "BBAS3: 10 cotas aqui, 12,5 na planilha." in linhas
@@ -173,9 +170,9 @@ def test_resumo_da_planilha_em_lista_com_o_ativo_que_difere():
 
 
 def test_aviso_com_varias_linhas_vira_lista(site):  # noqa: F811
-    html = site.get("/investimentos/importar", params={"aviso": "Operações: 1 nova.\n<b>x</b>"}).text
+    html = site.get("/investimentos", params={"aviso": "Operações: 1 nova.\n<b>x</b>"}).text
     assert re.search(r'<div class="aviso[^>]*role="status"[^>]*>\s*<ul>\s*<li>Operações: 1 nova.</li>\s*<li>&lt;b&gt;x', html)
-    assert '<p class="aviso ' in site.get("/investimentos/importar?aviso=uma+linha").text
+    assert '<p class="aviso ' in site.get("/investimentos?aviso=uma+linha").text
 
 
 # ---------------------------------------------------------------- 19. número escrito do jeito americano

@@ -14,7 +14,7 @@ from comum.dinheiro import brl
 from tests.test_web import HOJE, _investir, _texto, con, site  # noqa: F401  (con e site são fixtures)
 
 FIXO = "Estimativa, valor bruto. O mês é aproximado."
-PAGINAS = ["/investimentos", "/investimentos/lancamentos", "/investimentos/importar", "/dividendos"]
+PAGINAS = ["/investimentos", "/investimentos/lancamentos", "/investimentos/importar/resultado", "/dividendos"]
 
 
 def _bloco(html: str, id_: str) -> str:
@@ -56,9 +56,9 @@ def test_paginas_vazias(site):  # noqa: F811
         assert r.status_code == 200, url
         assert 'class="largura conteudo antiga"' not in r.text, url     # visual novo
     assert "Nenhuma operação lançada" in _texto(site.get("/investimentos").text)
-    assert "/investimentos/importar" in site.get("/investimentos").text
+    assert "/investimentos#importar" in site.get("/investimentos").text
     t = _texto(site.get("/dividendos").text)
-    assert "Nenhum dividendo" in t and "Movimentação" in t
+    assert "Nenhum dividendo" in t and "Importar investimentos" in t
 
 
 def test_menu_e_inicio_levam_as_paginas(site, cheia):  # noqa: F811
@@ -238,8 +238,9 @@ def test_aviso_e_linha_sem_ativo(site, con):  # noqa: F811
     html = site.get("/dividendos").text
     t = _texto(html)
     assert "Último provento lançado em 14/02/2026" in t
-    assert 'href="#importar-b3"' in html and "Área do Investidor" in t and "Extratos" in t and "Movimentação" in t
-    assert 'action="/investimentos/importar/b3"' in html
+    assert 'href="/investimentos#importar">Importar investimentos</a></span>' in html
+    passos = _texto(_bloco(site.get("/investimentos").text, "importar"))
+    assert "Área do Investidor" in passos and "Extratos" in passos and "Movimentação" in passos
     linha = _texto(_bloco(html, "por-ativo"))
     assert "Sem ativo identificado" in linha and brl(900) in linha and brl(1_900) in linha
     assert "Sem ativo identificado" not in _texto(_bloco(site.get("/dividendos?ativo=ALFA3").text, "por-ativo"))
@@ -541,15 +542,15 @@ def test_compra_parecida_depois_do_entendi(site, con):  # noqa: F811
 
 
 def test_importacao_nao_segura_o_site(site, con, monkeypatch):  # noqa: F811
-    def importar(con, caminho):
+    def importar(con, caminho, nome):
         with pytest.raises(RuntimeError):               # nesta linha não corre a que atende o site
             asyncio.get_running_loop()
         lidos.append(1)
         raise ValueError("chega")
     lidos = []
-    monkeypatch.setattr(rota, "importar_planilha", importar)
+    monkeypatch.setattr(rota, "importar_arquivo", importar)
     with pytest.raises(ValueError, match="chega"):
-        site.post("/investimentos/importar/planilha", files={"arquivo": ("x.xlsx", b"x")})
+        site.post("/investimentos/importar", files={"arquivo": ("x.xlsx", b"x")})
     assert lidos
 
 

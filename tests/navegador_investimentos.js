@@ -134,7 +134,7 @@ const { chromium } = require('playwright');
   });
 
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const caminho of ['investimentos', 'investimentos?ativo=AAAA3', 'investimentos/lancamentos?p=tudo', 'investimentos/importar', 'dividendos', 'dividendos?ano=tudo']) {
+  for (const caminho of ['investimentos', 'investimentos?ativo=AAAA3', 'investimentos/lancamentos?p=tudo', 'investimentos/importar/resultado', 'dividendos', 'dividendos?ano=tudo']) {
     await etapa('celular ' + caminho, async () => { await abrir(caminho); await semRolagem('celular ' + caminho); });
   }
   await etapa('lista no celular', async () => {

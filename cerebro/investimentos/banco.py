@@ -136,6 +136,16 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         confirmado_ate INTEGER,             -- última operação que existia quando a pessoa confirmou
         UNIQUE (ticker, data_yahoo)
     );
+    -- saídas de ações sem preço vistas na Movimentação da B3 (empréstimo): a devolução pode vir só no arquivo seguinte
+    CREATE TABLE IF NOT EXISTS inv_emprestimos (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticker       TEXT NOT NULL,
+        data         TEXT NOT NULL,         -- dia da saída (liquidação)
+        quantidade   REAL NOT NULL,
+        ordem        INTEGER NOT NULL,      -- 1, 2... para saídas iguais no mesmo dia
+        devolvido_em TEXT,
+        UNIQUE (ticker, data, quantidade, ordem)
+    );
     -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais
     CREATE TABLE IF NOT EXISTS inv_avisos_dispensados (
         ticker    TEXT NOT NULL,

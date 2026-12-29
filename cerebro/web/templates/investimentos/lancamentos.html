@@ -40,7 +40,7 @@
   </table>
   {% if operacoes|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ operacoes|length - 12 }}</span><span class="se-aberto">Mostrar só os 12 mais novos</span></summary></details>{% endif %}
   {% elif ha_operacoes %}<p class="frase">Nenhuma operação com este filtro. Escolha um período maior ou outra corretora.</p>
-  {% else %}{{ p.vazio('Nenhuma operação lançada ainda.', '/investimentos/importar', 'Importar investimentos') }}{% endif %}
+  {% else %}{{ p.vazio('Nenhuma operação lançada ainda.', '/investimentos#importar', 'Importar investimentos') }}{% endif %}
   {% endcall %}
 
   {% set sub_provs %}{% if proventos %}{{ proventos|length }} {{ 'pagamento' if proventos|length == 1 else 'pagamentos' }} no período{% endif %}{% endset %}
@@ -60,7 +60,7 @@
   </table>
   {% if proventos|length > 12 %}<details class="dobra mostrar-todos"><summary><span class="se-fechado">Ver mais {{ proventos|length - 12 }}</span><span class="se-aberto">Mostrar só os 12 mais novos</span></summary></details>{% endif %}
   {% elif ha_proventos %}<p class="frase">Nenhum dividendo com este filtro. Escolha um período maior ou outra corretora.</p>
-  {% else %}{{ p.vazio('Nenhum dividendo lançado ainda.', '/dividendos#importar-b3', 'Trazer da B3') }}{% endif %}
+  {% else %}{{ p.vazio('Nenhum dividendo lançado ainda.', '/investimentos#importar', 'Importar investimentos') }}{% endif %}
   {% endcall %}
 
   {% if realizados %}

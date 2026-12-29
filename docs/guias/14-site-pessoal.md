@@ -58,11 +58,11 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
 
 ## 4. Trazer os investimentos da planilha
 
-1. Abra **Investimentos** e toque em **Importar investimentos**. Abre a página com o mesmo nome.
-2. No bloco **Sua planilha**, escolha o Excel do Controle de Patrimônio (até 15 MB) e toque em **Importar planilha**.
-   ✅ Aparece um resumo com quantas operações e proventos entraram. A importação não mexe no saldo das contas.
-3. Leia o resumo até o fim. Se ele disser que algo **não** foi importado, anote o nome: você lança à mão em
-   **Lançar**, **Compra ou venda de ativo**.
+1. Abra **Investimentos** e desça até **Importar compras, vendas e dividendos**. É o único lugar de envio: o site descobre
+   sozinho qual é o arquivo.
+2. Escolha o Excel do Controle de Patrimônio (até 15 MB) e toque em **Importar**.
+   ✅ Aparece **Resultado da importação**, com o que foi gravado. A importação não mexe no saldo das contas.
+3. Leia o resultado até o fim. O que está em **Dúvidas** precisa de você: cada uma diz o que fazer.
 4. Volte para **Investimentos** e compare as quantidades com o aplicativo da corretora.
    ✅ A lista mostra os seus ativos, quanto você colocou e quanto valem hoje.
 
@@ -94,17 +94,29 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
 O dinheiro sai do saldo na hora. Errou? Abra as contas já pagas e toque em **Desfazer**. Se a conta estiver no extrato
 que você ainda vai importar, não precisa tocar em nada.
 
-## 7. Trazer os dividendos da B3
+## 7. Trazer compras, vendas e dividendos da B3
 
-1. Entre na **Área do Investidor da B3** (o endereço está na página **Importar investimentos**).
-2. Lá, abra **Extratos** e depois **Movimentação**, escolha o período e baixe em Excel. Comece do último dividendo que está
-   na sua planilha.
-3. No site, em **Investimentos**, **Importar investimentos**, bloco **Dividendos, da B3**, escolha o arquivo e toque em
-   **Importar da B3**.
-   ✅ Aparece quantos proventos entraram e quantos já existiam.
+1. Entre na **Área do Investidor da B3** (o endereço está em **Investimentos**, no bloco **Importar compras, vendas e
+   dividendos**).
+2. Lá, abra **Extratos** e depois **Movimentação**, escolha o período e baixe em Excel. Um período que comece antes da sua
+   última importação é melhor: o site compara e não repete.
+3. No site, nesse mesmo bloco, escolha o arquivo e toque em **Importar**.
+   ✅ Aparece o que foi gravado, o que já existia, as dúvidas e o que ficou de fora.
 4. Abra **Dividendos**. ✅ As barras cheias são o que você recebeu; as listradas são uma estimativa do que vem.
 
 Repita uma vez por mês. Pode enviar períodos repetidos: o que já está lá não entra de novo.
+
+**O que entra da Movimentação:** compras, vendas, dividendos, JCP e rendimentos. A B3 mostra a data em que a compra foi paga;
+o site grava a data do negócio, dois pregões antes.
+
+**O que fica de fora:** ações que só mudaram de corretora (custódia), ações emprestadas que saem e voltam, bonificação (o site
+lança sozinho quando confirma), direitos de subscrição e o dinheiro de frações.
+
+**Dúvidas:** quando o arquivo e o site mostram quantidades diferentes no mesmo dia, ou quando uma entrada pode ser a volta de
+ações emprestadas, o site **não grava** e mostra os dois números. Confira na corretora e, se for o caso, lance à mão. No envio
+seguinte a dúvida some.
+
+O arquivo **Negociação**, da mesma área da B3, também serve, mas só traz compras e vendas.
 
 ## 8. Importar os extratos
 

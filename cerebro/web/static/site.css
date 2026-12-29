@@ -552,6 +552,8 @@ select {
 .lista-nome small { display: block; color: var(--apoio); font-size: 14px; }
 .lista-texto li { display: block; }
 .lista-texto b { display: block; font-weight: 600; text-align: left; }
+.duvidas p { margin-top: 4px; }
+.pontos .dobra { border: 0; margin: 0; padding: 0; }
 .lista-resultado { margin-top: 0; font-weight: 600; font-size: 17px; }
 .bloco > .lista-simples:first-child { margin-top: -6px; }
 .coluna { display: grid; gap: 20px; align-content: start; }

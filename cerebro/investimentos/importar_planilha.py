@@ -10,7 +10,7 @@ Abas usadas (encontradas pelo nome, sem ligar para acento/maiúscula):
   Blocos colados por cima de outros (mesma linha repetida em blocos diferentes) contam 1 vez.
 - "Consolidado - B3": usada para o mapa de nomes e para CONFERIR cotas e preço médio.
 
-Idempotente: cada linha vira uma chave; importar de novo não duplica.
+Importar de novo, ou depois dos arquivos da B3, não duplica: quem compara é sem_repetir.py.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from cerebro.investimentos import banco, carteira
-from cerebro.investimentos.importar_comum import (Ocorrencias, achar_cabecalho, chave_operacao,
-                                                  chave_provento, coluna, contagem, ler_centavos, ler_data,
-                                                  ler_numero, ticker_valido, valor_em)
+from cerebro.investimentos.importar_comum import (ErroArquivo, achar_cabecalho, coluna, duvida, ler_abas, ler_centavos, ler_data,
+                                                  ler_numero, relatorio, ticker_valido, valor_em)
+from cerebro.investimentos.sem_repetir import gravar_operacoes, gravar_proventos
 from comum.dinheiro import brl, quantidade_br
 
 # Nomes que às vezes não estão no Consolidado (empresa vendida ou comprada depois).
@@ -32,25 +32,28 @@ NOMES_CONHECIDOS = {
 }
 
 
+ABAS = ("consolidado", "operac", "provento")
+CABECALHO_OPERACOES = ["operacao", "data", "nome"]
+CABECALHO_PROVENTOS = ["pagamento", "valor liquido"]
+
+
 def _norm_nome(texto) -> str:
     return " ".join(banco.sem_acento(texto).split())
 
 
-def _aba(wb, *palavras: str):
-    for ws in wb.worksheets:
-        n = banco.sem_acento(ws.title)
-        if all(p in n for p in palavras):
-            return ws
-    return None
+def _aba(abas, palavra: str) -> list[tuple] | None:
+    """As linhas da primeira aba que tem a palavra no nome."""
+    return next((linhas for titulo, linhas in abas if palavra in banco.sem_acento(titulo)), None)
 
 
-def _linhas(ws) -> list[tuple]:
-    return [tuple(r) for r in ws.iter_rows(values_only=True)] if ws is not None else []
+def reconhece(abas) -> bool:
+    return (achar_cabecalho(_aba(abas, "operac") or [], CABECALHO_OPERACOES)[0] is not None
+            or achar_cabecalho(_aba(abas, "provento") or [], CABECALHO_PROVENTOS)[0] is not None)
 
 
-def ler_consolidado(ws) -> tuple[dict[str, str], dict[str, dict]]:
+def ler_consolidado(linhas) -> tuple[dict[str, str], dict[str, dict]]:
     """-> (nome normalizado -> código, código -> {"nome", "cotas", "preco_medio", "total", "tipo"})."""
-    linhas = _linhas(ws)
+    linhas = linhas or []
     i, mapa = achar_cabecalho(linhas, ["codigo", "nome"])
     if i is None:
         return {}, {}
@@ -73,9 +76,8 @@ def ler_consolidado(ws) -> tuple[dict[str, str], dict[str, dict]]:
     return nomes, posicao
 
 
-def _ler_operacoes(ws, nomes: dict[str, str], rel: dict) -> list[dict]:
-    linhas = _linhas(ws)
-    i, mapa = achar_cabecalho(linhas, ["operacao", "data", "nome"])
+def _ler_operacoes(linhas, nomes: dict[str, str], rel: dict) -> list[dict]:
+    i, mapa = achar_cabecalho(linhas, CABECALHO_OPERACOES)
     if i is None:
         rel["erros"].append("Aba de operações sem o cabeçalho esperado (Operação, Data, Nome Empresa).")
         return []
@@ -94,7 +96,8 @@ def _ler_operacoes(ws, nomes: dict[str, str], rel: dict) -> list[dict]:
         preco = ler_numero(valor_em(linha, jp))
         nome = valor_em(linha, jn) or ""
         if not data or not q or preco is None or preco < 0 or (preco == 0 and op == "venda"):
-            rel["erros"].append(f"Linha {n_linha} das operações sem data, quantidade ou preço.")
+            duvida(rel, f"Linha {n_linha} da aba de operações", "Falta a data, a quantidade ou o preço, e ela não entrou.",
+                   "Complete a linha na planilha e envie de novo.")
             continue
         cod = ticker_valido(valor_em(linha, jc))
         if not cod:
@@ -110,16 +113,15 @@ def _ler_operacoes(ws, nomes: dict[str, str], rel: dict) -> list[dict]:
         if preco_c == 0:
             rel["bonificacoes"] = rel.get("bonificacoes", 0) + 1
         saida.append({"data": data, "ticker": cod, "operacao": op, "quantidade": q, "preco": preco_c,
-                      "valor": valor, "nome": str(nome).strip(), "dica": valor_em(linha, jt) or ""})
+                      "valor": valor, "nome": str(nome).strip(), "tipo": banco.classificar(cod, nome, dica=valor_em(linha, jt) or "")})
     rel["operacoes_sem_codigo"] = dict(sem_codigo)
     return saida
 
 
-def _ler_proventos(ws, rel: dict) -> list[dict]:
-    linhas = _linhas(ws)
-    i, mapa = achar_cabecalho(linhas, ["pagamento", "valor liquido"])
+def _ler_proventos(linhas, rel: dict) -> list[dict]:
+    i, mapa = achar_cabecalho(linhas or [], CABECALHO_PROVENTOS)
     if i is None:
-        if ws is not None:
+        if linhas is not None:
             rel["erros"].append("Aba de proventos sem o cabeçalho esperado (Pagamento, Valor líquido).")
         return []
     jprod, jd = coluna(mapa, "produto"), coluna(mapa, "pagamento")
@@ -185,7 +187,7 @@ def deduzir_ativos(provs: list[dict], posicoes: dict[str, carteira.Posicao]) -> 
             continue
         cand = _candidatos(p, posicoes)
         if len(cand) == 1:
-            p["ticker"] = cand.pop()
+            p["ticker"], p["deduzido"] = cand.pop(), True
         elif cand:
             pendentes.append((p, cand))
     por_cota: dict[tuple, list[float]] = defaultdict(list)
@@ -196,7 +198,7 @@ def deduzir_ativos(provs: list[dict], posicoes: dict[str, carteira.Posicao]) -> 
         unit = p["valor"] / p["quantidade"]
         bons = {t for t in cand if any(abs(u - unit) <= 0.2 * max(u, unit) for u in por_cota[(t, p["tipo"])])}
         if len(bons) == 1:
-            p["ticker"] = bons.pop()
+            p["ticker"], p["deduzido"] = bons.pop(), True
 
 
 def conferir(con, consolidado: dict[str, dict]) -> list[dict]:
@@ -217,66 +219,36 @@ def conferir(con, consolidado: dict[str, dict]) -> list[dict]:
 
 def importar_planilha(con, caminho: Path | str) -> dict:
     """Importa operações e proventos. Devolve um relatório (dicionário)."""
-    import openpyxl
-
     banco.criar_tabelas(con)
-    rel = {"operacoes_lidas": 0, "operacoes_novas": 0, "operacoes_ja_existiam": 0,
-           "operacoes_sem_codigo": {}, "proventos_lidos": 0, "proventos_novos": 0,
-           "proventos_ja_existiam": 0, "proventos_repetidos_na_planilha": 0,
-           "proventos_sem_ativo": 0, "ativos": 0, "conferencia": [], "erros": []}
+    rel = {**relatorio(), "operacoes_sem_codigo": {}, "proventos_repetidos_na_planilha": 0, "proventos_sem_ativo": 0,
+           "conferencia": []}
     try:
-        wb = openpyxl.load_workbook(caminho, data_only=True, read_only=True)
-    except Exception as e:
-        rel["erros"].append(f"Não consegui abrir o arquivo como Excel (.xlsx): {e}")
+        abas = ler_abas(caminho, lambda titulo: any(p in banco.sem_acento(titulo) for p in ABAS))
+    except ErroArquivo as e:
+        rel["erros"].append(str(e))
         return rel
-    try:
-        nomes, consolidado = ler_consolidado(_aba(wb, "consolidado"))
-        ws_ops = _aba(wb, "operac")
-        if ws_ops is None:
-            rel["erros"].append("Não achei a aba de operações (ex.: 'Operações - B3').")
-            ops = []
-        else:
-            ops = _ler_operacoes(ws_ops, nomes, rel)
-        provs = _ler_proventos(_aba(wb, "provento"), rel)
-    finally:
-        wb.close()
+    nomes, consolidado = ler_consolidado(_aba(abas, "consolidado"))
+    linhas_ops = _aba(abas, "operac")
+    if linhas_ops is None:
+        rel["erros"].append("Não achei a aba de operações (ex.: 'Operações - B3').")
+    ops = _ler_operacoes(linhas_ops, nomes, rel) if linhas_ops is not None else []
+    provs = _ler_proventos(_aba(abas, "provento"), rel)
 
-    oc = Ocorrencias()
-    for o in ops:
-        rel["operacoes_lidas"] += 1
-        tipo = banco.classificar(o["ticker"], o["nome"], dica=o["dica"])
-        chave = oc.chave(chave_operacao(o["data"], o["ticker"], o["operacao"], o["quantidade"], o["preco"]))
-        novo = banco.registrar_operacao(con, o["data"], o["ticker"], o["operacao"], o["quantidade"],
-                                        o["preco"], tipo=tipo, nome=o["nome"], origem="planilha",
-                                        chave=chave, valor=o["valor"])
-        rel["operacoes_novas" if novo else "operacoes_ja_existiam"] += 1
-
+    # a planilha é o histórico inteiro: o que veio antes da primeira linha dela também foi olhado
+    gravar_operacoes(con, ops, "planilha", ("", max((o["data"] for o in ops), default="")), rel)
     posicoes = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
     deduzir_ativos(provs, posicoes)
-    oc = Ocorrencias()
-    for p in provs:
-        rel["proventos_lidos"] += 1
-        tk = p["ticker"]
-        if not tk:
-            rel["proventos_sem_ativo"] += 1
-        chave = oc.chave(chave_provento(p["data"], p["tipo"], p["valor"]))
-        novo = banco.registrar_provento(con, p["data"], tk, p["tipo"], p["valor"], p["quantidade"],
-                                        p["corretora"], origem="planilha", chave=chave)
-        rel["proventos_novos" if novo else "proventos_ja_existiam"] += 1
+    rel["proventos_sem_ativo"] = sum(1 for p in provs if not p["ticker"])
+    gravar_proventos(con, provs, "planilha", rel)
 
-    rel["ativos"] = len({o["ticker"] for o in ops})
     if consolidado:
         rel["conferencia"] = conferir(con, consolidado)
     return rel
 
 
-MAX_DIFERENCAS = 15          # o resumo viaja no endereço da página
-
-
-def texto_relatorio(rel: dict) -> str:
-    """Resumo para mostrar no site, um assunto por linha."""
-    partes = [contagem("Operações", "nova", rel["operacoes_novas"], rel["operacoes_ja_existiam"]),
-              contagem("Proventos", "novo", rel["proventos_novos"], rel["proventos_ja_existiam"])]
+def observacoes(rel: dict) -> list[str]:
+    """O que contar da planilha além das listas, uma frase por item."""
+    partes = []
     n = rel.get("proventos_repetidos_na_planilha")
     if n:
         partes.append(f"{n} linha de provento repetida na planilha (bloco colado duas vezes) foi ignorada." if n == 1 else
@@ -292,10 +264,8 @@ def texto_relatorio(rel: dict) -> str:
     if diferentes:
         partes.append("Este ativo não bate com a aba Consolidado:" if len(diferentes) == 1 else
                       f"Estes {len(diferentes)} ativos não batem com a aba Consolidado:")
-        partes += [_diferenca(d) for d in diferentes[:MAX_DIFERENCAS]]
-        if len(diferentes) > MAX_DIFERENCAS:
-            partes.append(f"E mais {len(diferentes) - MAX_DIFERENCAS}.")
-    return "\n".join(partes + rel.get("erros", [])[:5])
+        partes += [_diferenca(d) for d in diferentes]
+    return partes + rel["erros"]
 
 
 def _diferenca(d: dict) -> str:
