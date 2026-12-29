@@ -149,7 +149,6 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
         ordem        INTEGER NOT NULL,      -- 1, 2... para saídas iguais no mesmo dia
         certo        INTEGER NOT NULL DEFAULT 0,    -- 1 = havia linha de empréstimo por perto
         devolvido_em TEXT,
-        perguntado_em TEXT,                 -- entrada maior que virou dúvida: depois desse dia, só uma igual levanta outra
         UNIQUE (ticker, data, quantidade, ordem)
     );
     -- avisos de desdobramento e grupamento que a pessoa mandou não mostrar mais

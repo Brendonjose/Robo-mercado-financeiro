@@ -119,6 +119,9 @@ seguinte a dúvida some.
 **Ações emprestadas que voltaram:** a B3 mostra a volta igual a uma compra. O resultado lista cada uma, e o site não grava. Se
 alguma foi compra de verdade, lance à mão com a data que aparece ali.
 
+**Ação emprestada que ainda não voltou:** toda entrada nova dela vira dúvida, porque pode ser a volta. Se foi compra, lance à mão
+com a data indicada, e aquela dúvida acaba. Se foi a volta, não precisa fazer nada.
+
 O arquivo **Negociação**, da mesma área da B3, também serve, mas só traz compras e vendas.
 
 ## 8. Importar os extratos

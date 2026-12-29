@@ -129,8 +129,8 @@ def test_volta_enviada_antes_da_ida_e_mostrada(con, mov):  # noqa: F811
 def test_compra_durante_o_emprestimo(con, mov):  # noqa: F811
     r = mov(emprestimo("02/02/2026", "ABCD3", 3), saida("02/02/2026", "ABCD3", 3), compra("16/03/2026", "ABCD3", 10, 21),
             compra("17/04/2026", "ABCD3", 2, 21), compra("20/05/2026", "ABCD3", 3, 21))
-    assert _cotas(con) == 2 and len(r["duvidas"]) == 2          # 10: desdobramento no meio; 2: já perguntou; 3: pode ser a volta
-    assert "14/04/2026" not in _duvidas(r) and "18/05/2026" in _duvidas(r)
+    assert _cotas(con) == 0 and len(r["duvidas"]) == 2          # 10: desdobramento no meio; 2: devolução em partes
+    assert len(r["voltaram"]) == 1                              # a volta das 3 continua certa
 
 
 # ---------------------------------------------------------------- nada em dobro: compras e vendas
@@ -552,38 +552,30 @@ def test_duas_corretoras_no_arquivo_uma_fora_da_lista(con, mov):  # noqa: F811
     assert (len(_ops(con)), len(_provs(con)), r["duvidas"]) == (2, 2, [])
 
 
-@pytest.mark.parametrize("ida", [[emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100)], [saida("02/02/2026", "ABCD3", 100)]])
-@pytest.mark.parametrize("juntos", [True, False])
-def test_emprestimo_que_nao_fecha_pergunta_uma_vez(con, mov, ida, juntos):  # noqa: F811
+CEM = [emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100)]
+MAIOR = compra("16/03/2026", "ABCD3", 150, 21)
+PARTES = [compra("16/04/2026", "ABCD3", 60, 22), compra("20/04/2026", "ABCD3", 40, 22)]
+
+
+@pytest.mark.parametrize("arquivos", [[[*CEM, MAIOR, *PARTES]], [CEM, [MAIOR], PARTES], [[*CEM, MAIOR], PARTES], [CEM, [MAIOR, *PARTES]]])
+def test_compra_maior_e_depois_a_volta_em_partes(con, mov, arquivos):  # noqa: F811
+    """Tinha 100, emprestou 100, comprou 150 de verdade, e as 100 voltaram em 60 e 40."""
     banco.registrar_operacao(con, "2026-01-05", "ABCD3", "compra", 100, 2000)
-    maior = compra("16/04/2026", "ABCD3", 200, 10)
-    depois = [compra("15/06/2026", "ABCD3", 10, 10), compra("15/07/2026", "ABCD3", 300, 10), compra("17/08/2026", "ABCD3", 50, 10)]
-    if juntos:
-        r = mov(*ida, maior, *depois)
-        assert "14/04/2026" in _duvidas(r)
-    else:
-        mov(*ida)
-        assert "14/04/2026" in _duvidas(mov(maior))
-        for x in depois:
-            assert mov(x)["duvidas"] == []
-    assert _cotas(con) == 460
-    r = mov(maior, *depois)
-    assert _cotas(con) == 460 and len(r["duvidas"]) == 1        # a mesma pergunta, e só ela
-    r = mov(compra("15/09/2026", "ABCD3", 100, 10))
-    assert _cotas(con) == 460 and "11/09/2026" in _duvidas(r)   # do tamanho exato do empréstimo: ainda pode ser a volta
+    texto = " ".join(_duvidas(mov(*linhas)) for linhas in arquivos)
+    assert _cotas(con) == 100                                   # nada entrou calado
+    for dia in ("12/03/2026", "14/04/2026", "16/04/2026"):
+        assert f"com a data {dia}" in texto, dia
+    assert "Se foi compra, lance à mão" in texto and "a dúvida acaba" in texto
+    banco.registrar_operacao(con, "2026-03-12", "ABCD3", "compra", 150, 2100)      # fez o que a página pediu
+    for _ in range(2):
+        texto = " ".join(_duvidas(mov(*linhas)) for linhas in arquivos)
+        assert _cotas(con) == 250 and "12/03/2026" not in texto
 
 
 def test_volta_maior_em_duas_linhas_no_mesmo_dia(con, mov):  # noqa: F811
     r = mov(emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("16/04/2026", "ABCD3", 120, 10),
             compra("16/04/2026", "ABCD3", 80, 10))
     assert _ops(con) == [] and len(r["duvidas"]) == 2
-
-
-def test_compra_que_a_planilha_ja_tem_nao_gasta_a_pergunta(con, mov, tmp_path):  # noqa: F811
-    importar.importar_arquivo(con, planilha(tmp_path / "p.xlsx", [("Compra", "10/03/2026", "ABCD3", 200, 20)]))
-    r = mov(emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("12/03/2026", "ABCD3", 200, 20),
-            compra("16/04/2026", "ABCD3", 300, 10))
-    assert _cotas(con) == 200 and len(r["duvidas"]) == 1 and "14/04/2026" in _duvidas(r)
 
 
 def test_valor_parecido_com_outro_tipo_e_duvida(con, mov):  # noqa: F811
