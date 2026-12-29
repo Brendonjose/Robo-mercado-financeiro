@@ -100,7 +100,7 @@ def relatorio() -> dict:
     """O que uma importação conta, para a página de resultado. `duvidas`: {"titulo", "texto", "fazer"}, nada disso foi
     gravado ou precisa de conferência; `outro_dia`: já existiam, com a data diferente em um pregão."""
     return {"operacoes_lidas": 0, "operacoes_novas": 0, "operacoes_ja_existiam": 0, "proventos_lidos": 0, "proventos_novos": 0,
-            "proventos_ja_existiam": 0, "proventos_completados": 0, "operacoes": [], "proventos": [], "duvidas": [], "outro_dia": [],
+            "proventos_ja_existiam": 0, "proventos_completados": 0, "operacoes": [], "proventos": [], "proventos_iguais": [], "duvidas": [], "outro_dia": [],
             "erros": []}
 
 

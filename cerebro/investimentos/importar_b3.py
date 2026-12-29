@@ -19,11 +19,12 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
+from cerebro.financas.banco import transacao
 from cerebro.investimentos import banco
 from cerebro.investimentos.carteira import dias_entre
 from cerebro.investimentos.importar_comum import (ErroArquivo, achar_cabecalho, coluna, dia_br, duvida, ler_abas, ler_centavos, ler_data,
                                                   ler_numero, relatorio, valor_em)
-from cerebro.investimentos.sem_repetir import NAO_FACA_NADA, avisar_devolucao, gravar_operacoes, gravar_proventos
+from cerebro.investimentos.sem_repetir import NAO_FACA_NADA, avisar_devolucao, gravar_operacoes, gravar_proventos, vizinhos
 from comum.calendario import tem_pregao
 from comum.dinheiro import brl, quantidade_br
 
@@ -76,11 +77,14 @@ def _negociacao(con, linhas, i, mapa, rel) -> None:
         if any(p in banco.sem_acento(valor_em(linha, jm)) for p in MERCADOS_IGNORADOS):
             rel["linhas_ignoradas"]["Mercado de opções/termo/futuro"] += 1
             continue
-        data = ler_data(valor_em(linha, jd))
+        crua = valor_em(linha, jd)
+        data = ler_data(crua)
         ticker = banco.normalizar_ticker(valor_em(linha, jc))
         q, preco = ler_numero(valor_em(linha, jq)), ler_numero(valor_em(linha, jp))
         if not data or not ticker or not q or not preco:
-            _linha_incompleta(rel, "Negociação", n_linha)
+            _linha_incompleta(rel, "Negociação", n_linha, crua)
+            continue
+        if _menos_de_um_centavo(rel, ticker, data, q, preco):
             continue
         ops.append(_operacao(data, ticker, op, q, preco, ler_centavos(valor_em(linha, jv)), valor_em(linha, jinst)))
     if ops:
@@ -96,9 +100,19 @@ def _operacao(data, ticker, operacao, q, preco, valor, instituicao, nome="") -> 
             "corretora": banco.normalizar_corretora(instituicao), "nome": nome}
 
 
-def _linha_incompleta(rel, aba: str, n_linha: int) -> None:
-    duvida(rel, f"Linha {n_linha} da {aba}", "Falta a data, o código, a quantidade ou o preço, e ela não entrou.",
-           "Abra o arquivo, veja o que é essa linha e, se for compra ou venda, lance à mão.")
+def _linha_incompleta(rel, aba: str, n_linha: int, data) -> None:
+    motivo = "Falta a data, o código, a quantidade ou o preço" if ler_data(data) or not data else f"A data {str(data)[:20]} não existe"
+    duvida(rel, f"Linha {n_linha} da {aba}", f"{motivo}, e ela não entrou.",
+           "Abra o arquivo, veja o que é essa linha e, se for compra, venda ou dividendo, lance à mão.")
+
+
+def _menos_de_um_centavo(rel, ticker: str, data: str, q: float, preco) -> bool:
+    if not preco or round(abs(preco) * 100):
+        return False
+    duvida(rel, f"{ticker}, {dia_br(data)}",
+           f"{quantidade_br(abs(q))} com preço menor que um centavo. O site não guarda esse preço, e não gravei.",
+           "Veja na corretora o que foi. Se mudou suas cotas, lance à mão.")
+    return True
 
 
 # ---------------------------------------------------------------- Movimentação
@@ -114,7 +128,8 @@ def _movimentacao(con, linhas, i, mapa, rel) -> None:
         if not mov:
             continue
         entrou = banco.sem_acento(valor_em(linha, jes)) in ("credito", "entrada")
-        data, produto = ler_data(valor_em(linha, jd)), str(valor_em(linha, jprod) or "")
+        crua, produto = valor_em(linha, jd), str(valor_em(linha, jprod) or "")
+        data = ler_data(crua)
         ticker, q = _codigo(produto), ler_numero(valor_em(linha, jq))
         valor = ler_centavos(valor_em(linha, jv))
         if data:
@@ -122,15 +137,17 @@ def _movimentacao(con, linhas, i, mapa, rel) -> None:
         if mov.startswith("transferencia") and "liquidacao" in mov:
             preco = ler_numero(valor_em(linha, jp))
             if not data or not q or not produto:
-                _linha_incompleta(rel, "Movimentação", n_linha)
+                _linha_incompleta(rel, "Movimentação", n_linha, crua)
             elif not ticker:
                 duvida(rel, f"{produto[:40]}, {dia_br(data)}", f"{'Entrada' if entrou else 'Saída'} de {quantidade_br(abs(q))}. O código não é "
                        "de ação, fundo ou BDR, e não gravei.", "Se foi uma compra ou venda que você quer acompanhar, lance à mão.")
-            else:
+            elif not _menos_de_um_centavo(rel, ticker, data, q, preco):
                 partes = produto.split(" - ", 1)
                 liquidacoes.append({**_operacao(dia_do_negocio(data), ticker, "compra" if entrou else "venda", q, preco, valor,
                                                 valor_em(linha, jinst), partes[1].strip() if len(partes) > 1 else ""), "liquidacao": data})
-        elif mov in EVENTOS_PROVENTO and entrou and data and valor and valor > 0:
+        elif mov in EVENTOS_PROVENTO and entrou and not data:
+            _linha_incompleta(rel, "Movimentação", n_linha, crua)
+        elif mov in EVENTOS_PROVENTO and entrou and valor and valor > 0:
             provs.append({"data": data, "ticker": banco.normalizar_ticker(produto) if re.match(r"[A-Z0-9]{4}\d{1,2}\b", produto) else None,
                           "tipo": banco.normalizar_tipo_provento(mov), "valor": valor, "quantidade": q,
                           "corretora": banco.normalizar_corretora(valor_em(linha, jinst))})
@@ -162,6 +179,9 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
 
     A entrada só é compra se não puder ser a volta de ações que saíram sem preço, neste arquivo ou num anterior."""
     ops, devolucoes = [], []
+    for r in con.execute("SELECT * FROM inv_emprestimos WHERE devolvido_em IS NULL").fetchall():
+        if _a_mao(con, r["ticker"], "venda", dia_do_negocio(r["data"]), r["quantidade"]):        # a pessoa respondeu: foi venda
+            con.execute("DELETE FROM inv_emprestimos WHERE id = ?", (r["id"],))
     por_ativo = defaultdict(list)
     for x in liquidacoes:
         por_ativo[x["ticker"]].append(x)
@@ -171,6 +191,7 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
             "SELECT * FROM inv_emprestimos WHERE ticker = ? AND data < ? AND (devolvido_em IS NULL OR devolvido_em >= ?) ORDER BY data, id",
             (ticker, inicio, inicio))]
         ja_saiu, ordem = bool(fora), Counter()
+        partes, talvez = [], []         # voltas menores que o empréstimo; empréstimos que elas podem ter fechado
 
         def perto(dia: str) -> bool:
             return any(dias_entre(dia, s) <= DIAS_EMPRESTIMO for s in sinais[ticker])
@@ -181,27 +202,41 @@ def _sem_emprestimos(con, liquidacoes: list[dict], sinais: dict[str, list[str]],
             if x["operacao"] == "venda" and x["preco"] is not None:
                 ops.append(x)
             elif x["operacao"] == "venda":
-                certo, ja_saiu = perto(dia), True
-                ordem[dia, q] += 1
-                fora.append({"id": _anotar_saida(con, ticker, dia, q, ordem[dia, q]), "dia": dia, "quantidade": q, "certo": certo})
+                certo = perto(dia)
+                if certo or not _a_mao(con, ticker, "venda", x["data"], q):
+                    ja_saiu = True
+                    ordem[dia, q] += 1
+                    fora.append({"id": _anotar_saida(con, ticker, dia, q, ordem[dia, q]), "dia": dia, "quantidade": q, "certo": certo})
                 if certo:
                     rel["emprestimos"].append(f"{dia_br(dia)}: {quantidade_br(q)} {ticker} emprestadas")
                 else:
                     ops.append({**x, "suspeita": f"Saíram {quantidade_br(q)} em {dia_br(dia)}, sem preço e sem linha de empréstimo por perto. "
                                 "Não gravei como venda.", "fazer": f"Veja na corretora. Se você vendeu, lance a venda à mão, com a data "
                                 f"{dia_br(x['data'])}. Se emprestou ou mudou de corretora, {NAO_FACA_NADA}."})
+            elif _a_mao(con, ticker, "compra", x["data"], q):       # a pessoa respondeu: foi compra
+                ops.append(x)
             else:
-                volta = _que_voltaram(fora, q)
-                fora = [f for f in fora if f not in volta]
-                with con:
-                    con.executemany("UPDATE inv_emprestimos SET devolvido_em = ? WHERE id = ?", [(dia, f["id"]) for f in volta])
+                volta, por = _que_voltaram(fora, q), f" a {brl(x['preco'])}" if x["preco"] else ""
                 if volta and all(f["certo"] for f in volta):
-                    rel["emprestimos"].append(f"{dia_br(dia)}: {quantidade_br(q)} {ticker} emprestadas voltaram")
+                    rel["voltaram"].append(f"{quantidade_br(q)} {ticker}{por}, em {dia_br(dia)}. Se era compra, a data dela é "
+                                           f"{dia_br(x['data'])}.")
                     devolucoes.append(x)
+                    motivo = None
+                else:
+                    motivo = _por_que_nao_e_compra(x, volta, fora, talvez, saidas, perto(dia) or (not ja_saiu and any(
+                        s <= dia for s in sinais[ticker])) or (not ja_saiu and sinais[ticker] and any(s["quantidade"] == q for s in saidas)))
+                if volta:
+                    partes = []
+                elif fora and q < sum(f["quantidade"] for f in fora):
+                    partes.append(q)
+                    if volta := _que_voltaram(fora, sum(partes)):       # em partes, voltou tudo
+                        partes, talvez = [], talvez + [f["quantidade"] for f in volta]
+                elif q in talvez:
+                    talvez.remove(q)
+                fora = [f for f in fora if f not in volta]
+                con.executemany("UPDATE inv_emprestimos SET devolvido_em = ? WHERE id = ?", [(dia, f["id"]) for f in volta])
+                if motivo is None:
                     continue
-                motivo = _por_que_nao_e_compra(x, volta, fora, saidas, perto(dia) or (
-                    not ja_saiu and any(s <= dia for s in sinais[ticker])))
-                por = f" a {brl(x['preco'])}" if x["preco"] else ""
                 ops.append({**x, "suspeita": f"Entraram {quantidade_br(q)}{por} em {dia_br(dia)}. {motivo} "
                             "Não gravei.", "fazer": f"Veja na corretora. Se foi compra, lance à mão com a data {dia_br(x['data'])}. Se foi "
                             f"devolução, {NAO_FACA_NADA}."} if motivo else x)
@@ -216,12 +251,25 @@ def _que_voltaram(fora: list[dict], q: float) -> list[dict]:
     return list(fora) if fora and abs(sum(f["quantidade"] for f in fora) - q) < 1e-6 else []
 
 
-def _por_que_nao_e_compra(x: dict, volta: list[dict], fora: list[dict], saidas: list[dict], sinal: bool) -> str:
+def _a_mao(con, ticker: str, operacao: str, dia: str, q: float) -> bool:
+    """A pessoa lançou essa operação: a palavra dela vale mais do que a suspeita de empréstimo."""
+    return any(vizinhos(r["data"], dia) for r in con.execute(
+        "SELECT data FROM inv_operacoes WHERE ticker = ? AND operacao = ? AND quantidade = ? AND origem NOT IN ('b3', 'planilha')",
+        (ticker, operacao, q)))
+
+
+def _por_que_nao_e_compra(x: dict, volta: list[dict], fora: list[dict], talvez: list[float], saidas: list[dict], sinal: bool) -> str:
     """Vazio se é compra."""
     if volta:
         return f"Pode ser a volta das ações que saíram sem preço em {dia_br(volta[0]['dia'])} (emprestadas), e não uma compra."
-    if sum(f["quantidade"] for f in fora) > x["quantidade"]:
-        return f"Pode ser a volta de uma parte das ações emprestadas em {dia_br(fora[0]['dia'])}, e não uma compra."
+    if fora:
+        total, desde = sum(f["quantidade"] for f in fora), dia_br(fora[0]["dia"])
+        if total > x["quantidade"]:
+            return f"Pode ser a volta de uma parte das ações emprestadas em {desde}, e não uma compra."
+        return (f"As {quantidade_br(total)} que saíram sem preço em {desde} (emprestadas) ainda não tinham voltado. Pode ser a volta delas, "
+                "com mais cotas por causa de um desdobramento ou bonificação, e não uma compra.")
+    if x["quantidade"] in talvez:
+        return "Ações emprestadas podem ter voltado em partes antes, ou de uma vez agora."
     if sinal or any(s["liquidacao"] == x["liquidacao"] and s["quantidade"] == x["quantidade"] for s in saidas):
         return "Pode ser a volta de ações emprestadas antes do começo deste arquivo, e não uma compra."
     return "" if x["preco"] else "Elas vieram sem preço."
@@ -229,8 +277,7 @@ def _por_que_nao_e_compra(x: dict, volta: list[dict], fora: list[dict], saidas: 
 
 def _anotar_saida(con, ticker: str, dia: str, q: float, ordem: int) -> int:
     chave = (ticker, dia, q, ordem)
-    with con:
-        con.execute("INSERT OR IGNORE INTO inv_emprestimos (ticker, data, quantidade, ordem) VALUES (?, ?, ?, ?)", chave)
+    con.execute("INSERT OR IGNORE INTO inv_emprestimos (ticker, data, quantidade, ordem) VALUES (?, ?, ?, ?)", chave)
     return con.execute("SELECT id FROM inv_emprestimos WHERE ticker = ? AND data = ? AND quantidade = ? AND ordem = ?", chave).fetchone()[0]
 
 
@@ -261,7 +308,7 @@ def reconhece(abas) -> str:
 
 def importar_b3(con, caminho: Path | str) -> dict:
     banco.criar_tabelas(con)
-    rel = {**relatorio(), "abas": [], "linhas_ignoradas": Counter(), "emprestimos": []}
+    rel = {**relatorio(), "abas": [], "linhas_ignoradas": Counter(), "emprestimos": [], "voltaram": []}
     try:
         abas = ler_abas(caminho)
     except ErroArquivo as e:
@@ -269,9 +316,10 @@ def importar_b3(con, caminho: Path | str) -> dict:
         return rel
     achadas = [(titulo, linhas, r) for titulo, linhas in abas if (r := _reconhecer(linhas))]
     # a Negociação vem antes: tem o dia certo e cada negócio separado
-    for titulo, linhas, (ler, i, mapa) in sorted(achadas, key=lambda a: a[2][0] is not _negociacao):
-        rel["abas"].append(titulo)
-        ler(con, linhas, i, mapa, rel)
+    with transacao(con):
+        for titulo, linhas, (ler, i, mapa) in sorted(achadas, key=lambda a: a[2][0] is not _negociacao):
+            rel["abas"].append(titulo)
+            ler(con, linhas, i, mapa, rel)
     if not rel["abas"]:
         rel["erros"].append("Não reconheci o arquivo: esperava o Excel de Negociação ou de Movimentação da Área do Investidor da B3.")
     rel["linhas_ignoradas"] = dict(rel["linhas_ignoradas"])

@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
+from cerebro.financas.banco import transacao
 from cerebro.investimentos import banco, carteira
 from cerebro.investimentos.importar_comum import (ErroArquivo, achar_cabecalho, coluna, duvida, ler_abas, ler_centavos, ler_data,
                                                   ler_numero, relatorio, ticker_valido, valor_em)
@@ -76,6 +77,22 @@ def ler_consolidado(linhas) -> tuple[dict[str, str], dict[str, dict]]:
     return nomes, posicao
 
 
+def _escrito(v) -> str:
+    """O texto da célula. Fórmula quebrada conta como vazia."""
+    s = str(v if v is not None else "").strip()
+    return "" if s.startswith("#") else s[:30]
+
+
+def _e_total(linha) -> bool:
+    return any(banco.sem_acento(v).startswith(("total", "subtotal")) for v in linha if isinstance(v, str))
+
+
+def _avisar_ruins(rel: dict, aba: str, ruins: list[str]) -> None:
+    if ruins:
+        duvida(rel, f"{len(ruins)} {'linha' if len(ruins) == 1 else 'linhas'} da aba de {aba} sem ler", f"Não entraram: {'; '.join(ruins)}.",
+               "Corrija na planilha e envie de novo.")
+
+
 def _ler_operacoes(linhas, nomes: dict[str, str], rel: dict) -> list[dict]:
     i, mapa = achar_cabecalho(linhas, CABECALHO_OPERACOES)
     if i is None:
@@ -87,17 +104,24 @@ def _ler_operacoes(linhas, nomes: dict[str, str], rel: dict) -> list[dict]:
     jn, jt, jtot = coluna(mapa, "nome"), coluna(mapa, "tipo"), coluna(mapa, "total")
     saida = []
     sem_codigo: Counter = Counter()
+    ruins = []
     for n_linha, linha in enumerate(linhas[i + 1:], i + 2):
         op = banco.sem_acento(valor_em(linha, jop))
-        if op not in ("compra", "venda"):
-            continue
         data = ler_data(valor_em(linha, jd))
         q = ler_numero(valor_em(linha, jq))
         preco = ler_numero(valor_em(linha, jp))
         nome = valor_em(linha, jn) or ""
-        if not data or not q or preco is None or preco < 0 or (preco == 0 and op == "venda"):
-            duvida(rel, f"Linha {n_linha} da aba de operações", "Falta a data, a quantidade ou o preço, e ela não entrou.",
-                   "Complete a linha na planilha e envie de novo.")
+        if op not in ("compra", "venda"):
+            if data and q and not _e_total(linha):
+                escrito = _escrito(valor_em(linha, jop))
+                ruins.append(f"linha {n_linha} ({f'operação {escrito}' if escrito else 'sem dizer se é compra ou venda'})")
+            continue
+        escrita = _escrito(valor_em(linha, jd))
+        motivo = (f"data {escrita}" if escrita else "sem data") if not data else "sem quantidade" if not q else "sem preço" if (
+            preco is None or preco < 0 or preco == 0 and op == "venda") else "preço menor que um centavo" if preco and not round(preco * 100) else ""
+        if motivo:
+            if escrita or q or preco:           # só "Compra" escrito é linha por preencher
+                ruins.append(f"linha {n_linha} ({motivo})")
             continue
         cod = ticker_valido(valor_em(linha, jc))
         if not cod:
@@ -112,9 +136,10 @@ def _ler_operacoes(linhas, nomes: dict[str, str], rel: dict) -> list[dict]:
         valor = round(abs(total) * 100) if total else round(q * preco_c)
         if preco_c == 0:
             rel["bonificacoes"] = rel.get("bonificacoes", 0) + 1
-        saida.append({"data": data, "ticker": cod, "operacao": op, "quantidade": q, "preco": preco_c,
+        saida.append({"data": data, "ticker": cod, "operacao": op, "quantidade": q, "preco": preco_c, "corretora": None,
                       "valor": valor, "nome": str(nome).strip(), "tipo": banco.classificar(cod, nome, dica=valor_em(linha, jt) or "")})
     rel["operacoes_sem_codigo"] = dict(sem_codigo)
+    _avisar_ruins(rel, "operações", ruins)
     return saida
 
 
@@ -127,12 +152,14 @@ def _ler_proventos(linhas, rel: dict) -> list[dict]:
     jprod, jd = coluna(mapa, "produto"), coluna(mapa, "pagamento")
     jev, jinst = coluna(mapa, "tipo de evento", "evento"), coluna(mapa, "instituicao")
     jq, jv, jt = coluna(mapa, "quantidade"), coluna(mapa, "valor liquido"), coluna(mapa, "tipo")
-    brutas = []
+    brutas, ruins = [], []
     bloco, anterior = 0, None
-    for linha in linhas[i + 1:]:
+    for n_linha, linha in enumerate(linhas[i + 1:], i + 2):
         data = ler_data(valor_em(linha, jd))
         valor = ler_centavos(valor_em(linha, jv))
-        if not data or not valor or valor <= 0:
+        if not data or not valor or valor < 0:
+            if motivo := _provento_ruim(linha, data, valor, *(_escrito(valor_em(linha, j)) for j in (jd, jv, jev))):
+                ruins.append(f"linha {n_linha} ({motivo})")
             continue
         if anterior and data > anterior:      # a lista vem da mais nova para a mais velha:
             bloco += 1                        # se a data "volta a subir", começou outro bloco colado
@@ -146,6 +173,7 @@ def _ler_proventos(linhas, rel: dict) -> list[dict]:
                        "quantidade": ler_numero(valor_em(linha, jq)),
                        "corretora": banco.normalizar_corretora(valor_em(linha, jinst)),
                        "dica": banco.sem_acento(valor_em(linha, jt))})
+    _avisar_ruins(rel, "proventos", ruins)
     # mesma linha em blocos diferentes = colagem repetida; no mesmo bloco = pagamentos de verdade
     por_chave: dict[tuple, dict[int, list]] = defaultdict(lambda: defaultdict(list))
     for p in brutas:
@@ -159,6 +187,15 @@ def _ler_proventos(linhas, rel: dict) -> list[dict]:
     rel["proventos_repetidos_na_planilha"] = repetidas
     saida.sort(key=lambda p: p["data"])
     return saida
+
+
+def _provento_ruim(linha, data, valor, data_escrita: str, valor_escrito: str, evento: str) -> str:
+    """Por que um provento não foi lido. Vazio se a linha não é um: em branco, título, cabeçalho repetido, total ou valor zero."""
+    if valor == 0 or not (data_escrita or valor_escrito) or _e_total(linha) or banco.sem_acento(data_escrita).startswith("pagamento"):
+        return ""
+    if not data:
+        return (f"data {data_escrita}" if data_escrita else "sem data") if evento and (valor is not None or data_escrita and valor_escrito) else ""
+    return f"valor {valor_escrito}" if valor_escrito else "sem valor" if evento else ""
 
 
 def _candidatos(prov: dict, posicoes: dict[str, carteira.Posicao]) -> set[str]:
@@ -234,12 +271,13 @@ def importar_planilha(con, caminho: Path | str) -> dict:
     ops = _ler_operacoes(linhas_ops, nomes, rel) if linhas_ops is not None else []
     provs = _ler_proventos(_aba(abas, "provento"), rel)
 
-    # a planilha é o histórico inteiro: o que veio antes da primeira linha dela também foi olhado
-    gravar_operacoes(con, ops, "planilha", ("", max((o["data"] for o in ops), default="")), rel)
-    posicoes = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
-    deduzir_ativos(provs, posicoes)
-    rel["proventos_sem_ativo"] = sum(1 for p in provs if not p["ticker"])
-    gravar_proventos(con, provs, "planilha", rel)
+    with transacao(con):
+        # a planilha é o histórico inteiro: o que veio antes da primeira linha dela também foi olhado
+        gravar_operacoes(con, ops, "planilha", ("", max((o["data"] for o in ops), default="")), rel)
+        posicoes = {p.ticker: p for p in carteira.calcular(con, incluir_zeradas=True)}
+        deduzir_ativos(provs, posicoes)
+        rel["proventos_sem_ativo"] = sum(1 for p in provs if not p["ticker"])
+        gravar_proventos(con, provs, "planilha", rel)
 
     if consolidado:
         rel["conferencia"] = conferir(con, consolidado)

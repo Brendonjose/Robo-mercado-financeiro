@@ -30,6 +30,7 @@
     <li>{% if ops %}{{ '1 compra ou venda gravada' if ops|length == 1 else ops|length ~ ' compras e vendas gravadas' }}{% else %}Nenhuma compra ou venda nova{% endif %}</li>
     <li>{% if provs %}{{ '1 dividendo gravado' if provs|length == 1 else provs|length ~ ' dividendos gravados' }}{% else %}Nenhum dividendo novo{% endif %}</li>
     {% if r.duvidas %}<li>{{ '1 dúvida para você conferir' if r.duvidas|length == 1 else r.duvidas|length ~ ' dúvidas para você conferir' }}</li>{% endif %}
+    {% if r.voltaram %}<li><a href="#voltaram">{{ '1 volta de ações emprestadas' if r.voltaram|length == 1 else r.voltaram|length ~ ' voltas de ações emprestadas' }}</a></li>{% endif %}
   </ul>
 </section>
 
@@ -39,6 +40,15 @@
   <p class="sub">O site não teve certeza. Confira cada uma.</p>
   <ul class="duvidas">{% for d in r.duvidas %}<li class="lembrete">{{ icone('alerta') }}<div><b>{{ d.titulo|com_valores }}</b><p>{{ d.texto|com_valores }}</p><p>{{ d.fazer|com_valores }}</p></div></li>{% endfor %}</ul>
   <p class="acoes"><a class="botao secundario" href="/investimentos#lancar">Lançar à mão</a><a class="botao secundario" href="/investimentos/lancamentos?p=tudo">Ver compras e vendas</a></p>
+</section>
+{% endif %}
+
+{% if r.voltaram %}
+<section class="bloco" id="voltaram">
+  <h2>Ações emprestadas que voltaram</h2>
+  <p class="sub">Não gravei como compra: são ações suas que estavam emprestadas. Se alguma foi compra de verdade, lance à mão com a data indicada.</p>
+  <ul class="pontos pontos-texto">{% for x in r.voltaram %}<li>{{ x|com_valores }}</li>{% endfor %}</ul>
+  <p class="acoes"><a class="botao secundario" href="/investimentos#lancar">Lançar à mão</a></p>
 </section>
 {% endif %}
 
@@ -58,6 +68,8 @@
   <h2>Dividendos</h2>
   {% if provs %}{{ inv.dividendos(provs, a_vista) }}{% else %}<p class="nota">Nenhum novo foi gravado.</p>{% endif %}
   {% if r.proventos_ja %}<p class="nota">{{ '1 já estava no site e não entrou de novo' if r.proventos_ja == 1 else r.proventos_ja ~ ' já estavam no site e não entraram de novo' }}{% if r.completados %}. {{ 'Um estava sem o ativo, e o site completou' if r.completados == 1 else r.completados ~ ' estavam sem o ativo, e o site completou' }}{% endif %}.</p>{% endif %}
+  {% if r.proventos_iguais %}<details class="dobra"><summary>Ver os que já estavam</summary>
+    <ul class="contas">{% for i in r.proventos_iguais %}{{ inv.dividendo(i, true) }}{% endfor %}</ul></details>{% endif %}
 </section>
 
 {% if r.observacoes %}

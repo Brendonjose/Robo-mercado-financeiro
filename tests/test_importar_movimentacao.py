@@ -7,7 +7,7 @@ import pytest
 
 from cerebro.investimentos import banco, carteira, importar
 from cerebro.investimentos.importar_b3 import dia_do_negocio
-from tests.movimentacao_inventada import (LIQ, compra, dividendo, emprestimo, estragar_dimensao, linha, movimentacao, negociacao,
+from tests.movimentacao_inventada import (COLUNAS_MOV, LIQ, compra, dividendo, emprestimo, estragar_dimensao, linha, movimentacao, negociacao,
                                           planilha, saida)
 from tests.test_web import _texto, con, site  # noqa: F401  (fixtures)
 
@@ -75,12 +75,14 @@ def test_venda_sem_a_compra_avisa(con, mov):  # noqa: F811
 
 # ---------------------------------------------------------------- empréstimo
 def test_emprestimo_que_vai_e_volta_duas_vezes(con, mov):  # noqa: F811
+    banco.registrar_operacao(con, "2025-12-30", "ABCD3", "compra", 3, 2000)      # a planilha já tinha
     r = mov(compra("05/01/2026", "ABCD3", 3, 20), emprestimo("02/02/2026", "ABCD3", 3), saida("02/02/2026", "ABCD3", 3),
             compra("16/03/2026", "ABCD3", 3, 21), saida("17/03/2026", "ABCD3", 3), emprestimo("17/03/2026", "ABCD3", 3),
             compra("20/04/2026", "ABCD3", 3, 22))
     assert _cotas(con) == 3 and len(_ops(con)) == 1 and r["duvidas"] == []
-    texto = " ".join(i for f in r["fora"] for i in f["itens"])
-    assert texto.count("emprestad") >= 2 and "16/03/2026" in texto and "20/04/2026" in texto
+    voltaram = " ".join(r["voltaram"])
+    assert len(r["voltaram"]) == 2 and "16/03/2026" in voltaram and "20/04/2026" in voltaram
+    assert "12/03/2026" in voltaram                             # a data para lançar, se era compra
 
 
 def test_renovacao_no_mesmo_dia(con, mov):  # noqa: F811
@@ -126,9 +128,9 @@ def test_volta_enviada_antes_da_ida_e_mostrada(con, mov):  # noqa: F811
 
 def test_compra_durante_o_emprestimo(con, mov):  # noqa: F811
     r = mov(emprestimo("02/02/2026", "ABCD3", 3), saida("02/02/2026", "ABCD3", 3), compra("16/03/2026", "ABCD3", 10, 21),
-            compra("17/04/2026", "ABCD3", 2, 21))
-    assert _cotas(con) == 10                                    # 10 não cabem no empréstimo de 3
-    assert len(r["duvidas"]) == 1 and "2" in r["duvidas"][0]["texto"]       # 2 podem ser uma devolução em partes
+            compra("17/04/2026", "ABCD3", 2, 21), compra("20/05/2026", "ABCD3", 3, 21))
+    assert _cotas(con) == 0 and len(r["duvidas"]) == 2          # 10: desdobramento no meio; 2: devolução em partes
+    assert len(r["voltaram"]) == 1                              # a volta das 3 continua certa
 
 
 # ---------------------------------------------------------------- nada em dobro: compras e vendas
@@ -306,3 +308,206 @@ def test_dividas_da_planilha_com_dimensao_errada(tmp_path):
     wb.active.append(["01/01/2026", 100, 10, "Sofá", 10, "Banco X", 2, "10/02/2026"])
     wb.save(tmp_path / "d.xlsx")
     assert len(dividas_planilha.ler(estragar_dimensao(tmp_path / "d.xlsx"))) == 1
+
+
+# ---------------------------------------------------------------- revisão independente
+RICO = "RICO INVESTIMENTOS"
+
+
+def _na(corretora, x):
+    return [*x[:4], corretora, *x[5:]]
+
+
+IDA = [emprestimo("20/04/2026", "ABCD3", 3), saida("20/04/2026", "ABCD3", 3)]
+
+
+def test_c1_volta_antes_da_primeira_saida_do_arquivo(con, mov):  # noqa: F811
+    r = mov(compra("16/03/2026", "ABCD3", 3, 21), *IDA, compra("25/05/2026", "ABCD3", 3, 22))
+    assert _ops(con) == [] and len(r["duvidas"]) == 1 and "12/03/2026" in _duvidas(r)
+
+
+def test_c1_compra_de_outra_quantidade_continua_entrando(con, mov):  # noqa: F811
+    r = mov(compra("16/03/2026", "ABCD3", 10, 21), *IDA, compra("25/05/2026", "ABCD3", 3, 22))
+    assert _cotas(con) == 10 and r["duvidas"] == []
+
+
+@pytest.mark.parametrize("volta", [200, 110])
+def test_c2_volta_maior_por_desdobramento_ou_bonificacao(con, mov, volta):  # noqa: F811
+    r = mov(emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("16/04/2026", "ABCD3", volta, 10))
+    assert _ops(con) == [] and "desdobramento" in _duvidas(r)
+
+
+def test_c2_saida_que_a_pessoa_lancou_como_venda_nao_atrapalha(con, mov):  # noqa: F811
+    banco.registrar_operacao(con, "2026-01-05", "ABCD3", "compra", 3, 2000)
+    mov(saida("02/02/2026", "ABCD3", 3))
+    banco.registrar_operacao(con, "2026-01-29", "ABCD3", "venda", 3, 2100)
+    r = mov(compra("16/04/2026", "ABCD3", 10, 21))
+    assert r["duvidas"] == [] and _cotas(con) == 10
+
+
+def test_i1_dividendo_igual_em_outra_corretora(con, mov):  # noqa: F811
+    d = dividendo("16/03/2026", "ABCD3", 8.5)
+    mov(d)
+    r = mov(_na(RICO, d))
+    assert len(_provs(con)) == 2 and "Rico" in _duvidas(r) and "XP" in _duvidas(r)
+    r = mov(d, _na(RICO, d))
+    assert len(_provs(con)) == 2 and r["duvidas"] == []
+
+
+def test_i1_duas_corretoras_no_mesmo_arquivo_nao_sao_duvida(con, mov):  # noqa: F811
+    d = dividendo("16/03/2026", "ABCD3", 8.5)
+    mov(d)
+    assert mov(_na(RICO, d), d)["duvidas"] == [] and len(_provs(con)) == 2
+
+
+def test_i1_compra_igual_em_outra_corretora(con, mov):  # noqa: F811
+    x = compra("12/03/2026", "ABCD3", 10, 20)
+    mov(x)
+    r = mov(_na(RICO, x))
+    assert _cotas(con) == 20 and "Rico" in _duvidas(r)
+    for linhas in ([x], [_na(RICO, x)], [_na(RICO, x), x]):
+        assert mov(*linhas)["duvidas"] == [] and _cotas(con) == 20
+
+
+def test_i1_corretora_que_falta_grava_a_certa(con, mov):  # noqa: F811
+    x = compra("12/03/2026", "ABCD3", 10, 20)
+    mov(_na(RICO, x))
+    assert mov(x, _na(RICO, x))["duvidas"] == []
+    assert {o["corretora"] for o in banco.operacoes(con)} == {"XP", "Rico"}
+
+
+def test_i2_provento_digitado_como_soma(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 1701)
+    d = dividendo("16/03/2026", "ABCD3", 8.5)
+    r = mov(d, _na(RICO, d))
+    assert len(_provs(con)) == 1 and r["proventos_ja"] == 2 and r["duvidas"] == []
+
+
+def test_i2_planilha_com_a_soma_depois_da_b3(con, mov, tmp_path):  # noqa: F811
+    d = dividendo("16/03/2026", "ABCD3", 8.5)
+    mov(d, _na(RICO, d))
+    r = importar.importar_arquivo(con, planilha(tmp_path / "p.xlsx", [], [("ABCD3", "16/03/2026", "Dividendo", 10, 17)]))
+    assert len(_provs(con)) == 2 and r["duvidas"] == []
+
+
+def test_i2_valor_parecido_a_mao_e_duvida(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 853)
+    r = mov(dividendo("16/03/2026", "ABCD3", 8.5))
+    assert len(_provs(con)) == 1 and "R$ 8,53" in _duvidas(r) and "R$ 8,50" in _duvidas(r)
+
+
+def test_i3_dividendo_nao_engole_jcp(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 1000)
+    mov(dividendo("16/03/2026", "ABCD3", 8.5, "Juros Sobre Capital Próprio"))
+    assert [p[2:] for p in _provs(con)] == [("Dividendo", 1000), ("JCP", 850)]
+
+
+def test_i4_voltas_em_partes_fecham_o_emprestimo(con, mov):  # noqa: F811
+    base = [emprestimo("02/02/2026", "ABCD3", 100), saida("02/02/2026", "ABCD3", 100), compra("02/03/2026", "ABCD3", 60, 21),
+            compra("16/03/2026", "ABCD3", 40, 21)]
+    r = mov(*base, compra("16/04/2026", "ABCD3", 100, 21), compra("18/05/2026", "ABCD3", 100, 21))
+    assert r["voltaram"] == [] and "14/04/2026" in _duvidas(r)          # não some calada: 60 e 40 podiam ser compras
+    assert _ops(con) == [("2026-05-14", "ABCD3", "compra", 100, 2100)]
+    assert con.execute("SELECT devolvido_em FROM inv_emprestimos").fetchone()[0] == "2026-03-16"
+
+
+def test_i5_linhas_ilegiveis_da_planilha_aparecem(con, tmp_path):  # noqa: F811
+    r = importar.importar_arquivo(con, planilha(
+        tmp_path / "p.xlsx",
+        [("Compra", "10/03/2026", "ABCD3", 10, 20), ("Cmpra", "11/03/2026", "ABCD3", 10, 20), ("Compra", "99/03/2026", "ABCD3", 10, 20),
+         ("Total", None, "", 30, 20), (None, None, "", 0, 0)],
+        [("ABCD3", "99/03/2026", "Dividendo", 10, 8.5), ("ABCD3", "16/03/2026", "Dividendo", 10, "abc"), ("Total", None, None, None, 99),
+         (None, None, None, None, None), ("Produto", "Pagamento", "Tipo de Evento", "Quantidade", "Valor líquido")]))
+    t = _duvidas(r)
+    for parte in ("linha 3", "Cmpra", "linha 4", "99/03/2026", "linha 2", "abc"):
+        assert parte in t, parte
+    assert len(r["duvidas"]) == 2 and "linha 5" not in t and "linha 6" not in t
+
+
+def test_i5_planilha_normal_nao_gera_duvida(con, tmp_path):  # noqa: F811
+    from tests.test_investimentos_importar import planilha_sintetica
+    planilha_sintetica(tmp_path / "p.xlsx")
+    assert importar.importar_arquivo(con, tmp_path / "p.xlsx")["duvidas"] == []
+
+
+def test_m1_dividendos_que_ja_existiam_sao_listados(site, con, tmp_path):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "Dividendo", 850)
+    r = _enviar(site, movimentacao(tmp_path / "m.xlsx", dividendo("16/03/2026", "ABCD3", 8.5)))
+    t = _texto(site.get(r.headers["location"]).text)
+    assert "já estava no site" in t and "R$ 8,50" in t and "ABCD3" in t
+
+
+def test_m2_preco_menor_que_um_centavo(con, mov):  # noqa: F811
+    r = mov(compra("10/03/2026", "ABCD3", 5, 20), saida("12/03/2026", "ABCD3", 1000, .004), compra("13/03/2026", "EFGH3", 5, 20))
+    assert [o[1] for o in _ops(con)] == ["ABCD3", "EFGH3"] and "centavo" in _duvidas(r)
+
+
+@pytest.mark.parametrize("arquivo", ["mov", "plan"])
+def test_m2_erro_no_meio_nao_grava_nada(con, tmp_path, monkeypatch, arquivo):  # noqa: F811
+    from cerebro.investimentos import sem_repetir
+
+    def quebra(*a, **k):
+        raise RuntimeError("disco cheio")
+    monkeypatch.setattr(sem_repetir, "_gravar_provento", quebra)
+    with pytest.raises(RuntimeError):
+        importar.importar_arquivo(con, _fontes(tmp_path)[arquivo])
+    assert _ops(con) == [] and _provs(con) == [] and not con.in_transaction
+
+
+def test_m3_a_mao_no_dia_da_liquidacao_com_outro_preco(con, mov):  # noqa: F811
+    banco.registrar_operacao(con, "2026-03-12", "ABCD3", "compra", 10, 2050)
+    r = mov(compra("12/03/2026", "ABCD3", 10, 20))
+    assert _cotas(con) == 10 and "R$ 20,50" in _duvidas(r)
+
+
+def test_m4_provento_a_mao_sem_papel_em_outro_dia(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-18", None, "Dividendo", 850)
+    assert "18/03/2026" in _duvidas(mov(dividendo("16/03/2026", "ABCD3", 8.5)))
+
+
+def test_m5_aba_da_b3_dentro_da_planilha(con, tmp_path):  # noqa: F811
+    caminho = planilha(tmp_path / "p.xlsx", [("Compra", "10/03/2026", "ABCD3", 10, 20)])
+    wb = openpyxl.load_workbook(caminho)
+    a = wb.create_sheet("Movimentação")
+    for x in (COLUNAS_MOV, compra("12/03/2026", "WXYZ3", 5, 9)):
+        a.append(x)
+    wb.save(caminho)
+    r = importar.importar_arquivo(con, caminho)
+    assert len(_ops(con)) == 1 and any("Movimentação" in x and "não foi lida" in x for x in r["observacoes"])
+
+
+def test_m6_data_invalida_nao_e_sem_valor(con, mov):  # noqa: F811
+    r = mov(dividendo("31/02/2026", "ABCD3", 2), dividendo("16/03/2026", "ABCD3", 8.5))
+    assert len(_provs(con)) == 1 and "31/02/2026" in _duvidas(r) and r["fora"] == []
+
+
+def test_e_voltas_faceis_de_achar(site, con, tmp_path):  # noqa: F811
+    r = _enviar(site, movimentacao(tmp_path / "m.xlsx", *IDA, compra("25/05/2026", "ABCD3", 3, 22)))
+    html = site.get(r.headers["location"]).text
+    bloco = html[html.index('id="voltaram"'):].split("</section>")[0]
+    assert "<details" not in bloco and "ABCD3" in bloco and "21/05/2026" in bloco and "lance" in bloco
+    banco.registrar_operacao(con, "2026-05-21", "ABCD3", "compra", 3, 2200)      # era compra: lançou e não se pergunta mais
+    r = importar.importar_arquivo(con, movimentacao(tmp_path / "n.xlsx", *IDA, compra("25/05/2026", "ABCD3", 3, 22)))
+    assert r["duvidas"] == [] and _cotas(con) == 3
+
+
+# ---------------------------------------------------------------- a sequência de verdade, com números inventados
+def test_sequencia_com_a_planilha_ja_importada_nao_gera_duvida(con, mov, tmp_path):  # noqa: F811
+    importar.importar_arquivo(con, planilha(tmp_path / "p.xlsx", [("Compra", "05/01/2026", "ABCD3", 3, 20)]))
+    linhas = [compra("07/01/2026", "ABCD3", 3, 20), emprestimo("13/07/2026", "ABCD3", 3), saida("13/07/2026", "ABCD3", 3),
+              compra("17/08/2026", "ABCD3", 3, 22), emprestimo("18/08/2026", "ABCD3", 3), saida("18/08/2026", "ABCD3", 3),
+              compra("21/09/2026", "ABCD3", 3, 23)]
+    for _ in range(2):
+        r = mov(*linhas)
+        assert r["duvidas"] == [] and _cotas(con) == 3 and len(r["voltaram"]) == 2
+
+
+def test_volta_lancada_por_engano_na_planilha_aparece(con, mov, tmp_path):  # noqa: F811
+    importar.importar_arquivo(con, planilha(tmp_path / "p.xlsx", [("Compra", "21/05/2026", "ABCD3", 3, 22)]))
+    assert "devolução" in _duvidas(mov(*IDA, compra("25/05/2026", "ABCD3", 3, 22)))
+
+
+def test_tipos_iguais_casam_antes_do_bruto(con, mov):  # noqa: F811
+    banco.registrar_provento(con, "2026-03-16", "ABCD3", "JCP", 1000)
+    mov(dividendo("16/03/2026", "ABCD3", 8.5, "Juros Sobre Capital Próprio"), dividendo("16/03/2026", "ABCD3", 10))
+    assert [p[2:] for p in _provs(con)] == [("JCP", 1000), ("Dividendo", 1000)]

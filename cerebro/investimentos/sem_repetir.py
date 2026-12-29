@@ -7,12 +7,14 @@ Compras e vendas: o que se compara é o TOTAL do ativo no dia, porque a B3 pode 
 - Quantidade ou preço diferente no mesmo dia: não grava, vira dúvida com os dois números.
 - Sem nada no mesmo dia, mas igual a um pregão de distância: é a mesma, com a data digitada errada, se o arquivo cobre o dia
   do site e não mostra nada nele. Se não cobre, podem ser duas compras: dúvida.
-- Se por perto sobra no site algo que o arquivo devia mostrar e não mostra, também é dúvida. Igual em tudo menos na data, até
-  uma semana.
+- Se por perto sobra no site algo que o arquivo devia mostrar e não mostra, também é dúvida. Com a mesma quantidade, até uma
+  semana.
+- Corretoras conhecidas e diferentes: não é a mesma. Grava e mostra, a não ser que o arquivo tenha as duas.
 - Linhas novas num dia em que todas as antigas, da mesma fonte, continuam iguais: grava as que faltam.
 
 Dividendos: mesmo dia, valor igual com folga de 1 centavo e mesmo ativo, ou ativo vazio num dos lados (o que está no site
-ganha o ativo). O JCP também casa quando um lado tem o valor bruto e o outro o líquido.
+ganha o ativo). O JCP também casa quando um lado tem o valor bruto e o outro o líquido. A soma das partes do dia também vale. Valor só
+parecido, com um dos lados digitado: dúvida.
 
 Cada linha do site casa uma vez só. Nada aqui mexe no saldo das contas.
 """
@@ -32,6 +34,8 @@ FOLGA_CENTAVOS = 2          # a planilha e o preço médio da B3 arredondam, cad
 FOLGA_PRECO = 0.005         # 0,5%: taxas embutidas no preço, preço médio digitado de cabeça
 LIQUIDO_JCP = (0.85, 0.825)     # imposto de 15% até 2025 e de 17,5% em 2026
 DIAS_PARECIDO = 7           # igual a poucos dias: pode ser o mesmo, digitado com outra data (a da liquidação, a do lançamento)
+PARECIDO = 0.05             # dividendo digitado com erro: até 5% ou 5 centavos
+PARECIDO_CENTAVOS = 5
 
 NAO_FACA_NADA = "não precisa fazer nada"
 
@@ -60,15 +64,33 @@ def _mesmas(novas, antigas) -> bool:
     return abs(q - q_ja) < 1e-6 and (preco is None or preco_proximo(preco, preco_ja))
 
 
+def _corretoras(linhas) -> set[str]:
+    return {banco.sem_acento(banco.normalizar_corretora(x["corretora"])) for x in linhas}
+
+
+def _outra_corretora(novas, antigas) -> bool:
+    """Todas conhecidas, e nenhuma em comum."""
+    a, b = _corretoras(novas), _corretoras(antigas)
+    return bool(a and b) and "" not in a | b and not a & b
+
+
+def _da_mesma_corretora(novas, antigas) -> list:
+    """As antigas que podem ser das corretoras das novas."""
+    conhecidas = _corretoras(novas)
+    return [o for o in antigas if "" in conhecidas or _corretoras([o]) <= conhecidas | {""}]
+
+
 def _que_faltam(novas, antigas, origem: str) -> list | None:
     """As linhas novas de um dia em que as antigas são da mesma fonte e continuam todas lá. None se não é esse o caso."""
-    tinha = Counter((o["quantidade"], o["preco"]) for o in antigas)
-    if any(o["origem"] != origem for o in antigas) or tinha - Counter((x["quantidade"], x["preco"]) for x in novas):
+    def chave(x):
+        return x["quantidade"], x["preco"], *_corretoras([x])
+    tinha = Counter(map(chave, antigas))
+    if any(o["origem"] != origem for o in antigas) or tinha - Counter(map(chave, novas)):
         return None
     faltam = []
     for x in novas:
-        if tinha[x["quantidade"], x["preco"]] > 0:
-            tinha[x["quantidade"], x["preco"]] -= 1
+        if tinha[chave(x)] > 0:
+            tinha[chave(x)] -= 1
         else:
             faltam.append(x)
     return faltam
@@ -85,8 +107,8 @@ def _chave_livre(con, tabela: str, base: str) -> str:
 def _gravar(con, linhas, origem: str, rel: dict) -> None:
     for x in linhas:
         chave = _chave_livre(con, "inv_operacoes", chave_operacao(x["data"], x["ticker"], x["operacao"], x["quantidade"], x["preco"]))
-        banco.registrar_operacao(con, x["data"], x["ticker"], x["operacao"], x["quantidade"], x["preco"], corretora=x.get("corretora"),
-                                 tipo=x.get("tipo", ""), nome=x.get("nome", ""), origem=origem, chave=chave, valor=x["valor"])
+        banco.registrar_operacao(con, x["data"], x["ticker"], x["operacao"], x["quantidade"], x["preco"], corretora=x["corretora"],
+                                 tipo=x.get("tipo", ""), nome=x.get("nome", ""), origem=origem, chave=chave, valor=x["valor"], commit=False)
         rel["operacoes_novas"] += 1
         rel["operacoes"].append({k: x[k] for k in ("data", "ticker", "operacao", "quantidade", "preco", "valor")})
 
@@ -128,24 +150,32 @@ def _conferir_ativo(con, ticker: str, nome: str, dias: dict[str, list], no_site:
     def coberto(dia: str) -> bool:
         return periodo[0] <= dia <= periodo[1]
 
+    def tirar(dia: str, linhas) -> None:
+        if resto := [o for o in no_site[dia] if o not in linhas]:
+            no_site[dia] = resto
+        else:
+            del no_site[dia]
+
     def casar(dia: str, dia_site: str) -> bool:
         certas = [x for x in dias[dia] if not x.get("suspeita")]
         for grupo in (dias[dia], certas):
-            if grupo and _mesmas(grupo, no_site[dia_site]):
-                rel["operacoes_ja_existiam"] += len(grupo)
-                del no_site[dia_site]
-                dias[dia] = [] if grupo is dias[dia] else [x for x in dias[dia] if x.get("suspeita")]
-                return True
+            for antigas in (no_site[dia_site], _da_mesma_corretora(grupo, no_site[dia_site])):
+                if grupo and antigas and not _outra_corretora(grupo, antigas) and _mesmas(grupo, antigas):
+                    rel["operacoes_ja_existiam"] += len(grupo)
+                    tirar(dia_site, antigas)
+                    dias[dia] = [] if grupo is dias[dia] else [x for x in dias[dia] if x.get("suspeita")]
+                    return True
         return False
 
     for dia in sorted(dias):
         if dia not in no_site or casar(dia, dia) or any(x.get("suspeita") for x in dias[dia]):
             continue
-        faltam = _que_faltam(dias[dia], no_site[dia], origem)
+        antigas = _da_mesma_corretora(dias[dia], no_site[dia])
+        faltam = _que_faltam(dias[dia], antigas, origem) if antigas else None
         if faltam is not None:
             rel["operacoes_ja_existiam"] += len(dias[dia]) - len(faltam)
             _gravar(con, faltam, origem, rel)
-            del no_site[dia]
+            tirar(dia, antigas)
             dias[dia] = []
     for dia in sorted(dias):
         for perto in sorted(d for d in no_site if d not in do_arquivo and vizinhos(d, dia)):
@@ -161,9 +191,17 @@ def _conferir_ativo(con, ticker: str, nome: str, dias: dict[str, list], no_site:
         certas = [x for x in dias[dia] if not x.get("suspeita")]
         titulo = f"{ticker}, {nome} em {dia_br(dia)}"
         grupo = _no_mesmo_grupo(dia, todos)
-        sobras = [d for d in sorted(no_site) if coberto(d) and (d in grupo or dias_entre(d, dia) <= DIAS_PARECIDO and _mesmas(certas, no_site[d]))
-                  ] if certas else []
-        if certas and dia in no_site:
+        # a data da liquidação, que é a que aparece na B3, pode ter sido digitada no lugar da do negócio
+        liquidacao = {x.get("liquidacao") for x in certas}
+        sobras = [d for d in sorted(no_site) if not _outra_corretora(certas, no_site[d]) and (
+            coberto(d) and d in grupo or _total(certas)[0] == _total(no_site[d])[0] and (
+                coberto(d) and dias_entre(d, dia) <= DIAS_PARECIDO or d in liquidacao and no_site[d][0]["origem"] != "b3"))] if certas else []
+        if certas and dia in no_site and _outra_corretora(certas, no_site[dia]):
+            _gravar(con, certas, origem, rel)
+            aqui, la = (" e ".join(sorted({x["corretora"] for x in linhas})) for linhas in (certas, no_site[dia]))
+            duvida(rel, titulo, f"Gravei {_quanto(certas)} ({aqui}), mas no site já havia {_quanto(no_site[dia])} no mesmo dia ({la}).",
+                   f"Se foram duas, {NAO_FACA_NADA}. Se é a mesma, apague uma das duas em Compras e vendas.")
+        elif certas and dia in no_site:
             duvida(rel, titulo, f"No arquivo: {_quanto(certas)}. No site: {_quanto(no_site[dia])}. Não gravei.",
                    _o_que_fazer(nome, dia, certas, no_site[dia]))
         elif certas and sobras:
@@ -207,10 +245,12 @@ def avisar_devolucao(rel: dict, ticker: str, dia: str, linhas) -> None:
 
 
 # ---------------------------------------------------------------- dividendos
-def _bruto_e_liquido(a, b) -> bool:
-    """Um é o JCP de antes do imposto e o outro o que caiu na conta."""
-    menor, maior = sorted((a, b), key=lambda p: p["valor"])
-    return menor["tipo"] == "JCP" and any(abs(round(maior["valor"] * f) - menor["valor"]) <= 1 for f in LIQUIDO_JCP)
+def _mesmo_valor(novos, antigos) -> bool:
+    """A soma dos dois lados é igual, com folga de 1 centavo por linha. Se tudo é JCP, um lado pode ter o bruto e o outro o líquido."""
+    a, b = sum(p["valor"] for p in novos), sum(p["valor"] for p in antigos)
+    folga = max(len(novos), len(antigos))
+    return abs(a - b) <= folga or (all(p["tipo"] == "JCP" for p in [*novos, *antigos])
+                                   and any(abs(round(max(a, b) * f) - min(a, b)) <= folga for f in LIQUIDO_JCP))
 
 
 def _semelhanca(novo: dict, ja: dict) -> tuple | None:
@@ -223,10 +263,40 @@ def _semelhanca(novo: dict, ja: dict) -> tuple | None:
         ativo = 2
     else:
         return None
-    centavos = abs(novo["valor"] - ja["valor"])
-    if centavos > 1 and not _bruto_e_liquido(novo, ja):
+    if _outra_corretora([novo], [ja]) or not _mesmo_valor([novo], [ja]):
         return None
-    return ativo, centavos > 1, novo["tipo"] != ja["tipo"], centavos, novo["quantidade"] != ja["quantidade"]
+    return ativo, novo["tipo"] != ja["tipo"], abs(novo["valor"] - ja["valor"]), novo["quantidade"] != ja["quantidade"]
+
+
+def _somados(faltam: list[dict], sobras: list[dict]) -> tuple[list[dict], list[dict]] | None:
+    """Um dividendo que um lado tem inteiro e o outro em partes, no mesmo dia: (linhas novas, linhas do site)."""
+    for um_so, partes, novo_e_um in ((sobras, faltam, False), (faltam, sobras, True)):
+        for p in um_so:
+            # do lado do site, o ativo pode estar vazio
+            do_dia = [x for x in partes if x["data"] == p["data"]
+                      and (x["ticker"] == p["ticker"] or not (x if novo_e_um else p)["ticker"])]
+            for grupo in (do_dia, [x for x in do_dia if x["tipo"] == p["tipo"]]):
+                if len(grupo) > 1 and len({x["ticker"] for x in grupo}) == 1 and not _outra_corretora(grupo, [p]) and _mesmo_valor(grupo, [p]):
+                    return ([p], grupo) if novo_e_um else (grupo, [p])
+    return None
+
+
+def _gravar_provento(con, x: dict, origem: str, rel: dict) -> None:
+    banco.registrar_provento(con, x["data"], x["ticker"], x["tipo"], x["valor"], x["quantidade"], x["corretora"], origem=origem,
+                             chave=_chave_livre(con, "inv_proventos", chave_provento(x["data"], x["tipo"], x["valor"])), commit=False)
+    rel["proventos_novos"] += 1
+    rel["proventos"].append({k: x[k] for k in ("data", "ticker", "tipo", "valor")})
+
+
+def _ja_existe(con, novos: list[dict], antigos: list[dict], rel: dict) -> None:
+    rel["proventos_ja_existiam"] += len(novos)
+    ticker = novos[0]["ticker"]
+    for ja in antigos:
+        if ticker and not ja["ticker"]:
+            banco.garantir_ativo(con, ticker)
+            con.execute("UPDATE inv_proventos SET ticker = ? WHERE id = ?", (ticker, ja["id"]))
+            rel["proventos_completados"] += 1
+        rel["proventos_iguais"].append({**{k: ja[k] for k in ("data", "tipo", "valor")}, "ticker": ja["ticker"] or ticker})
 
 
 def gravar_proventos(con, linhas: list[dict], origem: str, rel: dict) -> None:
@@ -237,40 +307,44 @@ def gravar_proventos(con, linhas: list[dict], origem: str, rel: dict) -> None:
     for j, p in enumerate(site):
         por_dia[p["data"]].append(j)
     pares = sorted((s, i, j) for i, x in enumerate(linhas) for j in por_dia[x["data"]] if (s := _semelhanca(x, site[j])) is not None)
-    casados: dict[int, int] = {}
-    usados = set()
+    casados, usados = set(), set()
     for _, i, j in pares:
         if i not in casados and j not in usados:
-            casados[i] = j
+            casados.add(i)
             usados.add(j)
+            _ja_existe(con, [linhas[i]], [site[j]], rel)
+    faltam = [x for i, x in enumerate(linhas) if i not in casados]
     sobras = [p for j, p in enumerate(site) if j not in usados]
-    for i, x in enumerate(linhas):
-        if i in casados:
-            rel["proventos_ja_existiam"] += 1
-            ja = site[casados[i]]
-            if x["ticker"] and not ja["ticker"]:
-                with con:
-                    banco.garantir_ativo(con, x["ticker"])
-                    con.execute("UPDATE inv_proventos SET ticker = ? WHERE id = ?", (x["ticker"], ja["id"]))
-                rel["proventos_completados"] += 1
-            continue
-        banco.registrar_provento(con, x["data"], x["ticker"], x["tipo"], x["valor"], x["quantidade"], x["corretora"], origem=origem,
-                                 chave=_chave_livre(con, "inv_proventos", chave_provento(x["data"], x["tipo"], x["valor"])))
-        rel["proventos_novos"] += 1
-        rel["proventos"].append({k: x[k] for k in ("data", "ticker", "tipo", "valor")})
-        parecido = next((p for p in sobras if _pode_ser_o_mesmo(x, p)), None)
-        if parecido:
+    while somados := _somados(faltam, sobras):
+        _ja_existe(con, *somados, rel)
+        faltam = [x for x in faltam if not any(x is y for y in somados[0])]
+        sobras = [p for p in sobras if not any(p is y for y in somados[1])]
+    for x in faltam:
+        titulo = f"{x['ticker'] or 'Sem ativo'}, dividendo de {brl(x['valor'])} em {dia_br(x['data'])}"
+        if parecido := next((p for p in sobras if _valor_parecido(x, p, origem)), None):
             sobras.remove(parecido)
-            duvida(rel, f"{x['ticker'] or 'Sem ativo'}, dividendo de {brl(x['valor'])} em {dia_br(x['data'])}",
-                   f"Gravei, mas no site já havia {brl(parecido['valor'])} de {parecido['ticker'] or 'ativo não informado'} em "
-                   f"{dia_br(parecido['data'])}.",
+            duvida(rel, titulo, f"No arquivo: {brl(x['valor'])}. No site, no mesmo dia: {brl(parecido['valor'])}. Não gravei.",
+                   f"Se é o mesmo pagamento, {NAO_FACA_NADA}. Se são dois, lance à mão o de {brl(x['valor'])}.")
+            continue
+        _gravar_provento(con, x, origem, rel)
+        if parecido := next((p for p in sobras if _pode_ser_o_mesmo(x, p)), None):
+            sobras.remove(parecido)
+            onde = [f" ({p['corretora']})" if _outra_corretora([x], [parecido]) else "" for p in (x, parecido)]
+            duvida(rel, titulo, f"Gravei{onde[0]}, mas no site já havia {brl(parecido['valor'])} de {parecido['ticker'] or 'ativo não informado'} "
+                   f"em {dia_br(parecido['data'])}{onde[1]}.",
                    f"Se é o mesmo pagamento, apague um dos dois em Compras e vendas. Se são dois, {NAO_FACA_NADA}.")
 
 
+def _valor_parecido(novo: dict, ja: dict, origem: str) -> bool:
+    """Digitado com um errinho. Entre duas linhas da B3 a diferença é de verdade."""
+    return (all(novo[k] == ja[k] for k in ("data", "ticker", "tipo")) and not origem == ja["origem"] == "b3"
+            and not _outra_corretora([novo], [ja]) and abs(novo["valor"] - ja["valor"]) <= max(PARECIDO_CENTAVOS, PARECIDO * ja["valor"]))
+
+
 def _pode_ser_o_mesmo(novo: dict, ja: dict) -> bool:
-    """Data digitada em outro dia, ou ativo que a planilha deduziu errado: não dá para saber, então a página mostra."""
-    if abs(novo["valor"] - ja["valor"]) > 1 and not _bruto_e_liquido(novo, ja):
+    """Data digitada em outro dia, outra corretora ou ativo que a planilha deduziu errado: não dá para saber, então a página mostra."""
+    if not _mesmo_valor([novo], [ja]):
         return False
-    if novo["ticker"] == ja["ticker"]:
-        return 0 < dias_entre(novo["data"], ja["data"][:10]) <= DIAS_PARECIDO
+    if novo["ticker"] == ja["ticker"] or not ja["ticker"] and ja["origem"] not in ("b3", "planilha"):
+        return dias_entre(novo["data"], ja["data"][:10]) <= DIAS_PARECIDO
     return novo["data"] == ja["data"] and ja["origem"] == "planilha"

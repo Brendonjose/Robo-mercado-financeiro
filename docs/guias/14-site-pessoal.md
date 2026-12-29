@@ -116,6 +116,9 @@ lança sozinho quando confirma), direitos de subscrição e o dinheiro de fraç�
 ações emprestadas, o site **não grava** e mostra os dois números. Confira na corretora e, se for o caso, lance à mão. No envio
 seguinte a dúvida some.
 
+**Ações emprestadas que voltaram:** a B3 mostra a volta igual a uma compra. O resultado lista cada uma, e o site não grava. Se
+alguma foi compra de verdade, lance à mão com a data que aparece ali.
+
 O arquivo **Negociação**, da mesma área da B3, também serve, mas só traz compras e vendas.
 
 ## 8. Importar os extratos

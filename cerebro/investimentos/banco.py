@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from contextlib import nullcontext
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -60,6 +61,9 @@ def sem_acento(texto) -> str:
 
 
 def criar_tabelas(con: sqlite3.Connection) -> None:
+    # no meio de uma importação as tabelas já existem, e executescript gravaria metade dela
+    if con.in_transaction and con.execute("SELECT 1 FROM sqlite_master WHERE name = 'inv_emprestimos'").fetchone():
+        return
     con.executescript("""
     CREATE TABLE IF NOT EXISTS inv_ativos (
         ticker TEXT PRIMARY KEY,
@@ -339,7 +343,7 @@ def _conferir_venda(con, data: str, ticker: str, quantidade: float, corretora: s
 def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: float, preco: int,
                        taxas: int = 0, corretora: str | None = None, tipo: str = "", nome: str = "",
                        origem: str = "manual", chave: str | None = None, valor: int | None = None,
-                       conta_id: int | None = None) -> int | None:
+                       conta_id: int | None = None, commit: bool = True) -> int | None:
     """Grava compra/venda. Devolve o id, ou None se a chave já existia (importação repetida).
 
     Com `conta_id`, a compra tira valor + taxas da conta e a venda põe valor - taxas.
@@ -376,7 +380,7 @@ def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: f
             _conferir_venda(con, data, ticker, quantidade, corretora or None)
     if conta_id is not None:
         _preparar_conta(con, conta_id)
-    with con:       # operação e saldo da conta: grava os dois ou nenhum
+    with con if commit else nullcontext():       # operação e saldo da conta: grava os dois ou nenhum
         garantir_ativo(con, ticker, nome, tipo)
         cur = con.execute(
             "INSERT OR IGNORE INTO inv_operacoes (data, ticker, operacao, quantidade, preco, valor, taxas,"
@@ -394,7 +398,7 @@ def registrar_operacao(con, data: str, ticker: str, operacao: str, quantidade: f
 def registrar_provento(con, data: str, ticker: str | None, tipo: str, valor: int,
                        quantidade: float | None = None, corretora: str | None = None,
                        origem: str = "manual", chave: str | None = None,
-                       conta_id: int | None = None) -> int | None:
+                       conta_id: int | None = None, commit: bool = True) -> int | None:
     """Grava um provento recebido. Com `conta_id`, o dinheiro entra nessa conta.
     Sem `chave` foi digitado: data e valor são conferidos."""
     criar_tabelas(con)
@@ -406,7 +410,7 @@ def registrar_provento(con, data: str, ticker: str | None, tipo: str, valor: int
     tipo = normalizar_tipo_provento(tipo)
     if conta_id is not None:
         _preparar_conta(con, conta_id)
-    with con:
+    with con if commit else nullcontext():
         if ticker:
             ticker = codigo_do_ativo(con, ticker)
             garantir_ativo(con, ticker)

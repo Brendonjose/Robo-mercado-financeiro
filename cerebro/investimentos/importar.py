@@ -58,13 +58,18 @@ def importar_arquivo(con, caminho: Path | str, nome: str = "") -> dict:
     da_b3 = "" if importar_planilha.reconhece(abas) else importar_b3.reconhece(abas)
     if not da_b3 and not importar_planilha.reconhece(abas):
         return {"erro": _o_que_achei(nome[:60], abas)}
+    nao_lida = "" if da_b3 else importar_b3.reconhece(abas)
     with _uma_por_vez:
         rel = importar_b3.importar_b3(con, caminho) if da_b3 else importar_planilha.importar_planilha(con, caminho)
     desdobramentos.rever(con)
     _depois_de_gravar(con, rel)
+    observacoes = rel["erros"] if da_b3 else importar_planilha.observacoes(rel)
+    if nao_lida:
+        observacoes.append(f"A aba de {nao_lida} da B3 dentro da planilha não foi lida. Para importar, envie o arquivo que você baixou da B3.")
     return {"erro": "", "fonte": f"{da_b3} da B3" if da_b3 else "Planilha Controle de Patrimônio",
             "lidas": rel["operacoes_lidas"] + rel["proventos_lidos"],
             "operacoes": sorted(rel["operacoes"], key=lambda o: o["data"], reverse=True), "operacoes_ja": rel["operacoes_ja_existiam"],
             "proventos": sorted(rel["proventos"], key=lambda p: p["data"], reverse=True), "proventos_ja": rel["proventos_ja_existiam"],
+            "proventos_iguais": sorted(rel["proventos_iguais"], key=lambda p: p["data"], reverse=True), "voltaram": rel.get("voltaram", []),
             "completados": rel["proventos_completados"], "duvidas": rel["duvidas"], "outro_dia": rel["outro_dia"], "fora": _fora(rel),
-            "observacoes": rel["erros"] if da_b3 else importar_planilha.observacoes(rel)}
+            "observacoes": observacoes}
