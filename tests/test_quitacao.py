@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from cerebro.financas import apagar, banco, conciliar, dividas, dividas_planilha, importar, quitacao, resumo
+from cerebro.financas import apagar, banco, conciliar, dividas, dividas_planilha, fixas, importar, quitacao, resumo
 from cerebro.relatorios import pessoal
 from cerebro.telegram import cmd_financas as tg, comandos
 from comum.dinheiro import brl
@@ -326,6 +326,60 @@ def test_valor_parecido_so_na_mesma_conta_perto_do_dia_e_sem_par(con, corrente):
     assert conciliar.propor(con, corrente, dois[:1]) == []
 
 
+# cada preparo deixa pronto o par certo de um débito de R$ 1.010 em 21/12, com uma quitação de R$ 1.000 em 20/12 por perto
+def _gasto_igual(con, conta, cartao):
+    return "lancamento", str(banco.lancar(con, "2026-12-16", "Oficina", 1_010_00, "despesa", conta))
+
+
+def _conta_do_mes(con, conta, cartao):
+    return "item", f"fixa:{fixas.salvar(con, 'Aluguel', 1_010_00, 25, conta, 'Moradia', '2026-12')}:2026-12"
+
+
+def _parcela_do_mes(con, conta, cartao):
+    return "item", f"parcela:{dividas.salvar(con, 'Moto', '2026-12-01', 1_010_00, 5, 24, conta)}:2026-12"
+
+
+def _fatura_aberta(con, conta, cartao):
+    banco.lancar(con, "2026-11-30", "Compras", 1_010_00, "despesa", cartao)
+    con.execute("UPDATE fin_contas SET dia_vencimento = 23, dia_fechamento = 15 WHERE id = ?", (cartao,))
+    con.commit()
+    return "fatura", str(cartao)
+
+
+def _credito_no_cartao(con, conta, cartao):
+    importar.importar(con, cartao, _extrato("2026-12-22", 1_010_00, "PAGAMENTO RECEBIDO"))
+    return "fatura", str(cartao)
+
+
+def _so_a_descricao(con, conta, cartao):
+    return "fatura", str(cartao)
+
+
+def _transferencia_de_outro_dia(con, conta, cartao):
+    return "lancamento", str(banco.lancar(con, "2026-12-10", "", 1_010_00, "transferencia", conta, conta_destino_id=cartao))
+
+
+def _transferencia_entre_contas(con, conta, cartao):
+    outra = banco.achar_conta(con, "itau")["id"]
+    return "lancamento", str(banco.lancar(con, "2026-12-17", "", 1_010_00, "transferencia", conta, conta_destino_id=outra))
+
+
+@pytest.mark.parametrize("preparar, descricao", [
+    (_gasto_igual, "DEBITO"), (_conta_do_mes, "DEBITO"), (_parcela_do_mes, "DEBITO"), (_fatura_aberta, "PAGTO TITULO"),
+    (_credito_no_cartao, "PAGTO TITULO"), (_so_a_descricao, "PAGAMENTO FATURA CARTAO"),
+    (_transferencia_de_outro_dia, "PAGTO TITULO"), (_transferencia_entre_contas, "TED")])
+def test_quitacao_parecida_nunca_esconde_o_par_certo(con, corrente, cartao, preparar, descricao):
+    did = _divida(con, corrente, qtd=12)
+    quitacao.quitar(con, did, 4, "2026-12-20", corrente, 1_000_00)
+    t = _extrato("2026-12-21", -1_010_00, descricao)
+    da_quitacao = ("lancamento", str(dividas.obter(con, did)["quitacoes"][0]["lancamento_id"]))
+    antes = conciliar.propor(con, corrente, t) if preparar is not _so_a_descricao else []
+    assert [(p["acao"], p["alvo"], p["incerto"]) for p in antes] in ([], [(*da_quitacao, True)])
+    assert antes or preparar is _so_a_descricao                  # sem outro par, a quitação aparece
+    certo = preparar(con, corrente, cartao)
+    assert [(p["acao"], p["alvo"]) for p in conciliar.propor(con, corrente, t)] == [certo]
+
+
 def test_desfazer_depois_do_extrato_deixa_o_gasto(con, corrente):
     did = _divida(con, corrente)
     qid = quitacao.quitar(con, did, 60, "2026-12-20", corrente, 11_000_00)
@@ -469,3 +523,11 @@ def test_telegram_resposta_longa_vai_em_partes(con, corrente, caminho):
     assert len(partes) > 1 and all(len(p) <= 4000 for p in partes) and "estimativa" in partes[0].lower()
     assert "\n\n".join(partes) == t
     assert comandos.em_partes("oi") == ["oi"] and "".join(comandos.em_partes("x" * 9000)) == "x" * 9000
+
+
+@pytest.mark.parametrize("texto", ["", "\n\n", "x" * 4000 + "\n\n", "\n\n" + "x" * 5000, "\n" * 9000 + "fim", "x" * 3999 + "\n \n" + "y" * 10,
+                                   " " * 5000 + "fim"])
+def test_telegram_nunca_manda_parte_vazia(texto):
+    partes = comandos.em_partes(texto)
+    assert all(p.strip() and len(p) <= 4000 for p in partes)
+    assert "".join("".join(partes).split()) == "".join(texto.split())

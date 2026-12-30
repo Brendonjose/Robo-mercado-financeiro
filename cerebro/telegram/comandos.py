@@ -42,13 +42,14 @@ AJUDA = (
 
 
 def em_partes(texto: str, limite: int = 4000) -> list[str]:
-    """O Telegram não aceita mensagem maior que isso: divide entre um assunto e outro, sem cortar nada."""
+    """O Telegram não aceita mensagem maior que isso: divide entre um assunto e outro, sem cortar nada. Também não aceita
+    mensagem vazia: parte só com espaço ou linha em branco fica de fora."""
     partes = []
     while len(texto) > limite:
         corte = max(texto.rfind("\n\n", 0, limite), 0) or max(texto.rfind("\n", 0, limite), 0) or limite
         partes.append(texto[:corte])
         texto = texto[corte:].lstrip("\n")
-    return [*partes, texto]
+    return [p for p in (*partes, texto) if p.strip()]
 
 
 def chat_autorizado(chat_id: int, chat_configurado: str) -> bool:

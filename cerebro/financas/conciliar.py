@@ -249,10 +249,12 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
     livres = _creditos_livres(con, contas, vistas)
     candidatos = []
 
-    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False, visto=False, **extra):
+    def candidato(i, t, dias, parecida, acao, alvo, texto, unico=None, incerto=False, visto=False,
+                  ultimo=False, **extra):
         """`unico`: o que não pode ser usado por duas linhas (padrão: a própria ação e o alvo). `visto`: já está
-        no site (lançado, ou no extrato do cartão) a até 5 dias; ganha do que está em aberto, mesmo que vença mais perto."""
-        candidatos.append({"ordem": (not visto, dias, -parecida, len(candidatos)), "unico": unico or (acao, alvo),
+        no site (lançado, ou no extrato do cartão) a até 5 dias; ganha do que está em aberto, mesmo que vença mais perto.
+        `ultimo`: só vale para a linha que nenhuma outra regra explica."""
+        candidatos.append({"ordem": (ultimo, not visto, dias, -parecida, len(candidatos)), "unico": unico or (acao, alvo),
                            "par": {"i": i, "transacao": t, "acao": acao, "alvo": alvo, "texto": texto,
                                    "incerto": incerto, **extra}})
 
@@ -287,9 +289,9 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
             continue
         for lanc in quitacao.de_valor_parecido(con, conta["id"], valor, t["data"]):
             if (lanc["id"], conta["id"]) not in vistas:
-                candidato(i, t, OUTRO_DIA + _distancia(lanc["data"], t["data"]), 0, "lancamento", str(lanc["id"]),
+                candidato(i, t, _distancia(lanc["data"], t["data"]), 0, "lancamento", str(lanc["id"]),
                           f"{lanc['descricao']}, {_dia(lanc['data'])}, {brl(lanc['valor'])}. O valor do extrato é um pouco "
-                          "diferente.", incerto=True, novo_valor=valor)
+                          "diferente.", incerto=True, ultimo=True, novo_valor=valor)
         perto = [x for x in a_pagar.perto(t["data"]) if x["falta"] == valor]
         if conta["tipo"] == "cartao":
             for p in a_pagar.parcelas_do_cartao(conta, t["data"]):
@@ -341,7 +343,7 @@ def propor(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
     pagamento do cartão só porque o valor é igual, sem a descrição falar de fatura. Parcela no cartão não é
     incerta por causa da data: ela é reconhecida pela descrição e pela fatura. O par que muda uma despesa já
     lançada para pagamento do cartão traz também `vira_pagamento`. O da quitação de uma dívida com valor até 3%
-    diferente é incerto e traz `novo_valor`: o do extrato, que passa a valer.
+    diferente só aparece quando a linha não tem outro par, é incerto e traz `novo_valor`: o do extrato, que passa a valer.
     """
     conta = banco.conta(con, conta_id)
     if not conta:
