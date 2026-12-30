@@ -11,13 +11,17 @@ ligado à dívida vale uma parcela paga. Valores em centavos.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from cerebro.financas import apagar, banco, dividas
+from comum.datas import data_br
 from comum.dinheiro import brl, limitar
 
 TAXA_MAXIMA = 0.30
-DIAS_IGUAL = 5                      # como na conferência do extrato
+# o que o banco debita difere um pouco da estimativa: até 5 dias e 3% (do maior valor), a pessoa diz se é o mesmo
+DIAS_PARECIDO = 5
+PARECIDO = "l.conta_id = :conta AND l.tipo = 'despesa' AND l.data BETWEEN :de AND :ate " \
+           "AND ABS(l.valor - :valor) * 100 <= 3 * MAX(l.valor, :valor)"
 # mudou um destes, o valor visto no banco é de outro contrato: a taxa é refeita
 CONTRATO = ("valor_parcela", "qtd_parcelas", "data_inicio", "dia_vencimento")
 
@@ -53,14 +57,45 @@ def _vencimentos(d: dict, parcelas: list[dict]) -> list[str]:
     return [banco.dia_no_mes(p["mes"], d["dia_vencimento"]) for p in parcelas]
 
 
-def _abertas_em(con, d: dict, data: str) -> list[str]:
-    """Vencimentos das parcelas que estavam em aberto no fim do dia `data`: as de hoje e as pagas depois dele."""
-    return _vencimentos(d, [p for p in apagar.parcelas(con, d)
-                            if (p["lanc"] or p["quitacao"] or {"data": "9999"})["data"] > data])
+def _abertas_em(con, d: dict, data: str, com_o_dia: bool) -> list[str]:
+    """Vencimentos das parcelas que estavam em aberto em `data`: as de hoje e as pagas depois. `com_o_dia`: também
+    as quitadas nesse mesmo dia (a pessoa viu o valor e em seguida quitou)."""
+    def aberta(p: dict) -> bool:
+        pago = (p["lanc"] or p["quitacao"] or {"data": "9999"})["data"]
+        return pago > data or (com_o_dia and bool(p["quitacao"]) and pago == data)
+    return _vencimentos(d, [p for p in apagar.parcelas(con, d) if aberta(p)])
 
 
 # ---------------------------------------------------------------- juros informados
-def _taxa(con, d: dict, origem: str, valor, data: str | None) -> float:
+def _taxa_do_banco(d: dict, valor: int, data: str, abertas: list[str]) -> float:
+    soma, vencidas = len(abertas) * d["valor_parcela"], sum(v <= data for v in abertas) * d["valor_parcela"]
+    if valor > soma:
+        raise ValueError(f"O valor de quitação do banco ({brl(valor)}) é maior que o que falta pagar ({brl(soma)}).")
+    if valor < soma and valor <= vencidas:
+        raise ValueError(f"As parcelas já vencidas nesse dia somam {brl(vencidas)}, e o valor do banco não passa disso. Por ele "
+                         "não dá para calcular os juros: informe a taxa por mês ou quanto pegou emprestado.")
+    return taxa_para(valor, d["valor_parcela"], [_dias(data, v) / 30 for v in abertas])
+
+
+def _taxa_pelo_banco(con, d: dict, valor: int, data: str, antes: dict | None) -> float:
+    """`antes`: a dívida como estava, se este mesmo valor já tinha sido informado e só o contrato mudou. Quem quitou uma
+    parte no dia em que viu o valor pode ter visto antes ou depois: vale a leitura que dá a taxa gravada."""
+    sem_o_dia, com_o_dia = (_abertas_em(con, d, data, x) for x in (False, True))
+    abertas = sem_o_dia or com_o_dia
+    if antes:
+        if not abertas:
+            return antes["juros_mes"]
+        try:
+            gravada = _taxa_do_banco(antes, valor, data, _abertas_em(con, antes, data, True)) == antes["juros_mes"]
+        except ValueError:
+            gravada = False
+        abertas = com_o_dia if gravada else abertas
+    if not abertas:
+        raise ValueError("Não havia parcela em aberto no dia em que você viu o valor no banco. Confira a data.")
+    return _taxa_do_banco(d, valor, data, abertas)
+
+
+def _taxa(con, d: dict, origem: str, valor, data: str | None, antes: dict | None) -> float:
     if origem == "taxa":
         if valor < 0:
             raise ValueError("A taxa de juros não pode ser negativa.")
@@ -76,13 +111,7 @@ def _taxa(con, d: dict, origem: str, valor, data: str | None) -> float:
         return taxa_para(valor, d["valor_parcela"], range(1, d["qtd_parcelas"] + 1))
     if data > banco.hoje().isoformat():
         raise ValueError("O dia em que você viu o valor no banco ainda não chegou.")
-    abertas = _abertas_em(con, d, data)
-    if not abertas:
-        raise ValueError("Não havia parcela em aberto no dia em que você viu o valor no banco. Confira a data.")
-    soma = len(abertas) * d["valor_parcela"]
-    if valor > soma:
-        raise ValueError(f"O valor de quitação do banco ({brl(valor)}) é maior que o que falta pagar ({brl(soma)}).")
-    return taxa_para(valor, d["valor_parcela"], [_dias(data, v) / 30 for v in abertas])
+    return _taxa_pelo_banco(con, d, valor, data, antes)
 
 
 def salvar_divida(con, juros: tuple | None, divida_id: int | None = None, **dados) -> int:
@@ -103,9 +132,10 @@ def salvar_divida(con, juros: tuple | None, divida_id: int | None = None, **dado
                 raise ValueError("Escolha como informar os juros.")
             data = banco.validar_data(data) if origem == "banco" else None
             # o valor do banco é de um dia: sem mudança nele nem no contrato, a taxa daquele dia continua valendo
-            igual = origem == "banco" and antes and [antes[k] for k in ("juros_origem", "juros_informado", "juros_data")] == [
-                origem, valor, data] and all(antes[k] == d[k] for k in CONTRATO)
-            taxa = antes["juros_mes"] if igual else _taxa(con, d, origem, valor, data)
+            mesmo_valor = origem == "banco" and antes and [antes[k] for k in ("juros_origem", "juros_informado", "juros_data")] == [
+                origem, valor, data]
+            igual = mesmo_valor and all(antes[k] == d[k] for k in CONTRATO)
+            taxa = antes["juros_mes"] if igual else _taxa(con, d, origem, valor, data, antes if mesmo_valor else None)
         con.execute("UPDATE fin_dividas SET juros_origem = ?, juros_informado = ?, juros_data = ?, juros_mes = ? WHERE id = ?",
                     (origem, None if origem == "taxa" else valor, data, taxa, divida_id))
     return divida_id
@@ -144,14 +174,47 @@ def paga_por_cartao(con, d: dict) -> bool:
     return bool(d["conta_id"]) and banco.conta(con, d["conta_id"])["tipo"] == "cartao"
 
 
-def gastos_iguais(con, conta_id: int, valor: int, data: str) -> list[dict]:
-    """Gastos soltos da mesma conta e valor, a até 5 dias: podem ser a própria quitação, vinda do extrato."""
+def _motivo_do_cartao(con, d: dict) -> str:
+    cartao = banco.cartao_por_extenso(d["conta"])
+    if apagar.tem_fatura(banco.conta(con, d["conta_id"]), d["mes_final"]):
+        return f"as parcelas entram na fatura do {cartao}, e o que você paga é a fatura."
+    return (f"ela está ligada ao {cartao}, que ainda não tem os dias da fatura. Se você paga esta dívida direto no banco, "
+            "troque a conta em Dados da dívida.")
+
+
+def por_que_nao_quita(con, d: dict) -> str:
+    """Por que esta dívida não pode ser marcada como quitada aqui; vazio se pode."""
+    return "Não dá para marcar esta dívida como quitada aqui: " + _motivo_do_cartao(con, d) if paga_por_cartao(con, d) else ""
+
+
+def conferir_dia(d: dict, data: str) -> None:
+    """ValueError se a dívida ainda não existia no dia, ou se ele não chegou. Dá para quitar antes da primeira parcela:
+    a dívida vale desde um mês antes dela ou, com carência maior, desde o dia em que foi cadastrada."""
+    if data > banco.hoje().isoformat():
+        raise ValueError("O dia do pagamento ainda não chegou.")
+    inicio = d["data_inicio"][:7]
+    cadastro = datetime.fromisoformat(d["criado_em"]).replace(tzinfo=timezone.utc).astimezone(banco.FUSO).date().isoformat()
+    if data < min(banco.dia_no_mes(banco.somar_meses(inicio, -1), d["dia_vencimento"]), cadastro):
+        primeira = data_br(banco.dia_no_mes(inicio, d["dia_vencimento"]))
+        raise ValueError(f"Nesse dia a dívida ainda não existia: a primeira parcela é de {primeira}. Confira a data.")
+
+
+def _parecidos(con, conta_id: int, valor: int, data: str, filtro: str) -> list[dict]:
     dia = date.fromisoformat(data)
-    return [dict(r) for r in con.execute("""
-        SELECT * FROM fin_lancamentos l WHERE tipo = 'despesa' AND conta_id = ? AND valor = ? AND data BETWEEN ? AND ?
-           AND divida_id IS NULL AND fixa_id IS NULL AND origem <> 'investimento'
-           AND NOT EXISTS (SELECT 1 FROM fin_quitacoes q WHERE q.lancamento_id = l.id) ORDER BY data, id""",
-        (conta_id, valor, *((dia + timedelta(days=n)).isoformat() for n in (-DIAS_IGUAL, DIAS_IGUAL))))]
+    return [dict(r) for r in con.execute(f"SELECT l.* FROM fin_lancamentos l WHERE {PARECIDO} AND {filtro} ORDER BY l.data, l.id", {
+        "conta": conta_id, "valor": valor, "de": (dia - timedelta(days=DIAS_PARECIDO)).isoformat(),
+        "ate": (dia + timedelta(days=DIAS_PARECIDO)).isoformat()})]
+
+
+def gastos_parecidos(con, conta_id: int, valor: int, data: str) -> list[dict]:
+    """Gastos soltos que podem ser a própria quitação, vinda do extrato ou já digitada."""
+    return _parecidos(con, conta_id, valor, data, "l.divida_id IS NULL AND l.fixa_id IS NULL AND l.origem <> 'investimento' "
+                      "AND l.id NOT IN (SELECT lancamento_id FROM fin_quitacoes)")
+
+
+def de_valor_parecido(con, conta_id: int, valor: int, data: str) -> list[dict]:
+    """Gastos de quitações que podem ser uma linha do extrato com outro valor."""
+    return _parecidos(con, conta_id, valor, data, "l.valor <> :valor AND l.id IN (SELECT lancamento_id FROM fin_quitacoes)")
 
 
 def quitar(con, divida_id: int, parcelas: int, data: str, conta_id: int, valor: int,
@@ -159,7 +222,8 @@ def quitar(con, divida_id: int, parcelas: int, data: str, conta_id: int, valor: 
     """Registra que as últimas `parcelas` em aberto foram pagas de uma vez por `valor`. Devolve o número da quitação.
 
     `faltavam`: quantas parcelas a tela mostrava em aberto; se já é outro número, nada é gravado. `mesmo`: número do
-    gasto que já está no site e é este pagamento, ou 0 se é outro; sem resposta e com um gasto igual, ValueError.
+    gasto que já está no site e é este pagamento (vale o valor dele), ou 0 se é outro; sem resposta e com um gasto
+    parecido, ValueError.
     """
     with banco.transacao(con):
         d = dividas.obter(con, divida_id)
@@ -170,23 +234,25 @@ def quitar(con, divida_id: int, parcelas: int, data: str, conta_id: int, valor: 
         if faltavam is not None and faltavam != d["restantes"]:
             raise ValueError("A dívida mudou depois que você abriu esta página. Confira os números e salve de novo.")
         if paga_por_cartao(con, d):
-            raise ValueError(f"As parcelas desta dívida entram na fatura do {banco.cartao_por_extenso(d['conta'])}.")
+            raise ValueError(por_que_nao_quita(con, d))
         if not 1 <= parcelas <= d["restantes"]:
             raise ValueError(f"A quantidade de parcelas precisa ser de 1 a {d['restantes']}.")
         data = banco.validar_data(data)
-        if data > banco.hoje().isoformat():
-            raise ValueError("O dia do pagamento ainda não chegou.")
+        conferir_dia(d, data)
         conta = banco.conta(con, conta_id)
         if not conta or not conta["ativa"] or conta["tipo"] == "cartao":
             raise ValueError("Escolha uma conta corrente ou carteira em uso.")
         if limitar(valor) <= 0:
             raise ValueError("O valor pago precisa ser maior que zero.")
-        iguais = [x["id"] for x in gastos_iguais(con, conta_id, valor, data)]
-        criou = not iguais or mesmo == 0
-        if not criou and mesmo not in iguais:
-            raise ValueError(f"Já existe um gasto de {brl(valor)} nessa conta, perto desse dia. Diga se é o mesmo pagamento.")
+        parecidos = {x["id"]: x for x in gastos_parecidos(con, conta_id, valor, data)}
+        criou = not parecidos or mesmo == 0
+        if not criou and mesmo not in parecidos:
+            raise ValueError("Já existe um gasto de valor igual ou parecido nessa conta, perto desse dia. Diga se é o mesmo "
+                             "pagamento.")
         lid = mesmo
-        if criou:
+        if not criou:
+            conferir_dia(d, parecidos[mesmo]["data"])
+        else:
             feito = "quitação" if parcelas == d["restantes"] else \
                 "última parcela antecipada" if parcelas == 1 else f"últimas {parcelas} parcelas antecipadas"
             lid = banco.lancar(con, data, f"{d['descricao']} ({feito})", valor, "despesa", conta_id,
@@ -196,12 +262,17 @@ def quitar(con, divida_id: int, parcelas: int, data: str, conta_id: int, valor: 
 
 
 def desfazer(con, divida_id: int, quitacao_id: int) -> dict:
-    """As parcelas voltam. O gasto sai junto, a não ser que já estivesse no site antes da quitação."""
+    """As parcelas voltam. O gasto sai junto, a não ser que já estivesse no site antes ou que o extrato tenha mostrado
+    que o dinheiro saiu mesmo (`gasto_ficou`)."""
     with banco.transacao(con):
         q = con.execute("SELECT * FROM fin_quitacoes WHERE id = ? AND divida_id = ?", (quitacao_id, divida_id)).fetchone()
         if not q:
             raise ValueError("Essa quitação já foi desfeita.")
         con.execute("DELETE FROM fin_quitacoes WHERE id = ?", (quitacao_id,))
-        if q["criou"]:
+        no_extrato = con.execute("SELECT 1 FROM fin_lancamentos WHERE id = :id AND chave_importacao IS NOT NULL "
+                                 "UNION ALL SELECT 1 FROM fin_extrato_visto WHERE lancamento_id = :id",
+                                 {"id": q["lancamento_id"]}).fetchone()
+        ficou = not q["criou"] or bool(no_extrato)
+        if not ficou:
             con.execute("DELETE FROM fin_lancamentos WHERE id = ?", (q["lancamento_id"],))
-    return dict(q)
+    return {**dict(q), "gasto_ficou": ficou}

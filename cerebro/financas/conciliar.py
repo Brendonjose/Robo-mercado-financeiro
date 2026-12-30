@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 
-from cerebro.financas import apagar, banco, dividas, importar
+from cerebro.financas import apagar, banco, dividas, importar, quitacao
 from comum.dinheiro import brl
 
 DIAS = 5
@@ -285,6 +285,11 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
                       visto=dias <= DIAS, **extra)
         if t["valor"] > 0:
             continue
+        for lanc in quitacao.de_valor_parecido(con, conta["id"], valor, t["data"]):
+            if (lanc["id"], conta["id"]) not in vistas:
+                candidato(i, t, OUTRO_DIA + _distancia(lanc["data"], t["data"]), 0, "lancamento", str(lanc["id"]),
+                          f"{lanc['descricao']}, {_dia(lanc['data'])}, {brl(lanc['valor'])}. O valor do extrato é um pouco "
+                          "diferente.", incerto=True, novo_valor=valor)
         perto = [x for x in a_pagar.perto(t["data"]) if x["falta"] == valor]
         if conta["tipo"] == "cartao":
             for p in a_pagar.parcelas_do_cartao(conta, t["data"]):
@@ -335,7 +340,8 @@ def propor(con, conta_id: int, transacoes: list[dict]) -> list[dict]:
     `incerto`: a tela deve começar desmarcado. É o par com mais de 5 dias de diferença, ou o que vira
     pagamento do cartão só porque o valor é igual, sem a descrição falar de fatura. Parcela no cartão não é
     incerta por causa da data: ela é reconhecida pela descrição e pela fatura. O par que muda uma despesa já
-    lançada para pagamento do cartão traz também `vira_pagamento`.
+    lançada para pagamento do cartão traz também `vira_pagamento`. O da quitação de uma dívida com valor até 3%
+    diferente é incerto e traz `novo_valor`: o do extrato, que passa a valer.
     """
     conta = banco.conta(con, conta_id)
     if not conta:
@@ -427,6 +433,8 @@ def _aplicar_lancamento(con, conta: dict, t: dict, chave: str, lid: int) -> int 
     _ligar(con, lanc, conta["id"], t, chave)
     if lanc["tipo"] == "transferencia" and lanc["conta_destino_id"] != conta["id"]:
         _ligar_credito(con, _lancamento(con, lid), t["data"])
+    elif lanc["valor"] != abs(t["valor"]):              # quitação digitada com outro valor: vale o que saiu da conta
+        con.execute("UPDATE fin_lancamentos SET valor = ? WHERE id = ?", (abs(t["valor"]), lid))
     elif lanc["tipo"] == "despesa" and t["valor"] > 0:
         con.execute("UPDATE fin_lancamentos SET tipo = 'transferencia', categoria = 'Transferência', "
                     "conta_destino_id = ? WHERE id = ?", (conta["id"], lid))

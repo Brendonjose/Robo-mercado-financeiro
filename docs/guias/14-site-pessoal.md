@@ -92,10 +92,16 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
 O número é uma **estimativa**: o valor certo é o do banco. Se o banco mostrar outro, escolha **Vi no banco o valor para quitar**,
 escreva o valor novo e a conta é refeita.
 
-**Quitou de verdade?** Na mesma página, abra **Já quitei no banco**, escreva quanto saiu da conta, confira a conta e o dia e toque
-em **Salvar quitação**. As parcelas saem de **A pagar** e o gasto entra uma vez só. Errou? Toque em **Desfazer**, em **Quitado
-antes da hora**: tudo volta. Apagar o gasto em **Gastos** também desfaz. Dívida paga no cartão não tem essa opção, porque a parcela
-está na fatura.
+**Quitou de verdade?** Na mesma página, abra **Já quitei no banco**, escreva quanto **saiu da conta** (não a estimativa), confira
+a conta e o dia e toque em **Salvar quitação**. As parcelas saem de **A pagar** e o gasto entra uma vez só. Dívida ligada a um
+cartão não tem essa opção.
+
+- **O pagamento também está no extrato?** Se o valor for igual ou quase (até 3% de diferença, até 5 dias), o site pergunta se é o
+  mesmo. Responda **É o mesmo pagamento** e fica valendo o valor do extrato, sem contar duas vezes.
+- **Quitou só uma parte?** Não diminua **Quantas parcelas ao todo**: as que você quitou já estão descontadas. Se diminuir, o site
+  mostra quanto faltaria e só salva se você marcar a confirmação.
+- **Errou?** Toque em **Desfazer**, em **Quitado antes da hora**: as parcelas voltam e o gasto sai. Se o gasto já veio do extrato,
+  ele continua em **Gastos**, porque o dinheiro saiu mesmo. Apagar o gasto em **Gastos** também desfaz a quitação.
 
 > Parcela marcada como **Atrasada** que você já pagou? Se ela está no extrato que você vai importar, espere o passo 8. Se não,
 > toque no nome da dívida, aumente **Quantas já estavam pagas** e salve.

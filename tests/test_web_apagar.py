@@ -9,7 +9,7 @@ from pathlib import Path
 import openpyxl
 import pytest
 
-from cerebro.financas import apagar, banco as fin, dividas, fixas, resumo
+from cerebro.financas import apagar, banco as fin, dividas, fixas, quitacao, resumo
 from cerebro.web import envios
 from comum.dinheiro import brl
 from tests.formulario import enviar, formulario
@@ -356,7 +356,10 @@ def test_lista_mostra_a_que_mais_economiza_sem_mudar_a_ordem(site, con):  # noqa
 
 def test_quitar_pela_tela_e_desfazer(site, con, corrente):  # noqa: F811
     _consignado(site, corrente, juros_origem="banco", juros_banco="11.000,00", juros_data="2026-12-22")
-    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar")         # como veio: tudo, hoje, valor estimado
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar")
+    assert "Preencha o valor pago" in _texto(p.text) and dividas.obter(con, 1)["restantes"] == 60     # estimativa não é pagamento
+    assert f"estimativa de hoje é {brl(11_000_00)}" in _texto(p.text)
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar", pago_valor="11.000")
     t = _texto(p.text)
     assert "quitada" in t and brl(7_000_00) in t and dividas.obter(con, 1)["restantes"] == 0
     assert "Falta pagar" not in t and "Se quitar" not in t
@@ -384,7 +387,7 @@ def test_antecipar_as_ultimas_pela_tela(site, con, corrente):  # noqa: F811
 
 def test_reenvio_da_quitacao_nao_grava_duas_vezes(site, con, corrente):  # noqa: F811
     _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
-    dados = formulario(site.get("/apagar/dividas/1?parcelas=10").text, "/apagar/dividas/1/quitar")["campos"]
+    dados = formulario(site.get("/apagar/dividas/1?parcelas=10").text, "/apagar/dividas/1/quitar")["campos"] | {"pago_valor": "1.200"}
     _postar(site, "/apagar/dividas/1/quitar", **dados)
     assert "mudou" in _texto(_postar(site, "/apagar/dividas/1/quitar", **dados).text)
     assert dividas.obter(con, 1)["restantes"] == 50 and len(fin.lancamentos_mes(con, "2026-12")) == 1
@@ -423,3 +426,51 @@ def test_endereco_da_simulacao_com_lixo_abre(site, con, corrente):  # noqa: F811
               "erro=1&pago_valor=x&pago_em=y&pago_conta=z"]:
         assert site.get(f"/apagar/dividas/1?{q}").status_code == 200, q
     assert "5 parcelas que vencem até lá" in _texto(site.get("/apagar/dividas/1?em=2027-06-05").text)
+
+
+def test_gasto_de_valor_parecido_tambem_e_perguntado(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
+    lid = fin.lancar(con, "2026-12-20", "LIQUIDACAO", 11_003_27, "despesa", corrente)
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar", pago_valor="11.000")
+    assert "LIQUIDACAO" in p.text and brl(11_003_27) in _texto(p.text) and dividas.obter(con, 1)["restantes"] == 60
+    f = formulario(p.text, "/apagar/dividas/1/quitar")
+    p = _postar(site, f["action"], **f["campos"], mesmo=str(lid))
+    assert brl(18_000_00 - 11_003_27) in _texto(p.text)          # vale o valor do gasto que já estava lá
+    assert [x["valor"] for x in fin.lancamentos_mes(con, "2026-12")] == [11_003_27]
+
+
+def test_diminuir_as_parcelas_depois_de_antecipar_pede_confirmacao(site, con, corrente):  # noqa: F811
+    did = dividas.salvar(con, "Curso", "2027-01-01", 100_00, 12, 10, corrente)
+    quitacao.quitar(con, did, 4, "2026-12-22", corrente, 350_00)
+    url = f"/apagar/dividas/{did}"
+    p = enviar(site, url, url, qtd_parcelas="8")
+    t = _texto(p.text)
+    assert "já estão descontadas" in t and f"faltariam 4 ({brl(400_00)})" in t and dividas.obter(con, did)["qtd_parcelas"] == 12
+    f = formulario(p.text, url)
+    assert f["campos"]["qtd_parcelas"] == "8" and "confirmo_qtd" not in f["campos"] and f["opcoes"]["confirmo_qtd"] == ["8"]
+    _postar(site, url, **{**f["campos"], "confirmo_qtd": "8", "qtd_parcelas": "7"})        # confirmou outro número
+    assert dividas.obter(con, did)["qtd_parcelas"] == 12
+    _postar(site, url, **f["campos"], confirmo_qtd="8")
+    assert (dividas.obter(con, did)["qtd_parcelas"], dividas.obter(con, did)["restantes"]) == (8, 4)
+    enviar(site, url, url, qtd_parcelas="20")                    # aumentar não tira dívida: não pergunta
+    assert dividas.obter(con, did)["restantes"] == 16
+
+
+def test_cartao_sem_dias_da_fatura_nao_fala_em_fatura(site, con):  # noqa: F811
+    roxo = fin.salvar_conta(con, "Roxo", "cartao", 0)
+    _consignado(site, roxo, juros_origem="taxa", juros_taxa="1,78")
+    t = _texto(site.get("/apagar/dividas/1").text)
+    assert "entram na fatura" not in t and "ainda não tem os dias da fatura" in t
+
+
+def test_extrato_com_a_quitacao_de_valor_parecido_pergunta(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente)
+    quitacao.quitar(con, 1, 60, "2026-12-20", corrente, 11_000_00)
+    csv = "Data,Valor,Identificador,Descrição\n21/12/2026,-11003.27,a1,LIQUIDACAO CONTRATO\n"
+    r = site.post("/gastos/importar", data={"conta_id": corrente}, files={"arquivo": ("e.csv", csv.encode(), "text/csv")},
+                  follow_redirects=False)
+    p = site.get(r.headers["location"])
+    f = formulario(p.text, "/gastos/importar/gravar")
+    assert "par_0" not in f["campos"] and "outro" in f["opcoes"]["par_0"] and "A quitação passa a valer" in _texto(p.text)
+    _postar(site, f["action"], **f["campos"], par_0=f["opcoes"]["par_0"][0])
+    assert [x["valor"] for x in fin.lancamentos_mes(con, "2026-12")] == [11_003_27]

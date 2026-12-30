@@ -222,7 +222,7 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
     );
     -- Parcelas pagas de uma vez, antes do vencimento: sempre as últimas em aberto. Sem o gasto, a linha some.
     CREATE TABLE IF NOT EXISTS fin_quitacoes (
-        id INTEGER PRIMARY KEY,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,           -- número não se repete: o "Desfazer" de uma tela velha erraria
         divida_id INTEGER NOT NULL REFERENCES fin_dividas(id) ON DELETE CASCADE,
         lancamento_id INTEGER NOT NULL UNIQUE REFERENCES fin_lancamentos(id) ON DELETE CASCADE,
         parcelas INTEGER NOT NULL,
@@ -523,6 +523,9 @@ def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, cont
         quitacao = quitacao_do_lancamento(con, lid)
         if quitacao and "tipo" in mudou:
             raise ValueError("Este gasto é a quitação de uma dívida. Para mudar o tipo, desfaça a quitação primeiro.")
+        if quitacao and "data" in mudou:
+            from cerebro.financas import dividas, quitacao as quitacoes
+            quitacoes.conferir_dia(dividas.obter(con, quitacao["divida_id"]), novo["data"])
         if (atual["divida_id"] or quitacao) and "conta_id" in mudou and (conta(con, conta_id) or {}).get("tipo") == "cartao":
             raise ValueError("Uma parcela já paga não pode mudar para um cartão. Escolha uma conta corrente "
                              "ou carteira.")

@@ -9,10 +9,14 @@
 from __future__ import annotations
 
 from cerebro.financas import banco
-from comum.dinheiro import limitar
+from comum.dinheiro import brl, limitar
 
 CATEGORIA = "Dívidas e parcelas"
 MAX_PARCELAS = 600                  # 50 anos
+
+
+class PrecisaConfirmar(ValueError):
+    """Dá para salvar, mas a pessoa precisa dizer que é isso mesmo."""
 
 
 def _montar(r: dict, mes_ref: str) -> dict:
@@ -75,8 +79,11 @@ def do_mes(con, mes_ref: str | None = None) -> list[dict]:
 
 def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcelas: int,
            dia_vencimento: int, conta_id: int | None, pagas_inicio: int = 0,
-           divida_id: int | None = None, chave_importacao: str | None = None, commit: bool = True) -> int:
-    """`chave_importacao` só vale na criação. Com `commit=False`, quem chama fecha a transação."""
+           divida_id: int | None = None, chave_importacao: str | None = None, commit: bool = True,
+           confirmado: bool = False) -> int:
+    """`chave_importacao` só vale na criação. Com `commit=False`, quem chama fecha a transação.
+
+    `confirmado`: a pessoa sabe que diminuir a quantidade tira mais parcelas, além das que ela já quitou antes."""
     descricao = (descricao or "").strip()
     if not descricao:
         raise ValueError("Descreva a dívida.")
@@ -93,9 +100,15 @@ def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcel
     if divida_id:
         antes = obter(con, divida_id)
         fora = antes["antecipadas"] if antes else 0
-        if fora and int(pagas_inicio) + antes["pagas"] - antes["pagas_inicio"] + fora > int(qtd_parcelas):
+        faltariam = int(qtd_parcelas) - int(pagas_inicio) - (antes["pagas"] - antes["pagas_inicio"]) - fora if fora else 0
+        if faltariam < 0:
             raise ValueError(f"Parcelas que você já quitou antes da hora: {fora}. Essa mudança não deixa lugar para "
                              "elas. Desfaça a quitação primeiro.")
+        if fora and int(qtd_parcelas) < antes["qtd_parcelas"] and not confirmado:
+            raise PrecisaConfirmar(
+                f"Parcelas que você já quitou antes da hora: {fora}. Elas já estão descontadas do que falta, não precisa "
+                f"diminuir a quantidade. Com {int(qtd_parcelas)} parcelas ao todo, faltariam {faltariam} "
+                f"({brl(faltariam * int(valor_parcela))}). Se é isso mesmo, marque a confirmação e salve de novo.")
         con.execute("UPDATE fin_dividas SET descricao=?, data_inicio=?, valor_parcela=?, qtd_parcelas=?, "
                     "pagas_inicio=?, dia_vencimento=?, conta_id=? WHERE id=?", (*valores, divida_id))
     else:

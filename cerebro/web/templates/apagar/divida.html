@@ -46,22 +46,22 @@
   <p class="sub">Quer saber quanto custa quitar hoje e quanto você economiza? <a href="#juros">Informar os juros</a></p>
   {% endif %}
 
-  {% if no_cartao %}
-  <p class="nota">Não dá para marcar esta dívida como quitada aqui: as parcelas entram na fatura do {{ d.conta|cartao }}, e o que você paga é a fatura.</p>
+  {% if nao_quita %}
+  <p class="nota">{{ nao_quita }}</p>
   {% else %}
   {% set quais = 'a última parcela' if quantas == 1 else 'as últimas ' ~ quantas ~ ' parcelas' %}
   <details class="dobra"{% if quitando %} open{% endif %}><summary>Já quitei no banco</summary>
     <form class="ficha" method="post" action="/apagar/dividas/{{ d.id }}/quitar">
       <input type="hidden" name="faltavam" value="{{ d.restantes }}">
       {% if s %}<p class="nota nota-topo inteiro"><input type="hidden" name="parcelas" value="{{ quantas }}">Registra que você quitou {{ quais if quantas < d.restantes else 'tudo o que falta (' ~ ('uma parcela' if quantas == 1 else quantas ~ ' parcelas') ~ ')' }}. Se foi outra quantidade, mude em "Quantas parcelas" e toque em Simular.</p>{% endif %}
-      {{ f.reais('pago_valor', 'Quanto você pagou', pago.pago_valor, ajuda='Já vem com a estimativa de hoje. Troque pelo valor que saiu da conta.' if s else '', obrigatorio=true, grande=true) }}
+      {{ f.reais('pago_valor', 'Quanto você pagou', pago.pago_valor, ajuda=('A estimativa de hoje é ' ~ estimado|brl ~ '. Escreva o valor que saiu da conta.')|com_valores if s else 'O valor que saiu da conta.', obrigatorio=true, grande=true) }}
       {% if not s %}{{ f.numero('parcelas', 'Quantas parcelas você quitou', quantas, 1, d.restantes, 'Contam das últimas para as primeiras.', obrigatorio=true) }}{% endif %}
       {{ f.conta('pago_conta', 'Saiu da conta', contas, pago.pago_conta, cartoes=false) }}
       <label class="campo"><span>Dia do pagamento</span><input type="date" name="pago_em" value="{{ pago.pago_em }}" max="{{ hoje }}" required></label>
-      {% if iguais %}
+      {% if parecidos %}
       <fieldset class="respostas inteiro"><legend>Este gasto já está no site. É o mesmo pagamento?</legend>
-        {% for x in iguais %}<label class="marcar"><input type="radio" name="mesmo" value="{{ x.id }}" required><span>É o mesmo<small>{{ x.descricao or 'Sem descrição' }}, {{ x.data|data }}, {{ x.valor|dinheiro }}</small></span></label>{% endfor %}
-        <label class="marcar"><input type="radio" name="mesmo" value="0" required><span>É outro gasto<small>Grava mais um gasto com esse valor</small></span></label>
+        {% for x in parecidos %}<label class="marcar"><input type="radio" name="mesmo" value="{{ x.id }}" required><span>É o mesmo, e vale este valor<small>{{ x.descricao or 'Sem descrição' }}, {{ x.data|data }}, {{ x.valor|dinheiro }}</small></span></label>{% endfor %}
+        <label class="marcar"><input type="radio" name="mesmo" value="0" required><span>É outro gasto<small>Grava mais um gasto, com o valor que você escreveu</small></span></label>
       </fieldset>
       {% endif %}
       <p class="acoes"><button class="botao">Salvar quitação</button></p>
@@ -101,6 +101,7 @@
       {% call(x) se('banco') %}{{ f.reais('juros_banco', 'Valor para quitar tudo, no banco', v.juros_banco, obrigatorio=true, **x) }}
       <label class="campo"><span>Dia em que você viu</span><input type="date" name="juros_data" value="{{ v.juros_data or hoje }}" max="{{ hoje }}" required {{ x|xmlattr }}></label>{% endcall %}
     </div>
+    {% if confirmar_qtd %}<label class="marcar inteiro"><input type="checkbox" name="confirmo_qtd" value="{{ v.qtd_parcelas }}"><span>São {{ v.qtd_parcelas }} parcelas ao todo, contando as que já quitei antes</span></label>{% endif %}
     <p class="acoes"><button class="botao">Salvar dívida</button></p>
   </form>
 </section>

@@ -41,6 +41,16 @@ AJUDA = (
 )
 
 
+def em_partes(texto: str, limite: int = 4000) -> list[str]:
+    """O Telegram não aceita mensagem maior que isso: divide entre um assunto e outro, sem cortar nada."""
+    partes = []
+    while len(texto) > limite:
+        corte = max(texto.rfind("\n\n", 0, limite), 0) or max(texto.rfind("\n", 0, limite), 0) or limite
+        partes.append(texto[:corte])
+        texto = texto[corte:].lstrip("\n")
+    return [*partes, texto]
+
+
 def chat_autorizado(chat_id: int, chat_configurado: str) -> bool:
     """Só o chat do Brendon (TELEGRAM_CHAT_ID) pode dar comandos."""
     return bool(chat_configurado) and str(chat_id) == chat_configurado.strip()

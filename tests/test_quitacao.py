@@ -7,7 +7,7 @@ import pytest
 
 from cerebro.financas import apagar, banco, conciliar, dividas, dividas_planilha, importar, quitacao, resumo
 from cerebro.relatorios import pessoal
-from cerebro.telegram import cmd_financas as tg
+from cerebro.telegram import cmd_financas as tg, comandos
 from comum.dinheiro import brl
 from tests.test_apagar import SQL_ANTIGO
 
@@ -299,6 +299,99 @@ def test_gasto_que_ja_veio_do_extrato_nao_conta_duas_vezes(con, corrente):
     assert banco.saldo_ate_hoje(con, corrente) == saldo - 11_000_00
 
 
+@pytest.mark.parametrize("no_extrato, propoe", [(11_003_27, True), (10_670_00, True), (11_340_20, True), (10_669_99, False),
+                                                (11_340_21, False)])
+def test_extrato_com_valor_parecido_pergunta_e_vale_o_do_extrato(con, corrente, no_extrato, propoe):
+    did = _divida(con, corrente)
+    quitacao.quitar(con, did, 60, "2026-12-20", corrente, 11_000_00)
+    t = _extrato("2026-12-22", -no_extrato)
+    pares = conciliar.propor(con, corrente, t)
+    assert bool(pares) == propoe
+    if propoe:
+        assert pares[0]["incerto"]
+        importar.importar(con, corrente, t, {0: (pares[0]["acao"], pares[0]["alvo"])})
+        assert dividas.obter(con, did)["quitacoes"][0]["valor"] == no_extrato
+        assert banco.saldo_ate_hoje(con, corrente) == -no_extrato and conciliar.propor(con, corrente, t) == []
+
+
+def test_valor_parecido_so_na_mesma_conta_perto_do_dia_e_sem_par(con, corrente):
+    outra = banco.achar_conta(con, "itau")["id"]
+    quitacao.quitar(con, _divida(con, corrente), 60, "2026-12-15", corrente, 11_000_00)
+    assert conciliar.propor(con, outra, _extrato("2026-12-15", -11_003_27)) == []
+    assert conciliar.propor(con, corrente, _extrato("2026-12-21", -11_003_27)) == []
+    # o débito exato no mesmo arquivo fica com a quitação; o parecido é outro gasto
+    dois = [{**_extrato("2026-12-15", -11_003_27)[0], "fitid": "a"}, {**_extrato("2026-12-16", -11_000_00)[0], "fitid": "b"}]
+    assert [(p["i"], p["incerto"]) for p in conciliar.propor(con, corrente, dois)] == [(1, False)]
+    importar.importar(con, corrente, dois[1:], {0: ("lancamento", "1")})
+    assert conciliar.propor(con, corrente, dois[:1]) == []
+
+
+def test_desfazer_depois_do_extrato_deixa_o_gasto(con, corrente):
+    did = _divida(con, corrente)
+    qid = quitacao.quitar(con, did, 60, "2026-12-20", corrente, 11_000_00)
+    t = _extrato("2026-12-21", -11_000_00)
+    importar.importar(con, corrente, t, {0: ("lancamento", "1")})
+    assert quitacao.desfazer(con, did, qid)["gasto_ficou"]
+    assert dividas.obter(con, did)["restantes"] == 60 and banco.saldo_ate_hoje(con, corrente) == -11_000_00
+    assert conciliar.situacoes(con, corrente, t)[0]["situacao"] == "repetida"
+
+
+def test_numero_da_quitacao_nao_e_reaproveitado(con, corrente):
+    did = _divida(con, corrente)
+    um = quitacao.quitar(con, did, 5, "2026-12-22", corrente, 1_000_00)
+    quitacao.desfazer(con, did, um)
+    assert quitacao.quitar(con, did, 7, "2026-12-22", corrente, 1_300_00) > um
+
+
+def test_dia_da_quitacao_antes_da_divida_ou_no_futuro(con, corrente):
+    did = _divida(con, corrente)                        # primeira parcela em 10/01/2027
+    con.execute("UPDATE fin_dividas SET criado_em = '2026-12-20 12:00:00'")
+    with pytest.raises(ValueError, match="ainda não existia"):
+        quitacao.quitar(con, did, 60, "2026-12-09", corrente, 11_000_00)
+    # quitar antes da primeira parcela é normal: vale desde um mês antes dela, ou desde o cadastro
+    quitacao.quitar(con, did, 60, "2026-12-10", corrente, 11_000_00)
+    lid = dividas.obter(con, did)["quitacoes"][0]["lancamento_id"]
+    for data, diz in (("2026-12-09", "ainda não existia"), ("2026-12-23", "ainda não chegou")):
+        with pytest.raises(ValueError, match=diz):
+            banco.editar(con, lid, data, "x", 11_000_00, "despesa", corrente, "Outros")
+    banco.editar(con, lid, "2026-12-11", "x", 11_000_00, "despesa", corrente, "Outros")
+
+
+def test_com_carencia_da_para_quitar_no_dia_do_cadastro(con, corrente):
+    """Recusar tudo que é antes do mês da primeira parcela impediria quitar um empréstimo ainda na carência."""
+    did = _divida(con, corrente, inicio="2027-04-01")
+    con.execute("UPDATE fin_dividas SET criado_em = '2026-12-23 01:30:00'")        # 22/12 às 22h30 no Brasil
+    quitacao.quitar(con, did, 60, "2026-12-22", corrente, 11_000_00)
+    assert dividas.obter(con, did)["restantes"] == 0
+
+
+def test_valor_do_banco_no_dia_da_quitacao_deixa_editar(con, corrente):
+    juros = ("banco", 11_000_00, "2026-12-22")
+    did = _divida(con, corrente, juros)
+    quitacao.quitar(con, did, 60, "2026-12-22", corrente, 11_000_00)
+    _divida(con, corrente, juros, dia=12, divida_id=did)
+    assert dividas.obter(con, did)["juros_mes"] == pytest.approx(0.0178, abs=0.001)
+
+
+def test_valor_do_banco_no_dia_em_que_antecipou_uma_parte(con, corrente):
+    """O valor visto antes de antecipar é das 60; o visto depois, no mesmo dia, é das 50 que sobraram."""
+    antes = ("banco", 11_000_00, "2026-12-22")
+    did = _divida(con, corrente, antes)
+    taxa = dividas.obter(con, did)["juros_mes"]
+    quitacao.quitar(con, did, 10, "2026-12-22", corrente, 1_200_00)
+    _divida(con, corrente, antes, dia=11, divida_id=did)
+    assert dividas.obter(con, did)["juros_mes"] == pytest.approx(taxa, abs=0.0003)
+    _divida(con, corrente, ("banco", 10_000_00, "2026-12-22"), dia=11, divida_id=did)
+    assert quitacao.simular(con, dividas.obter(con, did))["valor"] == 10_000_00
+
+
+def test_valor_do_banco_menor_que_as_vencidas_diz_o_motivo(con, corrente):
+    for qtd in (3, 5):                                  # todas vencidas; ou duas ainda por vencer
+        with pytest.raises(ValueError, match="já vencidas") as e:
+            _divida(con, corrente, ("banco", 800_00, "2026-12-22"), inicio="2026-10-01", qtd=qtd, parcela=300_00)
+        assert "30%" not in str(e.value)
+
+
 def test_planilha_de_novo_nao_reabre_a_quitada(con, corrente):
     linha = {"chave": "k", "descricao": "Moto", "inicio": "2027-01-01", "valor_parcela": 100_00, "qtd_parcelas": 5,
              "dia_vencimento": 5, "conta_id": corrente, "pagas": 0}
@@ -348,7 +441,7 @@ def test_telegram_quitar_so_consulta(con, corrente, caminho):
     _divida(con, corrente, ("taxa", 0, None), nome="Sofá", parcela=200_00, qtd=5)
     foto = _foto(con)
     t = tg.texto_quitar(["CONSIGNADO"], caminho)
-    assert brl(11_000_00) in t and brl(7_000_00) in t and "estimativa" in t and "Carro" not in t
+    assert brl(11_000_00) in t and brl(7_000_00) in t and "estimativa" in t.lower() and "Carro" not in t
     assert tg.texto_quitar([f"#{um}"], caminho) == t == tg.texto_quitar(["emprestimo", "consignado"], caminho)
     todas = tg.texto_quitar([], caminho)
     assert all(x in todas for x in ("Empréstimo consignado", "Carro", "Sofá", brl(11_000_00)))
@@ -356,3 +449,23 @@ def test_telegram_quitar_so_consulta(con, corrente, caminho):
     assert "não economiza" in tg.texto_quitar(["sofa"], caminho)
     assert "Não achei" in tg.texto_quitar(["barco"], caminho)
     assert _foto(con) == foto
+
+
+def test_telegram_acha_pelas_palavras_em_qualquer_ordem(con, corrente, caminho):
+    for nome in ("Empréstimo Itaú", "Empréstimo Caixa", "🚗"):
+        _divida(con, corrente, nome=nome)
+    t = tg.texto_quitar(["caixa", "emprestimo"], caminho)
+    assert "Caixa" in t and "Itaú" not in t
+    t = tg.texto_quitar(["🚗"], caminho)
+    assert "🚗" in t and "Empréstimo" not in t
+    assert "Não achei" in tg.texto_quitar(["🏠"], caminho)
+
+
+def test_telegram_resposta_longa_vai_em_partes(con, corrente, caminho):
+    for i in range(60):
+        _divida(con, corrente, nome=f"Parcelamento da loja número {i}")
+    t = tg.texto_quitar([], caminho)
+    partes = comandos.em_partes(t)
+    assert len(partes) > 1 and all(len(p) <= 4000 for p in partes) and "estimativa" in partes[0].lower()
+    assert "\n\n".join(partes) == t
+    assert comandos.em_partes("oi") == ["oi"] and "".join(comandos.em_partes("x" * 9000)) == "x" * 9000

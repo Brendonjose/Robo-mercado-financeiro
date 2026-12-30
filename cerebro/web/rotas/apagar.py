@@ -224,10 +224,10 @@ def _juros(campos: dict) -> tuple | None:
     return (origem, 0, None) if origem else None
 
 
-def _iguais(con, pago: dict) -> list[dict]:
+def _parecidos(con, pago: dict) -> list[dict]:
     """Gastos já lançados que podem ser o pagamento digitado, para perguntar."""
     try:
-        return quitacao.gastos_iguais(con, form.conta(con, pago, "pago_conta"), form.valor(pago, "pago_valor"),
+        return quitacao.gastos_parecidos(con, form.conta(con, pago, "pago_conta"), form.valor(pago, "pago_valor"),
                                       form.data(pago, "pago_em"))
     except ValueError:
         return []
@@ -246,9 +246,10 @@ def _quitacao(request: Request, con, d: dict) -> dict:
     da_conta = banco.conta(con, d["conta_id"]) if d["conta_id"] else None
     conta = da_conta if da_conta and da_conta["ativa"] else next((c for c in banco.contas(con) if c["tipo"] != "cartao"), None)
     pago = form.preenchido(request, {"pago_em": banco.hoje().isoformat(), "pago_conta": conta["id"] if conta else "",
-                                     "pago_valor": brl(agora["valor"])[3:] if agora else ""})
-    return {"s": s, "quantas": quantas or d["restantes"], "no_cartao": quitacao.paga_por_cartao(con, d), "pago": pago,
-            "quitando": "pago_em" in q, "iguais": _iguais(con, pago) if q.get("erro") and "pago_em" in q else [],
+                                     "pago_valor": ""})
+    return {"s": s, "quantas": quantas or d["restantes"], "nao_quita": quitacao.por_que_nao_quita(con, d),
+            "estimado": agora and agora["valor"], "pago": pago,
+            "quitando": "pago_em" in q, "parecidos": _parecidos(con, pago) if q.get("erro") and "pago_em" in q else [],
             "taxa": f"{100 * d['juros_mes']:.2f}".replace(".", ",") if d["juros_mes"] is not None else ""}
 
 
@@ -270,7 +271,8 @@ def _pagina_divida(request: Request, con, d: dict | None):
         item, quitar = apagar.proxima_parcela(con, d["id"]), _quitacao(request, con, d)
     return templates.TemplateResponse(request, "apagar/divida.html", {
         **form.aviso(request), **quitar, "d": d, "v": form.preenchido(request, padrao), "contas": banco.contas(con),
-        "hoje": banco.hoje().isoformat(), "pagamentos": pagamentos, "proxima": item[-7:] if item else None})
+        "hoje": banco.hoje().isoformat(), "confirmar_qtd": "confirmar" in request.query_params,
+        "pagamentos": pagamentos, "proxima": item[-7:] if item else None})
 
 
 @router.get("/dividas/nova")
@@ -398,7 +400,10 @@ def editar_divida(divida_id: int, campos: Campos):
         with banco.sessao() as con:
             if not dividas.obter(con, divida_id):
                 return voltar("/apagar", "Essa dívida não existe mais.", erro=True)
-            quitacao.salvar_divida(con, _juros(campos), divida_id, **_dados_divida(con, campos))
+            quitacao.salvar_divida(con, _juros(campos), divida_id, **_dados_divida(con, campos),
+                                   confirmado=form.texto(campos, "confirmo_qtd") == form.texto(campos, "qtd_parcelas"))
+    except dividas.PrecisaConfirmar as e:
+        return recusar(f"/apagar/dividas/{divida_id}", e, {**campos, "confirmar": "1"})
     except ValueError as e:
         return recusar(f"/apagar/dividas/{divida_id}", e, campos)
     return voltar("/apagar#dividas", f"Dívida {form.texto(campos, 'descricao')} salva.")
@@ -417,7 +422,7 @@ def quitar_divida(divida_id: int, campos: Campos):
             d = dividas.obter(con, divida_id)
     except ValueError as e:
         return recusar(pagina_, f"Não gravei a quitação. {e}", campos)
-    economia = d["quitacoes"][-1]["faltava"] - valor
+    economia = d["quitacoes"][-1]["faltava"] - d["quitacoes"][-1]["valor"]
     texto = f"Dívida {d['descricao']} quitada." if not d["restantes"] else \
         f"Parcelas de {d['descricao']} quitadas antes da hora: {parcelas}. Agora termina em {mes_por_extenso(d['mes_final'])}."
     return voltar(pagina_, texto + (f" Você economizou {brl(economia)}." if economia > 0 else ""))
@@ -432,7 +437,7 @@ def desfazer_quitacao(divida_id: int, quitacao_id: int):
     except ValueError as e:
         return voltar(pagina_, str(e), erro=True)
     return voltar(pagina_, "Quitação desfeita: as parcelas voltaram para A pagar" + (
-        " e o gasto saiu." if q["criou"] else ". O gasto continua em Gastos, porque já estava lá antes."))
+        ". O gasto continua em Gastos, porque o dinheiro saiu mesmo da conta." if q["gasto_ficou"] else " e o gasto saiu."))
 
 
 @router.post("/dividas/{divida_id:numero}/excluir")

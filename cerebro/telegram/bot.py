@@ -49,7 +49,8 @@ def criar_app(token: str, chat_autorizado: str) -> Application:
             if isinstance(resposta, cmd_longo_prazo.Resposta):          # vem com botões
                 await update.message.reply_text(resposta.texto[:4000], reply_markup=resposta.teclado())
             else:
-                await update.message.reply_text(resposta[:4000])
+                for parte in comandos.em_partes(resposta):
+                    await update.message.reply_text(parte)
             log.info("Resposta enviada para %s", comando)
         return handler
 

@@ -103,7 +103,7 @@ def _linha_item(i: dict, atrasada_de_outro_mes: bool = False) -> str:
 
 
 def texto_dividas(palavras: list[str] | None = None, caminho=None) -> str:
-    """Os mesmos números da tela "A pagar" do site. Os totais vêm primeiro: resposta longa é cortada."""
+    """Os mesmos números da tela "A pagar" do site. Os totais vêm primeiro."""
     mes = banco.mes_atual()
     with banco.sessao(caminho) as con:
         r, total = apagar.mes_e_divida(con, mes)
@@ -167,13 +167,18 @@ def texto_quitar(palavras: list[str] | None = None, caminho=None) -> str:
         todas = quitacao.simular_todas(con)
     if not todas:
         return "Nenhuma dívida em aberto."
-    achadas = [x for x in todas if x[0]["id"] == numero] or \
-        [x for x in todas if banco.normalizar(nome) in banco.normalizar(x[0]["descricao"])]
+    partes = banco.normalizar(nome).split()
+
+    def combina(descricao: str) -> bool:
+        if partes:
+            return all(p in banco.normalizar(descricao) for p in partes)
+        return nome in descricao                        # só desenho (emoji) some no `normalizar`
+    achadas = [x for x in todas if x[0]["id"] == numero] or [x for x in todas if combina(x[0]["descricao"])]
     if not achadas:
         return f"Não achei dívida em aberto com \"{nome}\".\nMande /quitar sozinho para ver todas."
     linhas = [_simulada(d, s) for d, s in achadas]
     if any(s for _, s in achadas):
-        linhas.append("É uma estimativa. Confirme o valor com o banco antes de pagar.")
+        linhas.insert(0, "Estimativa para hoje. Confirme o valor com o banco antes de pagar.")
     return "\n\n".join(linhas)
 
 
