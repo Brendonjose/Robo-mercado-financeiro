@@ -161,7 +161,7 @@ def _vira_pagamento(contas: dict, conta: dict, lanc: dict, t: dict) -> bool:
     """
     return (credito_de_pagamento(conta, t) and lanc["tipo"] == "despesa"
             and contas[lanc["conta_id"]]["tipo"] != "cartao" and not lanc["divida_id"] and not lanc["fixa_id"]
-            and lanc["origem"] != "investimento")
+            and lanc["origem"] != "investimento" and not lanc["quitacao"])
 
 
 def _mesma_ponta(contas: dict, conta: dict, lanc: dict, t: dict) -> bool:
@@ -258,7 +258,8 @@ def _pares(con, conta: dict, linhas: list[tuple[int, dict]]) -> list[dict]:
 
     for i, t in linhas:
         valor = abs(t["valor"])
-        for r in con.execute("SELECT * FROM fin_lancamentos WHERE valor = ? ORDER BY id", (valor,)):
+        for r in con.execute("SELECT *, EXISTS (SELECT 1 FROM fin_quitacoes q WHERE q.lancamento_id = l.id) AS quitacao "
+                             "FROM fin_lancamentos l WHERE valor = ? ORDER BY id", (valor,)):
             lanc = dict(r)
             if (lanc["id"], conta["id"]) in vistas or not _mesma_ponta(contas, conta, lanc, t):
                 continue

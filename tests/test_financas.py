@@ -301,4 +301,4 @@ def test_tg_registrar_adiciona_comandos():
     app = App()
     tg.registrar(app, lambda f, com_args=False: (lambda u, c: None))
     nomes = {n for h in app.h for n in h.commands}
-    assert nomes == {"gasto", "receita", "saldo", "dividas", "pagar", "desfazer"}
+    assert nomes == {"gasto", "receita", "saldo", "dividas", "pagar", "quitar", "desfazer"}

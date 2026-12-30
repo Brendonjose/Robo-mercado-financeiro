@@ -116,10 +116,11 @@ def _pagina_lancamento(request: Request, con, lanc: dict | None):
     v = form.preenchido(request, padrao)
     v["tipo"] = filtros.escolha(v["tipo"], NOMES_TIPO, "despesa")
     pagamentos = apagar.pagamentos_do_lancamento(con, lanc["id"]) if lanc else []
+    quitacao = banco.quitacao_do_lancamento(con, lanc["id"]) if lanc else None
     return templates.TemplateResponse(request, "gastos/lancamento.html", {
         **form.aviso(request), "l": lanc, "v": v, "contas": contas, "tipos": NOMES_TIPO,
         "categorias": {t: banco.categorias(con, t) for t in ("despesa", "receita")},
-        "pagamento": pagamentos[0]["origem"] if pagamentos else ("parcela" if lanc and lanc["divida_id"] else None)})
+        "quitacao": quitacao, "pagamento": "quitacao" if quitacao else pagamentos[0]["origem"] if pagamentos else ("parcela" if lanc and lanc["divida_id"] else None)})
 
 
 @router.get("/gastos/lancamentos/novo")
@@ -178,7 +179,9 @@ def excluir_lancamento(lid: int):
     except ValueError as e:
         return voltar("/gastos", str(e), erro=True)
     texto = f"Lançamento apagado: {lanc['descricao'] or NOMES_TIPO[lanc['tipo']]}, {brl(lanc['valor'])}."
-    if lanc["pagamento"] or lanc["divida_id"]:
+    if lanc["pagamento"] == "quitacao":
+        texto += " Era a quitação de uma dívida: as parcelas voltaram para A pagar."
+    elif lanc["pagamento"] or lanc["divida_id"]:
         texto += " A conta que ele pagava voltou para A pagar."
     return voltar("/gastos", texto)
 

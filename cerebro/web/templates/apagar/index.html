@@ -121,7 +121,8 @@
       <div class="divida-nome"><a href="/apagar/dividas/{{ d.id }}">{{ d.descricao }}</a></div>
       <b class="divida-falta">{{ d.total_restante|dinheiro }}</b>
       <p class="divida-detalhe">Termina em {{ d.mes_final|mes }}. São {{ d.valor_parcela|dinheiro }} por mês{% if d.conta %}, {{ d.conta }}{% endif %}.</p>
-      <div class="divida-andamento"><i class="medidor" aria-hidden="true"><i style="width:{{ '%.1f'|format(100 * d.pagas / d.qtd_parcelas) }}%"></i></i><span>{{ d.pagas }} de {{ d.qtd_parcelas }} pagas</span></div>
+      {% if d.id in quitar %}<p class="divida-quitar"><a href="/apagar/dividas/{{ d.id }}#quitar">Para quitar hoje: cerca de {{ quitar[d.id].valor|dinheiro }}</a>. Economiza {{ quitar[d.id].economia|dinheiro }}.{% if d.id == economiza_mais %} <span class="etiqueta">Economiza mais</span>{% endif %}</p>{% endif %}
+      <div class="divida-andamento"><i class="medidor" aria-hidden="true"><i style="width:{{ '%.1f'|format(100 * (d.pagas + d.antecipadas) / d.qtd_parcelas) }}%"></i></i><span>{{ d.pagas }} de {{ d.qtd_parcelas }} pagas{% if d.antecipadas %} e {{ d.antecipadas }} quitada{{ 's' if d.antecipadas > 1 }} antes{% endif %}</span></div>
     </li>{% endfor %}
   </ul>
   {% else %}{{ p.vazio('Nenhuma dívida parcelada em aberto.') }}{% endif %}

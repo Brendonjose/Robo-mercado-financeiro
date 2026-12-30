@@ -535,6 +535,15 @@ select {
 .divida-nome a:hover { text-decoration: underline; }
 .divida-detalhe { grid-column: 1 / -1; margin-top: -8px; color: var(--apoio); font-size: 14px; }
 .divida-detalhe .valor { color: var(--texto); }
+.divida-quitar { grid-column: 1 / -1; margin-top: -6px; font-size: 14px; color: var(--apoio); }
+.divida-quitar a { font-weight: 600; }
+.divida-quitar .valor { color: var(--texto); font-weight: 600; }
+.divida-quitar a .valor { color: inherit; }
+.divida-quitar .etiqueta { margin-left: 4px; }
+#quitar > .numeros { margin-top: 14px; }
+.lista-nome .valor small { display: inline; font-size: 1em; }
+#quitar .ficha .nota-topo { margin: 0; }
+.quitacao-valor { display: grid; gap: 4px; justify-items: end; }
 .divida-falta { font-weight: 700; font-size: 17px; }
 .divida-andamento { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; color: var(--apoio); font-size: 14px; }
 .medidor { flex: 1; height: 6px; border-radius: 99px; background: var(--acao-suave); overflow: hidden; }

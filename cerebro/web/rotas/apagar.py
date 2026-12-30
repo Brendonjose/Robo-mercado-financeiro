@@ -6,12 +6,12 @@ import io
 
 from fastapi import APIRouter, Request
 
-from cerebro.financas import apagar, banco, dividas, dividas_planilha, fixas
+from cerebro.financas import apagar, banco, dividas, dividas_planilha, fixas, quitacao
 from cerebro.web import envios, filtros, formularios as form
 from cerebro.web.base import data_br, mes_por_extenso, templates
 from cerebro.web.formularios import Campos, recusar, voltar
 from cerebro.web.rotas.dados import ORIGENS, SITUACOES, filtros_apagar
-from comum.dinheiro import brl
+from comum.dinheiro import brl, quantidade, quantidade_br
 
 router = APIRouter(prefix="/apagar")
 
@@ -25,9 +25,12 @@ def _listas(r: dict) -> dict:
 
 
 def _dividas(con) -> dict:
-    """Em aberto na ordem em que terminam; quitadas à parte."""
+    """Em aberto na ordem em que terminam; quitadas à parte. `quitar`: quanto custa hoje cada uma que economiza."""
     todas = dividas.listar(con)
-    return {"dividas": sorted((d for d in todas if d["restantes"]), key=lambda d: (d["mes_final"], d["id"])),
+    quitar = {d["id"]: s for d, s in quitacao.simular_todas(con) if s and s["economia"]}
+    return {"quitar": quitar,
+            "economiza_mais": max(quitar, key=lambda i: quitar[i]["economia"]) if len(quitar) > 1 else None,
+            "dividas": sorted((d for d in todas if d["restantes"]), key=lambda d: (d["mes_final"], d["id"])),
             "quitadas": [d for d in todas if not d["restantes"]]}
 
 
@@ -206,20 +209,68 @@ def _dados_divida(con, campos: dict) -> dict:
                 pagas_inicio=form.inteiro(campos, "pagas_inicio", "as parcelas já pagas", 0))
 
 
+def _juros(campos: dict) -> tuple | None:
+    """O que foi informado, para `quitacao.salvar_divida`."""
+    origem = form.texto(campos, "juros_origem")
+    if origem == "taxa":
+        try:
+            return origem, quantidade(form.texto(campos, "juros_taxa").replace("%", "")), None
+        except ValueError:
+            raise ValueError("Escreva os juros por mês só com o número, como 1,78.") from None
+    if origem == "emprestado":
+        return origem, form.valor(campos, "juros_emprestado", "o valor que você pegou emprestado"), None
+    if origem == "banco":
+        return origem, form.valor(campos, "juros_banco", "o valor de quitação do banco"), form.data(campos, "juros_data")
+    return (origem, 0, None) if origem else None
+
+
+def _iguais(con, pago: dict) -> list[dict]:
+    """Gastos já lançados que podem ser o pagamento digitado, para perguntar."""
+    try:
+        return quitacao.gastos_iguais(con, form.conta(con, pago, "pago_conta"), form.valor(pago, "pago_valor"),
+                                      form.data(pago, "pago_em"))
+    except ValueError:
+        return []
+
+
+def _quitacao(request: Request, con, d: dict) -> dict:
+    """A simulação pedida no endereço (`em`, `parcelas`) e o formulário de quem já quitou."""
+    q = request.query_params
+    try:
+        em = banco.validar_data(q.get("em", ""))
+    except ValueError:
+        em = None
+    n = q.get("parcelas", "")
+    quantas = min(int(n), d["restantes"]) or None if n.isdecimal() and len(n) < 8 else None
+    s, agora = quitacao.simular(con, d, em, quantas), quitacao.simular(con, d, None, quantas)
+    da_conta = banco.conta(con, d["conta_id"]) if d["conta_id"] else None
+    conta = da_conta if da_conta and da_conta["ativa"] else next((c for c in banco.contas(con) if c["tipo"] != "cartao"), None)
+    pago = form.preenchido(request, {"pago_em": banco.hoje().isoformat(), "pago_conta": conta["id"] if conta else "",
+                                     "pago_valor": brl(agora["valor"])[3:] if agora else ""})
+    return {"s": s, "quantas": quantas or d["restantes"], "no_cartao": quitacao.paga_por_cartao(con, d), "pago": pago,
+            "quitando": "pago_em" in q, "iguais": _iguais(con, pago) if q.get("erro") and "pago_em" in q else [],
+            "taxa": f"{100 * d['juros_mes']:.2f}".replace(".", ",") if d["juros_mes"] is not None else ""}
+
+
 def _pagina_divida(request: Request, con, d: dict | None):
     padrao = {"descricao": "", "valor_parcela": "", "qtd_parcelas": "", "data_inicio": banco.mes_atual(),
-              "dia_vencimento": "", "conta_id": "", "pagas_inicio": "0"}
-    pagamentos, item = [], None
+              "dia_vencimento": "", "conta_id": "", "pagas_inicio": "0", "juros_origem": "", "juros_taxa": "",
+              "juros_emprestado": "", "juros_banco": "", "juros_data": banco.hoje().isoformat()}
+    pagamentos, item, quitar = [], None, {}
     if d:
-        padrao = {**{k: d[k] if d[k] is not None else "" for k in padrao}, "data_inicio": d["data_inicio"][:7],
-                  "valor_parcela": brl(d["valor_parcela"])[3:]}
+        padrao |= {k: d[k] if d[k] is not None else padrao[k] for k in padrao if k in d}
+        padrao |= {"data_inicio": d["data_inicio"][:7], "valor_parcela": brl(d["valor_parcela"])[3:]}
+        if d["juros_origem"] == "taxa":
+            padrao["juros_taxa"] = quantidade_br(round(100 * d["juros_mes"], 8))
+        elif d["juros_origem"]:
+            padrao["juros_" + d["juros_origem"]] = brl(d["juros_informado"])[3:]
         pagamentos = con.execute("SELECT l.id, l.data, l.valor, c.nome AS conta FROM fin_lancamentos l JOIN fin_contas c "
                                  "ON c.id = l.conta_id WHERE l.divida_id = ? ORDER BY l.data DESC, l.id DESC",
                                  (d["id"],)).fetchall()
-        item = apagar.proxima_parcela(con, d["id"])
+        item, quitar = apagar.proxima_parcela(con, d["id"]), _quitacao(request, con, d)
     return templates.TemplateResponse(request, "apagar/divida.html", {
-        **form.aviso(request), "d": d, "v": form.preenchido(request, padrao), "contas": banco.contas(con),
-        "pagamentos": pagamentos, "proxima": item[-7:] if item else None})
+        **form.aviso(request), **quitar, "d": d, "v": form.preenchido(request, padrao), "contas": banco.contas(con),
+        "hoje": banco.hoje().isoformat(), "pagamentos": pagamentos, "proxima": item[-7:] if item else None})
 
 
 @router.get("/dividas/nova")
@@ -232,7 +283,7 @@ def nova_divida(request: Request):
 def criar_divida(campos: Campos):
     try:
         with banco.sessao() as con:
-            dividas.salvar(con, **_dados_divida(con, campos))
+            quitacao.salvar_divida(con, _juros(campos), **_dados_divida(con, campos))
     except ValueError as e:
         return recusar("/apagar/dividas/nova", e, campos)
     return voltar("/apagar#dividas", f"Dívida {form.texto(campos, 'descricao')} criada.")
@@ -347,10 +398,41 @@ def editar_divida(divida_id: int, campos: Campos):
         with banco.sessao() as con:
             if not dividas.obter(con, divida_id):
                 return voltar("/apagar", "Essa dívida não existe mais.", erro=True)
-            dividas.salvar(con, divida_id=divida_id, **_dados_divida(con, campos))
+            quitacao.salvar_divida(con, _juros(campos), divida_id, **_dados_divida(con, campos))
     except ValueError as e:
         return recusar(f"/apagar/dividas/{divida_id}", e, campos)
     return voltar("/apagar#dividas", f"Dívida {form.texto(campos, 'descricao')} salva.")
+
+
+@router.post("/dividas/{divida_id:numero}/quitar")
+def quitar_divida(divida_id: int, campos: Campos):
+    pagina_ = f"/apagar/dividas/{divida_id}"
+    try:
+        with banco.sessao() as con:
+            valor, mesmo = form.valor(campos, "pago_valor", "o valor pago"), form.texto(campos, "mesmo")
+            parcelas = form.inteiro(campos, "parcelas", "quantas parcelas você quitou")
+            quitacao.quitar(con, divida_id, parcelas, form.data(campos, "pago_em"), form.conta(con, campos, "pago_conta"), valor,
+                            form.inteiro(campos, "faltavam", "quantas parcelas faltavam"),
+                            int(mesmo) if mesmo.isdecimal() and len(mesmo) < 19 else None)
+            d = dividas.obter(con, divida_id)
+    except ValueError as e:
+        return recusar(pagina_, f"Não gravei a quitação. {e}", campos)
+    economia = d["quitacoes"][-1]["faltava"] - valor
+    texto = f"Dívida {d['descricao']} quitada." if not d["restantes"] else \
+        f"Parcelas de {d['descricao']} quitadas antes da hora: {parcelas}. Agora termina em {mes_por_extenso(d['mes_final'])}."
+    return voltar(pagina_, texto + (f" Você economizou {brl(economia)}." if economia > 0 else ""))
+
+
+@router.post("/dividas/{divida_id:numero}/quitacoes/{quitacao_id:numero}/desfazer")
+def desfazer_quitacao(divida_id: int, quitacao_id: int):
+    pagina_ = f"/apagar/dividas/{divida_id}"
+    try:
+        with banco.sessao() as con:
+            q = quitacao.desfazer(con, divida_id, quitacao_id)
+    except ValueError as e:
+        return voltar(pagina_, str(e), erro=True)
+    return voltar(pagina_, "Quitação desfeita: as parcelas voltaram para A pagar" + (
+        " e o gasto saiu." if q["criou"] else ". O gasto continua em Gastos, porque já estava lá antes."))
 
 
 @router.post("/dividas/{divida_id:numero}/excluir")

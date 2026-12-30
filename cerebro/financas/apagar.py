@@ -79,14 +79,15 @@ def _mes_do_lancamento(conta: dict, lanc: dict, mes_da_parcela: dict[int, str]) 
 
 # ---------------------------------------------------------------- leitura
 def _parcelas(divida: dict, lancs: list[dict]) -> list[dict]:
-    """Parcelas da dívida depois das `pagas_inicio`, cada uma com o lançamento que a quitou (ou None).
+    """Parcelas da dívida depois das `pagas_inicio`, cada uma com o lançamento que a pagou (ou None) e a
+    `quitacao` que a tirou da lista antes da hora (ou None): sempre as últimas entre as que estão em aberto.
 
     Primeiro casa pelo `ref_mes`. O que sobra (lançamento antigo, sem `ref_mes`, ou de um mês fora
     do plano) quita as parcelas abertas em ordem: o n-ésimo pagamento, a n-ésima parcela. Assim a
     quantidade de pagas é sempre a mesma de `dividas.listar`.
     """
     inicio = divida["data_inicio"][:7]
-    parcelas = [{"divida": divida, "n": n, "mes": banco.somar_meses(inicio, n - 1), "lanc": None}
+    parcelas = [{"divida": divida, "n": n, "mes": banco.somar_meses(inicio, n - 1), "lanc": None, "quitacao": None}
                 for n in range(divida["pagas_inicio"] + 1, divida["qtd_parcelas"] + 1)]
     por_mes = {p["mes"]: p for p in parcelas}
     sobra = []
@@ -98,7 +99,17 @@ def _parcelas(divida: dict, lancs: list[dict]) -> list[dict]:
             sobra.append(lanc)
     for p, lanc in zip([p for p in parcelas if p["lanc"] is None], sobra):
         p["lanc"] = lanc
+    abertas = [p for p in parcelas if p["lanc"] is None]
+    for q in divida["quitacoes"]:
+        for _ in range(min(q["parcelas"], len(abertas))):
+            abertas.pop()["quitacao"] = q
     return parcelas
+
+
+def parcelas(con, divida: dict) -> list[dict]:
+    """`_parcelas` de uma dívida de `dividas.obter`: {'mes', 'lanc', 'quitacao', ...} em ordem de mês."""
+    return _parcelas(divida, [dict(r) for r in con.execute(
+        "SELECT * FROM fin_lancamentos WHERE divida_id = ? ORDER BY id", (divida["id"],))])
 
 
 def _sem_despesa(parte: dict) -> bool:
@@ -174,7 +185,8 @@ def _carregar(con) -> dict:
             da_fixa.setdefault(lanc["fixa_id"], {}).setdefault(mes, []).append(lanc)
 
     # primeiro casa as parcelas: o mês da parcela decide a fatura do lançamento antigo, sem `ref_mes`
-    parcelas = [p for d in dividas.listar(con) for p in _parcelas(d, da_divida.get(d["id"], []))]
+    parcelas = [p for d in dividas.listar(con) for p in _parcelas(d, da_divida.get(d["id"], []))
+                if not p["quitacao"]]
     mes_da_parcela = {p["lanc"]["id"]: p["mes"] for p in parcelas if p["lanc"]}
 
     na_fatura = {}                                      # id do lançamento -> parte da fatura

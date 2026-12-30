@@ -127,6 +127,11 @@ COLUNAS_NOVAS = [
     ("fin_lancamentos", "fixa_id", "INTEGER REFERENCES fin_fixas(id) ON DELETE SET NULL"),
     ("fin_lancamentos", "ref_mes", "TEXT"),           # AAAA-MM da parcela, conta fixa ou fatura
     ("fin_dividas", "chave_importacao", "TEXT"),      # linha da planilha de onde a dívida veio
+    # juros, para simular a quitação (ver quitacao.py); vazio: a pessoa não informou
+    ("fin_dividas", "juros_origem", "TEXT"),          # taxa, emprestado ou banco
+    ("fin_dividas", "juros_informado", "INTEGER"),    # centavos emprestados ou vistos no banco
+    ("fin_dividas", "juros_data", "TEXT"),            # dia em que viu o valor no banco
+    ("fin_dividas", "juros_mes", "REAL"),             # taxa ao mês em fração: 0,0178 = 1,78%
 ]
 
 
@@ -214,6 +219,15 @@ def criar_tabelas(con: sqlite3.Connection) -> None:
     CREATE TABLE IF NOT EXISTS fin_pagamento_criados (
         pagamento_id INTEGER NOT NULL REFERENCES fin_pagamentos(id) ON DELETE CASCADE,
         lancamento_id INTEGER NOT NULL
+    );
+    -- Parcelas pagas de uma vez, antes do vencimento: sempre as últimas em aberto. Sem o gasto, a linha some.
+    CREATE TABLE IF NOT EXISTS fin_quitacoes (
+        id INTEGER PRIMARY KEY,
+        divida_id INTEGER NOT NULL REFERENCES fin_dividas(id) ON DELETE CASCADE,
+        lancamento_id INTEGER NOT NULL UNIQUE REFERENCES fin_lancamentos(id) ON DELETE CASCADE,
+        parcelas INTEGER NOT NULL,
+        faltava INTEGER NOT NULL,                       -- soma cheia dessas parcelas no dia
+        criou INTEGER NOT NULL DEFAULT 1                -- 0: o gasto já existia (veio do extrato)
     );
     -- Linhas de extrato já vistas que não cabem em fin_lancamentos.chave_importacao:
     -- a outra ponta de uma transferência, ou (sem lancamento_id) o crédito de um pagamento
@@ -470,6 +484,13 @@ def lancamento(con, lid: int) -> dict | None:
     return dict(r) if r else None
 
 
+def quitacao_do_lancamento(con, lid: int) -> dict | None:
+    """A quitação de dívida que este gasto pagou, com o nome da dívida."""
+    r = con.execute("SELECT q.*, d.descricao AS divida FROM fin_quitacoes q JOIN fin_dividas d ON d.id = q.divida_id "
+                    "WHERE q.lancamento_id = ?", (lid,)).fetchone()
+    return dict(r) if r else None
+
+
 def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, conta_id: int,
            categoria: str | None, conta_destino_id: int | None = None) -> None:
     """`ref_mes`, dívida e conta fixa não mudam: a parcela paga continua sendo a mesma.
@@ -499,7 +520,10 @@ def editar(con, lid: int, data: str, descricao: str, valor: int, tipo: str, cont
         if pagamentos and ("tipo" in mudou or (pagamentos[0]["origem"] == "fatura" and mudou - {"data"})):
             raise ValueError("Este lançamento é de um pagamento. Para mudar valor, tipo ou conta, desfaça o "
                              "pagamento primeiro (apague o lançamento) e pague de novo.")
-        if atual["divida_id"] and "conta_id" in mudou and (conta(con, conta_id) or {}).get("tipo") == "cartao":
+        quitacao = quitacao_do_lancamento(con, lid)
+        if quitacao and "tipo" in mudou:
+            raise ValueError("Este gasto é a quitação de uma dívida. Para mudar o tipo, desfaça a quitação primeiro.")
+        if (atual["divida_id"] or quitacao) and "conta_id" in mudou and (conta(con, conta_id) or {}).get("tipo") == "cartao":
             raise ValueError("Uma parcela já paga não pode mudar para um cartão. Escolha uma conta corrente "
                              "ou carteira.")
         con.execute("UPDATE fin_lancamentos SET data=?, descricao=?, valor=?, tipo=?, categoria=?, "
@@ -523,7 +547,8 @@ def _recusar_se_de_investimento(con, lanc: dict) -> None:
 def excluir(con, lid: int) -> dict | None:
     """Apaga o lançamento e devolve o que foi apagado (None se não existia).
 
-    Se ele é de um pagamento, desfaz o pagamento inteiro; `pagamento` diz de quê (parcela, fixa, fatura).
+    Se ele é de um pagamento, desfaz o pagamento inteiro; `pagamento` diz de quê (parcela, fixa, fatura, quitacao).
+    A quitação de uma dívida é desfeita pelo próprio banco de dados (`ON DELETE CASCADE`).
     ValueError se é o dinheiro de uma operação de Investimentos.
     """
     from cerebro.financas import apagar              # aqui dentro: apagar também importa este módulo
@@ -532,11 +557,11 @@ def excluir(con, lid: int) -> dict | None:
         if not atual:
             return None
         _recusar_se_de_investimento(con, atual)
-        pagamentos = apagar.pagamentos_do_lancamento(con, lid)
+        quitacao, pagamentos = quitacao_do_lancamento(con, lid), apagar.pagamentos_do_lancamento(con, lid)
         for p in pagamentos:
             apagar.remover(con, p["id"])
         con.execute("DELETE FROM fin_lancamentos WHERE id = ?", (lid,))
-    return {**atual, "pagamento": pagamentos[0]["origem"] if pagamentos else None}
+    return {**atual, "pagamento": pagamentos[0]["origem"] if pagamentos else "quitacao" if quitacao else None}
 
 
 def lancamentos_mes(con, mes: str) -> list[dict]:

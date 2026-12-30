@@ -12,6 +12,7 @@ import pytest
 from cerebro.financas import apagar, banco as fin, dividas, fixas, resumo
 from cerebro.web import envios
 from comum.dinheiro import brl
+from tests.formulario import enviar, formulario
 from tests.test_web import _texto, con, site  # noqa: F401  (con e site são fixtures)
 
 CARTAO = dict(dia_fechamento=28, dia_vencimento=5, fatura_desde="2026-12")
@@ -294,3 +295,131 @@ def test_planilha_que_incha_ao_abrir_e_recusada(site, pasta):  # noqa: F811
         z.writestr("xl/workbook.xml", b"0" * (envios.LIMITE_ABERTO + 1))
     r = _enviar_planilha(site, b.getvalue())
     assert "erro=1" in r.headers["location"] and "grande+demais" in r.headers["location"]
+
+
+# ---------------------------------------------------------------- juros e quitação
+CONSIGNADO = dict(descricao="Consignado", data_inicio="2027-01", valor_parcela="300,00", qtd_parcelas="60", dia_vencimento="10",
+                  pagas_inicio="0")
+
+
+def _consignado(site, conta_id="", **juros):  # noqa: F811
+    return _postar(site, "/apagar/dividas", **CONSIGNADO, conta_id=conta_id, **juros)
+
+
+def test_cadastro_com_cada_jeito_de_informar_os_juros(site, con):  # noqa: F811
+    for juros, origem, diz in [
+            (dict(juros_origem="taxa", juros_taxa="1,78%"), "taxa", "Taxa que você informou"),
+            (dict(juros_origem="emprestado", juros_emprestado="11.000"), "emprestado", "que você pegou emprestado"),
+            (dict(juros_origem="banco", juros_banco="11.000,00", juros_data="2026-12-22"), "banco", "que o banco mostrou em 22/12/2026")]:
+        _consignado(site, **juros)
+        d = max(dividas.listar(con), key=lambda d: d["id"])
+        assert d["juros_origem"] == origem and 0.0175 < d["juros_mes"] < 0.0185
+        t = _texto(site.get(f"/apagar/dividas/{d['id']}").text)
+        assert diz in t and "Se quitar hoje" in t and "Você economiza" in t and "confirme com o banco" in t.lower()
+        # salvar de novo sem mexer em nada não muda nada
+        enviar(site, f"/apagar/dividas/{d['id']}", f"/apagar/dividas/{d['id']}")
+        assert dividas.obter(con, d["id"]) == d
+
+
+def test_juros_errados_voltam_com_o_que_foi_digitado(site, con):  # noqa: F811
+    for juros, diz in [(dict(juros_origem="taxa", juros_taxa="abc"), "1,78"), (dict(juros_origem="taxa", juros_taxa=""), "1,78"),
+                       (dict(juros_origem="taxa", juros_taxa="-1"), "negativa"), (dict(juros_origem="banco", juros_banco="1", juros_data=""), "data"),
+                       (dict(juros_origem="emprestado", juros_emprestado="20.000"), "maior que a soma"),
+                       (dict(juros_origem="zzz"), "juros")]:
+        p = _consignado(site, **juros)
+        assert 'class="aviso erro"' in p.text and diz in _texto(p.text), juros
+        assert 'value="Consignado"' in p.text
+    assert 'value="20.000"' in _consignado(site, juros_origem="emprestado", juros_emprestado="20.000").text
+    assert dividas.listar(con) == []
+
+
+def test_sem_juros_so_convida(site, con):  # noqa: F811
+    _consignado(site)
+    t = _texto(site.get("/apagar/dividas/1").text)
+    assert "Se quitar hoje" not in t and "Você economiza" not in t and "% ao mês" not in t and "Informar os juros" in t
+    assert "Para quitar hoje" not in _texto(site.get("/apagar").text)
+
+
+def test_lista_mostra_a_que_mais_economiza_sem_mudar_a_ordem(site, con):  # noqa: F811
+    _consignado(site, juros_origem="emprestado", juros_emprestado="11.000")
+    assert "Economiza mais" not in site.get("/apagar").text       # uma só: não há o que comparar
+    antes = _texto(site.get("/apagar").text)
+    dividas.salvar(con, "Carro", "2027-01-01", 100_00, 10, 5, None)
+    _postar(site, "/apagar/dividas", **{**CONSIGNADO, "descricao": "Sofá", "qtd_parcelas": "12"}, juros_origem="taxa", juros_taxa="2")
+    html = site.get("/apagar").text
+    lista = re.search(r'<ul class="dividas">.*?</ul>', html, re.S)[0]
+    assert [n for n in re.findall(r"Consignado|Carro|Sofá", _texto(lista))] == ["Carro", "Sofá", "Consignado"]
+    assert lista.count("Para quitar hoje") == 2 and lista.count("Economiza mais") == 1
+    assert "Economiza mais" in lista[lista.index("Consignado"):]
+    assert brl(18_000_00) in antes and brl(18_000_00 + 1_000_00 + 3_600_00) in _texto(html)
+
+
+def test_quitar_pela_tela_e_desfazer(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="banco", juros_banco="11.000,00", juros_data="2026-12-22")
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar")         # como veio: tudo, hoje, valor estimado
+    t = _texto(p.text)
+    assert "quitada" in t and brl(7_000_00) in t and dividas.obter(con, 1)["restantes"] == 0
+    assert "Falta pagar" not in t and "Se quitar" not in t
+    lanc = fin.lancamentos_mes(con, "2026-12")
+    assert [(x["valor"], x["conta_id"]) for x in lanc] == [(11_000_00, corrente)]
+    assert "quita" in _texto(site.get(f"/gastos/lancamentos/{lanc[0]['id']}").text).lower()
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitacoes/1/desfazer")
+    assert dividas.obter(con, 1)["restantes"] == 60 and fin.lancamentos_mes(con, "2026-12") == []
+    p = _postar(site, "/apagar/dividas/1/quitacoes/1/desfazer")
+    assert "já foi desfeita" in _texto(p.text)
+
+
+def test_antecipar_as_ultimas_pela_tela(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
+    url = "/apagar/dividas/1?parcelas=10&em=2026-12-22"
+    assert "últimas 10 parcelas" in _texto(site.get(url).text)
+    p = enviar(site, url, "/apagar/dividas/1/quitar", pago_valor="1.200")
+    d = dividas.obter(con, 1)
+    assert (d["restantes"], d["mes_final"]) == (50, "2031-02") and brl(1_800_00) in _texto(p.text)
+    # apagar o gasto pela tela de Gastos também desfaz, e diz
+    lid = d["quitacoes"][0]["lancamento_id"]
+    p = enviar(site, f"/gastos/lancamentos/{lid}", f"/gastos/lancamentos/{lid}/excluir")
+    assert "quitação" in _texto(p.text) and dividas.obter(con, 1)["restantes"] == 60
+
+
+def test_reenvio_da_quitacao_nao_grava_duas_vezes(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
+    dados = formulario(site.get("/apagar/dividas/1?parcelas=10").text, "/apagar/dividas/1/quitar")["campos"]
+    _postar(site, "/apagar/dividas/1/quitar", **dados)
+    assert "mudou" in _texto(_postar(site, "/apagar/dividas/1/quitar", **dados).text)
+    assert dividas.obter(con, 1)["restantes"] == 50 and len(fin.lancamentos_mes(con, "2026-12")) == 1
+
+
+def test_quitar_sem_juros_pede_o_valor_e_a_quantidade(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente)
+    campos = formulario(site.get("/apagar/dividas/1").text, "/apagar/dividas/1/quitar")["campos"]
+    assert (campos["pago_valor"], campos["parcelas"]) == ("", "60")
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar", parcelas="5")
+    assert "Preencha o valor pago" in _texto(p.text) and 'value="5"' in p.text
+    enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar", parcelas="5", pago_valor="1.400")
+    assert dividas.obter(con, 1)["restantes"] == 55
+
+
+def test_quitar_pergunta_se_e_o_gasto_que_veio_do_extrato(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
+    lid = fin.lancar(con, "2026-12-20", "PIX BANCO", 11_000_00, "despesa", corrente)
+    p = enviar(site, "/apagar/dividas/1", "/apagar/dividas/1/quitar", pago_valor="11.000")
+    assert "mesmo pagamento" in _texto(p.text) and "PIX BANCO" in p.text and dividas.obter(con, 1)["restantes"] == 60
+    f = formulario(p.text, "/apagar/dividas/1/quitar")
+    assert f["opcoes"]["mesmo"] == [str(lid), "0"] and "mesmo" not in f["campos"]
+    _postar(site, f["action"], **f["campos"], mesmo=str(lid))
+    assert dividas.obter(con, 1)["restantes"] == 0 and len(fin.lancamentos_mes(con, "2026-12")) == 1
+
+
+def test_divida_de_cartao_explica_por_que_nao_quita(site, con, cartao):  # noqa: F811
+    _consignado(site, cartao, juros_origem="taxa", juros_taxa="1,78")
+    html = site.get("/apagar/dividas/1").text
+    assert "Se quitar hoje" in _texto(html) and "/quitar" not in html and "fatura do Cartão Azul" in _texto(html)
+
+
+def test_endereco_da_simulacao_com_lixo_abre(site, con, corrente):  # noqa: F811
+    _consignado(site, corrente, juros_origem="taxa", juros_taxa="1,78")
+    for q in ["em=zz&parcelas=abc", "em=9999-12-31&parcelas=" + "9" * 40, "parcelas=-3", "em=2027-06-15&parcelas=0", "em=&parcelas=",
+              "erro=1&pago_valor=x&pago_em=y&pago_conta=z"]:
+        assert site.get(f"/apagar/dividas/1?{q}").status_code == 200, q
+    assert "5 parcelas que vencem até lá" in _texto(site.get("/apagar/dividas/1?em=2027-06-05").text)

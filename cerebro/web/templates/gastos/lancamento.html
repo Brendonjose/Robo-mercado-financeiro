@@ -26,7 +26,8 @@
 </section>
 {% else %}
 <section class="bloco">
-  {% if pagamento %}<p class="nota nota-topo">Este lançamento paga uma {{ 'conta fixa' if pagamento == 'fixa' else 'parcela' }} de A pagar.</p>{% endif %}
+  {% if quitacao %}<p class="nota nota-topo">Este gasto quitou {{ 'uma parcela' if quitacao.parcelas == 1 else quitacao.parcelas ~ ' parcelas' }} de <a href="/apagar/dividas/{{ quitacao.divida_id }}">{{ quitacao.divida }}</a> antes da hora.</p>
+  {% elif pagamento %}<p class="nota nota-topo">Este lançamento paga uma {{ 'conta fixa' if pagamento == 'fixa' else 'parcela' }} de A pagar.</p>{% endif %}
   <form class="ficha" method="post" action="/gastos/lancamentos{{ '/' ~ l.id if l }}" data-condicional>
     {% if pagamento %}<input type="hidden" name="tipo" value="{{ v.tipo }}">
     {% else %}<div class="inteiro">{{ p.chips('tipo', tipos.items(), v.tipo, 'Tipo de lançamento') }}</div>{% endif %}
@@ -45,7 +46,7 @@
 
 {% if l and not investimento %}
 <details class="bloco dobra-bloco"><summary>Apagar este lançamento</summary>
-  <p class="sub">{% if pagamento == 'fatura' %}Desfaz o pagamento da fatura: ela volta para A pagar, e as parcelas lançadas junto saem.{% elif pagamento %}Desfaz o pagamento: a conta volta para A pagar.{% elif l.tipo == 'transferencia' %}O valor volta para {{ l.conta }} e sai de {{ l.conta_destino }}. Se pagava uma fatura, ela volta para A pagar.{% else %}O saldo da conta {{ l.conta }} é refeito sem ele.{% endif %} Não dá para recuperar depois.</p>
+  <p class="sub">{% if pagamento == 'fatura' %}Desfaz o pagamento da fatura: ela volta para A pagar, e as parcelas lançadas junto saem.{% elif quitacao %}Desfaz a quitação: as parcelas voltam para A pagar.{% elif pagamento %}Desfaz o pagamento: a conta volta para A pagar.{% elif l.tipo == 'transferencia' %}O valor volta para {{ l.conta }} e sai de {{ l.conta_destino }}. Se pagava uma fatura, ela volta para A pagar.{% else %}O saldo da conta {{ l.conta }} é refeito sem ele.{% endif %} Não dá para recuperar depois.</p>
   <form method="post" action="/gastos/lancamentos/{{ l.id }}/excluir"><p class="acoes"><button class="botao perigo">Apagar lançamento</button></p></form>
 </details>
 {% endif %}

@@ -25,6 +25,7 @@ AJUDA = (
     "/saldo — saldo das contas e do mês\n"
     "/dividas — contas do mês (parcelas, fixas e faturas) e total devido\n"
     "/pagar 3 — paga a próxima parcela da dívida nº 3\n"
+    "/quitar consignado — quanto custa quitar essa dívida hoje e quanto você economiza (/quitar sozinho mostra todas)\n"
     "/desfazer 12 — apaga o lançamento nº 12\n"
     "\nInvestimentos:\n"
     "/compra BBAS3 10 25,50 xp — registra uma compra\n"

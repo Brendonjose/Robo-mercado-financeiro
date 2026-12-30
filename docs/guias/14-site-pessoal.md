@@ -79,6 +79,24 @@ No computador o menu fica no alto. No celular ele fica embaixo, e **Gastos**, **
    ✅ Aparece "... dívidas gravadas." e cada dívida mostra quanto falta e quando termina.
 6. O que não está na planilha você cadastra em **Nova dívida**.
 
+### Quanto custa quitar hoje
+
+1. Em **A pagar**, no bloco **Dívidas**, toque no nome da dívida e desça até **Juros, para simular a quitação**.
+2. Escolha o que for mais fácil: **Sei os juros por mês** (está no contrato), **Sei quanto peguei emprestado** ou **Vi no banco
+   o valor para quitar** (com o dia em que você viu). Preencha e toque em **Salvar dívida**.
+   ✅ Na página da dívida aparece "Se quitar hoje, cerca de" e "Você economiza". Em **A pagar**, a etiqueta **Economiza mais**
+   mostra qual dívida vale mais a pena quitar.
+3. Para ver outro dia, ou só uma parte, mude **Quitar em que dia** e **Quantas parcelas** e toque em **Simular**. As parcelas
+   contam da última para a primeira. Nada é gravado.
+
+O número é uma **estimativa**: o valor certo é o do banco. Se o banco mostrar outro, escolha **Vi no banco o valor para quitar**,
+escreva o valor novo e a conta é refeita.
+
+**Quitou de verdade?** Na mesma página, abra **Já quitei no banco**, escreva quanto saiu da conta, confira a conta e o dia e toque
+em **Salvar quitação**. As parcelas saem de **A pagar** e o gasto entra uma vez só. Errou? Toque em **Desfazer**, em **Quitado
+antes da hora**: tudo volta. Apagar o gasto em **Gastos** também desfaz. Dívida paga no cartão não tem essa opção, porque a parcela
+está na fatura.
+
 > Parcela marcada como **Atrasada** que você já pagou? Se ela está no extrato que você vai importar, espere o passo 8. Se não,
 > toque no nome da dívida, aumente **Quantas já estavam pagas** e salve.
 
@@ -207,6 +225,7 @@ Mande para o seu bot, do jeito que está aqui, trocando os valores:
 | `/saldo` | Mostra o saldo das contas e o mês |
 | `/dividas` | Mostra o que falta pagar no mês. As parcelas têm um número, como `#3` |
 | `/pagar 3` | Paga a próxima parcela da dívida nº 3 |
+| `/quitar consignado` | Mostra quanto custa quitar essa dívida hoje e quanto você economiza. `/quitar` sozinho mostra todas. Não grava nada |
 | `/desfazer 12` | Apaga o lançamento nº 12 (o número vem na resposta de cada lançamento) |
 | `/compra BBAS3 10 25,50 xp` | Registra a compra de 10 cotas a R$ 25,50 e **tira o dinheiro do saldo** da XP |
 | `/provento BBAS3 12,34 dividendo` | Registra um dividendo |

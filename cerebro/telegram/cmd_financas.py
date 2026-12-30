@@ -5,6 +5,7 @@
 /saldo                     saldo por conta e resumo do mês
 /dividas                   contas do mês (parcelas, fixas e faturas) e total devido
 /pagar 3                   paga a próxima parcela da dívida 3
+/quitar consignado         quanto custa quitar hoje e quanto economiza (só consulta)
 /desfazer 12               apaga o lançamento 12 (se for um pagamento, desfaz ele inteiro)
 
 Cada função texto_* recebe a lista de palavras e devolve o texto da resposta;
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from cerebro.financas import apagar, banco, dividas, resumo
+from cerebro.financas import apagar, banco, dividas, quitacao, resumo
 from comum.dinheiro import ValorAlto, brl, centavos, limitar
 
 AJUDA_GASTO = "Use assim: /gasto 50 mercado nubank  (valor, o que foi, conta opcional)"
@@ -149,6 +150,33 @@ def texto_pagar(palavras: list[str], caminho=None) -> str:
             f"{l['descricao']}\n{fim}\nErrou? /desfazer {lid}")
 
 
+def _simulada(d: dict, s: dict | None) -> str:
+    nome = f"#{d['id']} {d['descricao']}"
+    if not s:
+        return f"{nome}: ainda sem os juros. Abra a dívida no site e informe para ver quanto custa quitar."
+    if not s["economia"]:
+        return f"{nome}: quitar hoje não economiza nada, custa os mesmos {brl(s['valor'])} que faltam."
+    vencidas = "\nTem parcela vencida: aqui ela vale o valor cheio, sem a multa." if s["vencidas"] else ""
+    return f"{nome}\nQuitar hoje: cerca de {brl(s['valor'])}\nVocê economiza {brl(s['economia'])}{vencidas}"
+
+
+def texto_quitar(palavras: list[str] | None = None, caminho=None) -> str:
+    """Só consulta. Sem nada, todas as dívidas em aberto; com o número ou parte do nome, só ela."""
+    numero, nome = _numero(palavras or []), " ".join(palavras or [])
+    with banco.sessao(caminho) as con:
+        todas = quitacao.simular_todas(con)
+    if not todas:
+        return "Nenhuma dívida em aberto."
+    achadas = [x for x in todas if x[0]["id"] == numero] or \
+        [x for x in todas if banco.normalizar(nome) in banco.normalizar(x[0]["descricao"])]
+    if not achadas:
+        return f"Não achei dívida em aberto com \"{nome}\".\nMande /quitar sozinho para ver todas."
+    linhas = [_simulada(d, s) for d, s in achadas]
+    if any(s for _, s in achadas):
+        linhas.append("É uma estimativa. Confirme o valor com o banco antes de pagar.")
+    return "\n\n".join(linhas)
+
+
 def texto_desfazer(palavras: list[str], caminho=None) -> str:
     numero = _numero(palavras)
     if numero is None:
@@ -160,7 +188,8 @@ def texto_desfazer(palavras: list[str], caminho=None) -> str:
         return f"Não apaguei #{numero}. {e}"
     if not l:
         return f"Lançamento #{numero} não existe."
-    fim = "\nFazia parte de um pagamento da fatura: confira em /dividas." if l["pagamento"] == "fatura" else ""
+    fim = "\nFazia parte de um pagamento da fatura: confira em /dividas." if l["pagamento"] == "fatura" else \
+        "\nEra a quitação de uma dívida: as parcelas voltaram para A pagar." if l["pagamento"] == "quitacao" else ""
     return f"Apagado #{l['id']}: {brl(l['valor'])} · {l['descricao']} · {l['conta']}.{fim}"
 
 
@@ -171,4 +200,5 @@ def registrar(app, protegido) -> None:
     app.add_handler(CommandHandler("saldo", protegido(texto_saldo, com_args=True)))
     app.add_handler(CommandHandler("dividas", protegido(texto_dividas, com_args=True)))
     app.add_handler(CommandHandler("pagar", protegido(texto_pagar, com_args=True)))
+    app.add_handler(CommandHandler("quitar", protegido(texto_quitar, com_args=True)))
     app.add_handler(CommandHandler("desfazer", protegido(texto_desfazer, com_args=True)))

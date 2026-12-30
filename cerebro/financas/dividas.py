@@ -3,6 +3,7 @@
 - `data_inicio` é o mês da 1ª parcela.
 - Parcelas pagas = `pagas_inicio` (as que já estavam pagas ao cadastrar) + lançamentos
   ligados à dívida. Assim, apagar o lançamento de uma parcela ("desfazer") volta a parcela.
+- As quitadas antes da hora (`fin_quitacoes`, ver quitacao.py) saem do fim: a dívida fica mais curta.
 """
 
 from __future__ import annotations
@@ -20,10 +21,13 @@ def _montar(r: dict, mes_ref: str) -> dict:
     d["qtd_parcelas"], d["data_inicio"] = min(d["qtd_parcelas"], MAX_PARCELAS), banco.no_limite(d["data_inicio"])
     d["pagas_inicio"] = min(d["pagas_inicio"], d["qtd_parcelas"])
     d["pagas"] = min(d["pagas_inicio"] + d.pop("pagas_lanc", 0), d["qtd_parcelas"])
-    d["restantes"] = d["qtd_parcelas"] - d["pagas"]
+    d["antecipadas"] = min(sum(q["parcelas"] for q in d["quitacoes"]), d["qtd_parcelas"] - d["pagas"])
+    d["restantes"] = d["qtd_parcelas"] - d["pagas"] - d["antecipadas"]
     d["total_restante"] = d["restantes"] * d["valor_parcela"]
     inicio = d["data_inicio"][:7]
-    d["mes_final"] = banco.somar_meses(inicio, d["qtd_parcelas"] - 1)
+    d["mes_final"] = banco.somar_meses(inicio, d["qtd_parcelas"] - d["antecipadas"] - 1)
+    if d["antecipadas"] and not d["restantes"]:         # terminou no dia em que quitou, ou na última parcela paga
+        d["mes_final"] = max([q["data"][:7] for q in d["quitacoes"]] + [d["mes_final"]] * bool(d["pagas"]))
     if d["restantes"] == 0:
         d["status"], d["proxima_mes"], d["proximo_vencimento"] = "QUITADA", None, None
     else:
@@ -45,7 +49,11 @@ def listar(con, mes_ref: str | None = None, incluir_quitadas: bool = True) -> li
         SELECT d.*, c.nome AS conta,
                (SELECT COUNT(*) FROM fin_lancamentos l WHERE l.divida_id = d.id) AS pagas_lanc
         FROM fin_dividas d LEFT JOIN fin_contas c ON c.id = d.conta_id ORDER BY d.dia_vencimento, d.id""")
-    todas = [_montar(dict(r), mes_ref) for r in linhas]
+    quitacoes = {}
+    for q in con.execute("SELECT q.*, l.data, l.valor, c.nome AS conta FROM fin_quitacoes q "
+                         "JOIN fin_lancamentos l ON l.id = q.lancamento_id JOIN fin_contas c ON c.id = l.conta_id ORDER BY q.id"):
+        quitacoes.setdefault(q["divida_id"], []).append(dict(q))
+    todas = [_montar({**dict(r), "quitacoes": quitacoes.get(r["id"], [])}, mes_ref) for r in linhas]
     if not incluir_quitadas:
         todas = [d for d in todas if d["restantes"] > 0]
     ordem = {"ATRASADA": 0, "PAGAR": 1, "PAGO": 2, "QUITADA": 3}
@@ -83,6 +91,11 @@ def salvar(con, descricao: str, data_inicio: str, valor_parcela: int, qtd_parcel
     valores = (descricao, banco.validar_data(data_inicio), int(valor_parcela), int(qtd_parcelas),
                int(pagas_inicio), int(dia_vencimento), conta_id or None)
     if divida_id:
+        antes = obter(con, divida_id)
+        fora = antes["antecipadas"] if antes else 0
+        if fora and int(pagas_inicio) + antes["pagas"] - antes["pagas_inicio"] + fora > int(qtd_parcelas):
+            raise ValueError(f"Parcelas que você já quitou antes da hora: {fora}. Essa mudança não deixa lugar para "
+                             "elas. Desfaça a quitação primeiro.")
         con.execute("UPDATE fin_dividas SET descricao=?, data_inicio=?, valor_parcela=?, qtd_parcelas=?, "
                     "pagas_inicio=?, dia_vencimento=?, conta_id=? WHERE id=?", (*valores, divida_id))
     else:
